@@ -8,6 +8,7 @@
 	import { isAuthenticated } from '$lib/stores/auth.store';
 	import { toast } from '$lib/stores/toast.store';
 	import { formatMoney } from '$lib/utils/money';
+	import { portal } from '$lib/utils/portal';
 	import Icon from '@iconify/svelte';
 
 	interface Props {
@@ -96,32 +97,58 @@
 			checkingOut = false;
 		}
 	}
+
+	function handleKeydown(e: KeyboardEvent) {
+		if (open && e.key === 'Escape' && !checkingOut) {
+			onClose();
+		}
+	}
 </script>
 
+<svelte:window onkeydown={handleKeydown} />
+
 {#if open}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-		<div class="w-full max-w-xl overflow-hidden rounded-3xl border border-black/10 bg-white shadow-2xl">
-			<div class="flex items-center justify-between border-b border-black/8 px-6 py-4">
-				<div class="flex items-center gap-2.5">
-					<div class="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400/20 text-amber-700">
+	<div
+		use:portal
+		class="fixed inset-0 z-[900] flex items-end justify-center p-0 sm:items-center sm:p-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="gate-modal-title"
+	>
+		<button
+			type="button"
+			class="absolute inset-0 bg-black/55 backdrop-blur-sm"
+			aria-label="Close modal"
+			onclick={onClose}
+		></button>
+		<div class="relative z-10 flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-[28px] border border-black/10 bg-white shadow-2xl sm:rounded-[26px]">
+			<div class="mx-auto mt-2.5 h-1 w-10 rounded-full bg-black/15 sm:hidden" aria-hidden="true"></div>
+
+			<div class="flex items-center justify-between gap-3 border-b border-black/8 px-5 py-4 sm:px-6">
+				<div class="flex min-w-0 items-center gap-2.5">
+					<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400/20 text-amber-700">
 						<Icon icon="mdi:crown" width="20" />
 					</div>
-					<div>
-						<h2 class="text-base font-bold text-[#17161E]">Join {community.name}</h2>
-						<p class="text-xs text-[#6B6878]">Choose a membership plan to unlock all member spaces</p>
+					<div class="min-w-0">
+						<h2 id="gate-modal-title" class="truncate text-base font-bold text-[#17161E]">
+							Join {community.name}
+						</h2>
+						<p class="truncate text-xs text-[#6B6878]">
+							Choose a membership plan to unlock all member spaces
+						</p>
 					</div>
 				</div>
 				<button
 					type="button"
 					onclick={onClose}
-					class="rounded-full p-1.5 text-[#6B6878] hover:bg-black/5"
+					class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#6B6878] hover:bg-black/5"
 					aria-label="Close modal"
 				>
 					<Icon icon="mdi:close" width="20" />
 				</button>
 			</div>
 
-			<div class="space-y-4 p-6">
+			<div class="flex-1 space-y-4 overflow-y-auto p-5 sm:p-6">
 				{#if loading}
 					<div class="space-y-3">
 						{#each [1, 2] as _}
@@ -136,7 +163,7 @@
 						</p>
 					</div>
 				{:else}
-					<div class="max-h-80 space-y-3 overflow-y-auto pr-1">
+					<div class="space-y-3">
 						{#each tiers as tier (tier._id)}
 							{@const selected = selectedTier?._id === tier._id}
 							<button
@@ -147,8 +174,13 @@
 									: 'border-black/10 bg-[#FAFAFC] hover:bg-white'}"
 							>
 								<div class="flex items-start justify-between gap-3">
-									<div>
-										<h3 class="text-sm font-bold text-[#17161E]">{tier.name}</h3>
+									<div class="min-w-0 flex-1">
+										<div class="flex items-center gap-2">
+											<h3 class="truncate text-sm font-bold text-[#17161E]">{tier.name}</h3>
+											{#if selected}
+												<Icon icon="solar:check-circle-bold" width="16" class="shrink-0 text-[#513BE2]" />
+											{/if}
+										</div>
 										{#if tier.description}
 											<p class="mt-0.5 text-xs text-[#6B6878]">{tier.description}</p>
 										{/if}
@@ -176,25 +208,27 @@
 							</button>
 						{/each}
 					</div>
-
-					<div class="flex items-center justify-between gap-3 border-t border-black/8 pt-4">
-						<div class="text-xs text-[#6B6878]">
-							Secured via {selectedTier?.currency === 'USD' ? 'Stripe' : 'Paystack'}
-						</div>
-						<button
-							type="button"
-							disabled={checkingOut || !selectedTier}
-							onclick={handleCheckout}
-							class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#513BE2] to-[#DB3EC6] px-6 py-2.5 text-xs font-semibold text-white shadow-md transition hover:opacity-95 disabled:opacity-50"
-						>
-							<Icon icon="mdi:lock-open-outline" width="15" />
-							{checkingOut
-								? 'Redirecting...'
-								: `Unlock with ${selectedTier ? formatMoney(selectedTier.priceKobo, selectedTier.currency) : ''}`}
-						</button>
-					</div>
 				{/if}
 			</div>
+
+			{#if !loading && tiers.length > 0}
+				<div class="flex flex-col gap-2.5 border-t border-black/8 px-5 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:px-6">
+					<div class="text-center text-xs text-[#6B6878] sm:text-left">
+						Secured via {selectedTier?.currency === 'USD' ? 'Stripe' : 'Paystack'}
+					</div>
+					<button
+						type="button"
+						disabled={checkingOut || !selectedTier}
+						onclick={handleCheckout}
+						class="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#513BE2] to-[#DB3EC6] px-6 py-2.5 text-xs font-semibold text-white shadow-md transition hover:opacity-95 disabled:opacity-50 sm:w-auto"
+					>
+						<Icon icon="mdi:lock-open-outline" width="15" />
+						{checkingOut
+							? 'Redirecting...'
+							: `Unlock with ${selectedTier ? formatMoney(selectedTier.priceKobo, selectedTier.currency) : ''}`}
+					</button>
+				</div>
+			{/if}
 		</div>
 	</div>
 {/if}

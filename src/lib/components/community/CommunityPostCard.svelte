@@ -3,6 +3,7 @@
 	import type { CommunityPost, CommunitySettings } from '$lib/services/community.services';
 	import { DEFAULT_THEME, type Color } from '$lib/utils/colors';
 	import Icon from '@iconify/svelte';
+	import GlassPopover from '../GlassPopover.svelte';
 
 	interface Props {
 		post: CommunityPost;
@@ -49,6 +50,7 @@
 	}: Props = $props();
 
 	let menuOpen = $state(false);
+	let menuBtnEl = $state<HTMLElement | null>(null);
 
 	const isAuthor = $derived(!!currentUserId && post.authorId === currentUserId);
 	const canDelete = $derived(canModerate || isAuthor);
@@ -157,23 +159,31 @@
 				</div>
 			</div>
 
-			<!-- Always-visible touch-friendly overflow actions -->
+			<!-- Always-visible touch-friendly overflow actions via GlassPopover -->
 			{#if canModerate || canDelete || isAuthenticated}
 				<div class="relative flex-shrink-0">
 					<button
 						type="button"
+						bind:this={menuBtnEl}
 						aria-label="Post options"
+						aria-expanded={menuOpen}
 						onclick={() => (menuOpen = !menuOpen)}
 						class="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full transition-colors hover:bg-black/5"
 						style="color: {themeColor.lightText};"
 					>
 						<Icon icon="mdi:dots-horizontal" width="18" />
 					</button>
-					{#if menuOpen}
-						<div
-							class="absolute right-0 top-full z-30 mt-1 w-44 rounded-xl border p-1 shadow-xl"
-							style="background-color: {themeColor.bg}; border-color: {themeColor.toggle};"
-						>
+					<GlassPopover
+						open={menuOpen}
+						anchor={menuBtnEl}
+						align="end"
+						minWidth={190}
+						maxWidth={240}
+						offset={6}
+						label="Post actions"
+						onClose={() => (menuOpen = false)}
+					>
+						<div class="relative z-10 p-1.5">
 							{#if canModerate && onPin}
 								<button
 									type="button"
@@ -181,10 +191,9 @@
 										menuOpen = false;
 										onPin?.(post);
 									}}
-									class="flex min-h-[36px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium hover:bg-black/5"
-									style="color: {themeColor.text};"
+									class="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#17161E] transition hover:bg-black/5"
 								>
-									<Icon icon={post.pinned ? 'solar:pin-bold' : 'solar:pin-linear'} width="15" />
+									<Icon icon={post.pinned ? 'solar:pin-bold' : 'solar:pin-linear'} width="16" class="text-[#513BE2]" />
 									{post.pinned ? 'Unpin post' : 'Pin post'}
 								</button>
 							{/if}
@@ -195,10 +204,10 @@
 										menuOpen = false;
 										onReport?.(post);
 									}}
-									class="flex min-h-[36px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium hover:bg-black/5"
-									style="color: {themeColor.text};"
+									class="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#17161E] transition hover:bg-black/5"
 								>
-									<Icon icon="mdi:flag-outline" width="15" /> Report post
+									<Icon icon="mdi:flag-outline" width="16" />
+									Report post
 								</button>
 							{/if}
 							{#if canModerate && !isAuthor && onMuteAuthor}
@@ -208,9 +217,10 @@
 										menuOpen = false;
 										onMuteAuthor?.(post);
 									}}
-									class="flex min-h-[36px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-amber-600 hover:bg-amber-50"
+									class="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-amber-600 transition hover:bg-amber-50"
 								>
-									<Icon icon="mdi:volume-off" width="15" /> Mute author
+									<Icon icon="mdi:volume-off" width="16" />
+									Mute author
 								</button>
 							{/if}
 							{#if canDelete && onDelete}
@@ -220,13 +230,14 @@
 										menuOpen = false;
 										onDelete?.(post);
 									}}
-									class="flex min-h-[36px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-red-600 hover:bg-red-50"
+									class="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-red-600 transition hover:bg-red-50"
 								>
-									<Icon icon="solar:trash-bin-trash-linear" width="15" /> Delete post
+									<Icon icon="solar:trash-bin-trash-linear" width="16" />
+									Delete post
 								</button>
 							{/if}
 						</div>
-					{/if}
+					</GlassPopover>
 				</div>
 			{/if}
 		</div>

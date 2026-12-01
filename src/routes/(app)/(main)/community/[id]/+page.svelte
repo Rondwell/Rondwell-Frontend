@@ -122,12 +122,12 @@
 </script>
 
 {#if community}
-	<div class="mx-auto w-full max-w-6xl space-y-6 pb-10">
+	<div class="mx-auto w-full min-w-0 max-w-6xl space-y-5 pb-8">
 		<!-- Top bar breadcrumb & quick links -->
-		<div class="flex flex-wrap items-center justify-between gap-3">
+		<div class="flex flex-wrap items-center justify-between gap-2.5">
 			<a
 				href="/community"
-				class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6B6878] transition hover:text-[#17161E]"
+				class="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold text-[#6B6878] transition hover:text-[#17161E]"
 			>
 				<Icon icon="mdi:arrow-left" width="15" />
 				Community Hub
@@ -137,16 +137,16 @@
 				<button
 					type="button"
 					on:click={copyPublicLink}
-					class="inline-flex items-center gap-1.5 rounded-xl border border-black/10 bg-white px-3 py-1.5 text-xs font-semibold text-[#17161E] transition hover:bg-black/5"
+					class="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-black/10 bg-white px-3 py-1.5 text-xs font-semibold text-[#17161E] transition hover:bg-black/5"
 				>
 					<Icon icon={copiedPublic ? 'mdi:check' : 'mdi:share-variant-outline'} width="14" />
-					{copiedPublic ? 'Copied' : 'Copy Storefront Link'}
+					{copiedPublic ? 'Copied' : 'Copy Link'}
 				</button>
 				<a
 					href={`/communities/${community.slug || community._id}`}
 					target="_blank"
 					rel="noopener noreferrer"
-					class="inline-flex items-center gap-1.5 rounded-xl border border-[#513BE2]/20 bg-[#513BE2]/10 px-3 py-1.5 text-xs font-semibold text-[#513BE2] transition hover:bg-[#513BE2]/15"
+					class="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#513BE2]/20 bg-[#513BE2]/10 px-3 py-1.5 text-xs font-semibold text-[#513BE2] transition hover:bg-[#513BE2]/15"
 				>
 					<Icon icon="mdi:open-in-new" width="14" />
 					Public Page
@@ -155,15 +155,15 @@
 		</div>
 
 		<!-- Hero Card -->
-		<div class="overflow-hidden rounded-3xl border border-black/8 bg-white/95 shadow-[0_6px_28px_rgba(17,15,28,0.06)]">
+		<div class="overflow-hidden rounded-2xl border border-black/[0.07] bg-white shadow-[0_6px_28px_rgba(17,15,28,0.06)] sm:rounded-3xl">
 			<div class="relative h-36 w-full bg-gradient-to-br from-[#513BE2] via-[#963DD4] to-[#DB3EC6] sm:h-44">
 				{#if community.coverImageUrl}
 					<img src={community.coverImageUrl} alt={community.name} class="h-full w-full object-cover" />
 				{/if}
 				<div class="absolute inset-0 bg-gradient-to-t from-black/45 via-black/10 to-transparent"></div>
-				<div class="absolute top-3 right-4 flex items-center gap-2">
+				<div class="absolute top-3 right-3 flex items-center gap-2 sm:right-4">
 					{#if community.visibility === 'PAID'}
-						<span class="inline-flex items-center gap-1 rounded-full bg-amber-400 px-3 py-1 text-xs font-bold text-[#17161E]">
+						<span class="inline-flex items-center gap-1 rounded-full bg-amber-400 px-3 py-1 text-xs font-bold text-[#17161E] shadow-xs">
 							<Icon icon="mdi:crown" width="14" /> Paid Membership
 						</span>
 					{:else if community.visibility === 'PRIVATE'}
@@ -171,17 +171,17 @@
 							<Icon icon="mdi:lock-outline" width="14" /> Private
 						</span>
 					{:else}
-						<span class="rounded-full bg-white/90 px-3 py-1 text-xs font-semibold text-[#17161E]">
+						<span class="rounded-full bg-white/95 px-3 py-1 text-xs font-semibold text-[#17161E] shadow-xs">
 							{community.category || 'Public Community'}
 						</span>
 					{/if}
 				</div>
 			</div>
 
-			<div class="px-5 pt-4 pb-6 sm:px-7">
-				<div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-					<div class="flex items-start gap-4">
-						<div class="relative z-10 -mt-12 flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-4 border-white bg-white shadow-lg">
+			<div class="px-4 pt-3 pb-5 sm:px-7 sm:pt-4 sm:pb-6">
+				<div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+					<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-4">
+						<div class="relative z-10 -mt-11 flex h-[72px] w-[72px] shrink-0 items-center justify-center overflow-hidden rounded-2xl border-4 border-white bg-white shadow-lg sm:-mt-12 sm:h-20 sm:w-20">
 							{#if community.avatarUrl}
 								<img src={community.avatarUrl} alt={community.name} class="h-full w-full object-cover" />
 							{:else}
@@ -209,12 +209,12 @@
 					</div>
 
 					<!-- Actions -->
-					<div class="flex flex-wrap items-center gap-2">
+					<div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
 						<button
 							type="button"
 							disabled={actionBusy}
 							on:click={handleFollowToggle}
-							class="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition {viewerFollowing
+							class="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3.5 py-2 text-xs font-semibold transition {viewerFollowing
 								? 'border-[#513BE2]/30 bg-[#513BE2]/10 text-[#513BE2]'
 								: 'border-black/10 bg-white text-[#17161E] hover:bg-black/5'}"
 						>
@@ -228,12 +228,12 @@
 									type="button"
 									disabled={actionBusy}
 									on:click={handleLeave}
-									class="rounded-xl border border-black/10 bg-[#F4F5F6] px-3.5 py-2 text-xs font-semibold text-[#4B4958] transition hover:bg-red-50 hover:text-red-600"
+									class="min-h-[40px] whitespace-nowrap rounded-xl border border-black/10 bg-[#F4F5F6] px-3.5 py-2 text-xs font-semibold text-[#4B4958] transition hover:bg-red-50 hover:text-red-600"
 								>
 									Leave
 								</button>
 							{:else if isPending}
-								<span class="rounded-xl bg-amber-100 px-3.5 py-2 text-xs font-semibold text-amber-800">
+								<span class="flex min-h-[40px] items-center justify-center rounded-xl bg-amber-100 px-3.5 py-2 text-xs font-semibold text-amber-800">
 									Approval Pending
 								</span>
 							{:else}
@@ -241,7 +241,7 @@
 									type="button"
 									disabled={actionBusy}
 									on:click={handleJoin}
-									class="rounded-xl bg-gradient-to-r from-[#513BE2] to-[#DB3EC6] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-95"
+									class="min-h-[40px] whitespace-nowrap rounded-xl bg-gradient-to-r from-[#513BE2] to-[#DB3EC6] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-95"
 								>
 									{community.joinPolicy === 'APPROVAL' ? 'Request to Join' : 'Join Community'}
 								</button>
@@ -251,7 +251,7 @@
 						{#if isStaff}
 							<a
 								href={`/community/${community._id}/members`}
-								class="inline-flex items-center gap-1.5 rounded-xl bg-[#17161E] px-3.5 py-2 text-xs font-semibold text-white transition hover:opacity-90"
+								class="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#17161E] px-3.5 py-2 text-xs font-semibold text-white transition hover:opacity-90 sm:col-span-1"
 							>
 								<Icon icon="mdi:account-plus-outline" width="15" />
 								Invite &amp; Members
@@ -261,30 +261,32 @@
 				</div>
 
 				<!-- Hashtags & Stats -->
-				<div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-black/6 pt-4">
-					<div class="flex flex-wrap items-center gap-1.5">
-						{#each community.hashtags ?? [] as tag}
-							<span class="rounded-lg bg-[#513BE2]/8 px-2.5 py-1 text-[11px] font-semibold text-[#513BE2]">
-								#{tag}
-							</span>
-						{/each}
-					</div>
+				<div class="mt-4 flex flex-col gap-3 border-t border-black/6 pt-4 sm:flex-row sm:items-center sm:justify-between">
+					{#if (community.hashtags ?? []).length > 0}
+						<div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
+							{#each community.hashtags ?? [] as tag}
+								<span class="shrink-0 rounded-lg bg-[#513BE2]/8 px-2.5 py-1 text-[11px] font-semibold text-[#513BE2]">
+									#{tag}
+								</span>
+							{/each}
+						</div>
+					{/if}
 
-					<div class="flex flex-wrap items-center gap-4 text-xs font-medium text-[#6B6878]">
-						<span class="inline-flex items-center gap-1">
-							<Icon icon="mdi:account-group-outline" width="15" />
+					<div class="grid grid-cols-2 gap-2 text-xs font-medium text-[#6B6878] sm:flex sm:flex-wrap sm:items-center sm:gap-4">
+						<span class="inline-flex items-center gap-1.5 rounded-xl bg-[#F8F8FB] px-3 py-2 sm:bg-transparent sm:p-0">
+							<Icon icon="mdi:account-group-outline" width="15" class="text-[#513BE2]" />
 							<strong class="text-[#17161E]">{community.stats?.memberCount ?? 0}</strong> members
 						</span>
-						<span class="inline-flex items-center gap-1">
-							<Icon icon="mdi:heart-outline" width="15" />
+						<span class="inline-flex items-center gap-1.5 rounded-xl bg-[#F8F8FB] px-3 py-2 sm:bg-transparent sm:p-0">
+							<Icon icon="mdi:heart-outline" width="15" class="text-[#DB3EC6]" />
 							<strong class="text-[#17161E]">{community.stats?.followerCount ?? 0}</strong> followers
 						</span>
-						<span class="inline-flex items-center gap-1">
-							<Icon icon="mdi:forum-outline" width="15" />
+						<span class="inline-flex items-center gap-1.5 rounded-xl bg-[#F8F8FB] px-3 py-2 sm:bg-transparent sm:p-0">
+							<Icon icon="mdi:forum-outline" width="15" class="text-[#513BE2]" />
 							<strong class="text-[#17161E]">{community.stats?.roomCount ?? 0}</strong> rooms
 						</span>
-						<span class="inline-flex items-center gap-1">
-							<Icon icon="mdi:message-text-outline" width="15" />
+						<span class="inline-flex items-center gap-1.5 rounded-xl bg-[#F8F8FB] px-3 py-2 sm:bg-transparent sm:p-0">
+							<Icon icon="mdi:message-text-outline" width="15" class="text-[#6B6878]" />
 							<strong class="text-[#17161E]">{community.stats?.postCount ?? 0}</strong> posts
 						</span>
 					</div>
@@ -294,7 +296,7 @@
 
 		<!-- Linked Events & Collections Strip -->
 		{#if links.length > 0 || isStaff}
-			<div class="rounded-3xl border border-black/8 bg-white/95 p-5 shadow-xs">
+			<div class="rounded-2xl border border-black/[0.07] bg-white p-4 shadow-xs sm:rounded-3xl sm:p-5">
 				<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
 					<h2 class="text-sm font-bold text-[#17161E]">
 						Linked Events &amp; Collections ({links.length})
@@ -302,7 +304,7 @@
 					{#if isStaff}
 						<a
 							href={`/community/${community._id}/linked`}
-							class="inline-flex items-center gap-1 text-xs font-semibold text-[#513BE2] hover:underline"
+							class="inline-flex min-h-[32px] items-center gap-1 text-xs font-semibold text-[#513BE2] hover:underline"
 						>
 							Manage Links
 							<Icon icon="mdi:arrow-right" width="14" />
@@ -310,12 +312,12 @@
 					{/if}
 				</div>
 				{#if links.length > 0}
-					<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+					<div class="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 sm:grid sm:grid-cols-2 sm:overflow-visible lg:grid-cols-3">
 						{#each links.slice(0, 6) as link (link._id)}
 							{@const href = link.targetType === 'EVENT' ? `/event-page/${link.targetId}` : `/c/${link.slug || link.targetId}`}
 							<a
 								{href}
-								class="flex items-center gap-3 rounded-2xl border border-black/8 bg-[#FAFAFC] p-3 transition hover:border-[#513BE2]/30 hover:bg-white"
+								class="flex w-[240px] shrink-0 snap-start items-center gap-3 rounded-2xl border border-black/8 bg-[#FAFAFC] p-3 transition hover:border-[#513BE2]/30 hover:bg-white sm:w-auto"
 							>
 								<div class="h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-[#513BE2]/10">
 									{#if link.bannerUrl}
@@ -326,7 +328,7 @@
 										</div>
 									{/if}
 								</div>
-								<div class="min-w-0">
+								<div class="min-w-0 flex-1">
 									<span class="text-[10px] font-bold uppercase tracking-wide text-[#513BE2]">
 										{link.targetType}
 									</span>
@@ -345,7 +347,7 @@
 
 		<!-- Community Workspace -->
 		{#if requiresPayment && !isStaff}
-			<div class="rounded-3xl border border-amber-300/60 bg-gradient-to-br from-amber-50 to-white p-8 text-center shadow-sm">
+			<div class="rounded-2xl border border-amber-300/60 bg-gradient-to-br from-amber-50 to-white p-6 text-center shadow-sm sm:rounded-3xl sm:p-8">
 				<div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-400/20 text-amber-700">
 					<Icon icon="mdi:crown-outline" width="26" />
 				</div>
@@ -356,7 +358,7 @@
 				<button
 					type="button"
 					on:click={() => (showPayModal = true)}
-					class="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white transition hover:opacity-90"
+					class="mt-4 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white transition hover:opacity-90"
 				>
 					<Icon icon="mdi:lock-open-outline" width="15" />
 					Choose Membership Tier

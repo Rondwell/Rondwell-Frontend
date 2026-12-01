@@ -5,6 +5,7 @@
 	} from '$lib/services/community.services';
 	import { getMyCollections, getMyEvents } from '$lib/services/event.services';
 	import { toast } from '$lib/stores/toast.store';
+	import { portal } from '$lib/utils/portal';
 	import Icon from '@iconify/svelte';
 
 	interface Props {
@@ -37,8 +38,8 @@
 				getMyEvents().catch(() => []),
 				getMyCollections().catch(() => [])
 			]);
-			events = ev ?? [];
-			collections = col ?? [];
+			events = Array.isArray(ev) ? ev : [];
+			collections = Array.isArray(col) ? col : [];
 		} finally {
 			loading = false;
 		}
@@ -73,35 +74,59 @@
 			linkingId = '';
 		}
 	}
+
+	function handleKeydown(e: KeyboardEvent) {
+		if (open && e.key === 'Escape') {
+			onClose();
+		}
+	}
 </script>
 
+<svelte:window onkeydown={handleKeydown} />
+
 {#if open}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-		<div class="w-full max-w-lg overflow-hidden rounded-3xl border border-black/10 bg-white shadow-2xl">
-			<div class="flex items-center justify-between border-b border-black/8 px-6 py-4">
-				<div>
-					<h2 class="text-base font-bold text-[#17161E]">Link Event or Collection</h2>
-					<p class="text-xs text-[#6B6878]">
+	<div
+		use:portal
+		class="fixed inset-0 z-[900] flex items-end justify-center p-0 sm:items-center sm:p-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="link-modal-title"
+	>
+		<button
+			type="button"
+			class="absolute inset-0 bg-black/50 backdrop-blur-sm"
+			aria-label="Close modal"
+			onclick={onClose}
+		></button>
+		<div class="relative z-10 flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[28px] border border-black/10 bg-white shadow-2xl sm:rounded-[26px]">
+			<div class="mx-auto mt-2.5 h-1 w-10 rounded-full bg-black/15 sm:hidden" aria-hidden="true"></div>
+
+			<div class="flex items-center justify-between gap-3 border-b border-black/8 px-5 py-4 sm:px-6">
+				<div class="min-w-0">
+					<h2 id="link-modal-title" class="text-base font-bold text-[#17161E]">
+						Link Event or Collection
+					</h2>
+					<p class="truncate text-xs text-[#6B6878]">
 						Showcase events and collections inside your community and link back here.
 					</p>
 				</div>
 				<button
 					type="button"
 					onclick={onClose}
-					class="rounded-full p-1.5 text-[#6B6878] hover:bg-black/5"
+					class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#6B6878] hover:bg-black/5"
 					aria-label="Close modal"
 				>
 					<Icon icon="mdi:close" width="20" />
 				</button>
 			</div>
 
-			<div class="space-y-4 p-6">
-				<div class="flex items-center gap-2">
+			<div class="flex-1 space-y-4 overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6">
+				<div class="grid grid-cols-2 gap-2">
 					<button
 						type="button"
 						onclick={() => (tab = 'EVENT')}
-						class="flex-1 rounded-xl py-2 text-xs font-semibold transition {tab === 'EVENT'
-							? 'bg-[#17161E] text-white'
+						class="min-h-[40px] rounded-xl py-2 text-xs font-semibold transition {tab === 'EVENT'
+							? 'bg-[#17161E] text-white shadow-xs'
 							: 'bg-[#F4F5F6] text-[#5F5C6D] hover:bg-black/8'}"
 					>
 						Events ({events.length})
@@ -109,8 +134,8 @@
 					<button
 						type="button"
 						onclick={() => (tab = 'COLLECTION')}
-						class="flex-1 rounded-xl py-2 text-xs font-semibold transition {tab === 'COLLECTION'
-							? 'bg-[#17161E] text-white'
+						class="min-h-[40px] rounded-xl py-2 text-xs font-semibold transition {tab === 'COLLECTION'
+							? 'bg-[#17161E] text-white shadow-xs'
 							: 'bg-[#F4F5F6] text-[#5F5C6D] hover:bg-black/8'}"
 					>
 						Collections ({collections.length})
@@ -123,7 +148,7 @@
 						type="text"
 						bind:value={search}
 						placeholder={`Search your ${tab === 'EVENT' ? 'events' : 'collections'}...`}
-						class="w-full rounded-xl border border-black/10 bg-[#FAFAFC] py-2.5 pr-4 pl-10 text-xs text-[#17161E] outline-none focus:border-[#513BE2]"
+						class="min-h-[42px] w-full rounded-xl border border-black/10 bg-[#FAFAFC] py-2.5 pr-4 pl-10 text-sm text-[#17161E] outline-none focus:border-[#513BE2]"
 					/>
 				</div>
 
@@ -140,7 +165,7 @@
 						{#each filteredItems as item (item._id)}
 							{@const alreadyLinked = linkedSet.has(`${tab}:${item._id}`)}
 							<div class="flex items-center justify-between gap-3 rounded-2xl border border-black/8 bg-[#FAFAFC] p-3">
-								<div class="flex min-w-0 items-center gap-3">
+								<div class="flex min-w-0 flex-1 items-center gap-3">
 									<div class="h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-[#513BE2]/10">
 										{#if item.displayPictureUrl || item.coverPictureUrl || item.profilePictureUrl || item.coverBannerUrl}
 											<img
@@ -154,7 +179,7 @@
 											</div>
 										{/if}
 									</div>
-									<div class="min-w-0">
+									<div class="min-w-0 flex-1">
 										<p class="truncate text-xs font-bold text-[#17161E]">
 											{item.title || item.name}
 										</p>
@@ -173,7 +198,7 @@
 										type="button"
 										disabled={linkingId === item._id}
 										onclick={() => handleLink(item._id)}
-										class="shrink-0 rounded-xl bg-[#513BE2] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:opacity-95 disabled:opacity-50"
+										class="min-h-[36px] shrink-0 rounded-xl bg-[#513BE2] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:opacity-95 disabled:opacity-50"
 									>
 										{linkingId === item._id ? 'Linking...' : 'Link'}
 									</button>

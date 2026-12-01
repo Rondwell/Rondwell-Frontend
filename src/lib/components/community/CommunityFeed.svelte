@@ -101,12 +101,12 @@
 			</a>
 		</div>
 	{:else if canPost || (settings.allowPolls && onOpenPollComposer) || canModerate}
-		<div class="flex flex-wrap items-center justify-end gap-2">
+		<div class="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end">
 			{#if (settings.allowPolls || canModerate) && onOpenPollComposer}
 				<button
 					type="button"
 					onclick={() => onOpenPollComposer?.()}
-					class="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-opacity hover:opacity-85"
+					class="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-opacity hover:opacity-85"
 					style="background-color: {themeColor.cover}; border-color: {themeColor.toggle}; color: {themeColor.text};"
 				>
 					<Icon icon="mdi:poll" width="16" /> Create Poll
@@ -116,7 +116,7 @@
 				<button
 					type="button"
 					onclick={() => onOpenComposer?.()}
-					class="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-transform hover:-translate-y-0.5"
+					class="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-transform hover:-translate-y-0.5"
 					style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 				>
 					<Icon icon="solar:pen-new-square-linear" width="16" /> New Post

@@ -789,7 +789,7 @@
 	}
 </script>
 
-<div class="w-full max-w-5xl">
+<div class="w-full min-w-0">
 	{#if !hideHeaderBanner}
 	<!-- Hero Banner -->
 	<div class="relative mb-14 rounded-2xl">
@@ -975,13 +975,13 @@
 									<input
 										bind:value={commentDraft}
 										placeholder="Write a comment…"
-										class="min-h-[40px] flex-1 rounded-full border px-4 py-2 text-sm outline-none"
+										class="min-h-[42px] min-w-0 flex-1 rounded-full border px-4 py-2 text-sm outline-none"
 										style="background-color: {themeColor.bg}; border-color: {themeColor.toggle}; color: {themeColor.text};"
 										onkeydown={(e) => e.key === 'Enter' && handleAddComment()}
 									/>
 									<button
 										type="button"
-										class="min-h-[40px] rounded-full px-5 py-2 text-xs font-semibold disabled:opacity-50"
+										class="min-h-[42px] shrink-0 rounded-full px-5 py-2 text-xs font-semibold disabled:opacity-50"
 										style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 										onclick={handleAddComment}
 										disabled={commentBusy || !commentDraft.trim()}
@@ -1070,18 +1070,18 @@
 				{:else}
 					<!-- Selected Room Header & Sub-tabs (Feed vs Live Chat) -->
 					<div
-						class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4"
+						class="mb-4 flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between"
 						style="background-color: {themeColor.cover}; border: 1px solid {themeColor.toggle};"
 					>
-						<div class="min-w-0">
+						<div class="min-w-0 flex-1">
 							<div class="flex items-center gap-2">
-								<span class="text-xl">{selectedRoom.emoji || '💬'}</span>
-								<h2 class="truncate text-lg font-bold" style="color: {themeColor.text};">
+								<span class="shrink-0 text-xl">{selectedRoom.emoji || '💬'}</span>
+								<h2 class="truncate text-base font-bold sm:text-lg" style="color: {themeColor.text};">
 									{selectedRoom.name}
 								</h2>
 								{#if selectedRoom.visibility === 'PRIVATE'}
 									<span
-										class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+										class="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
 										style="background-color: {themeColor.smallCover}; color: {themeColor.lightText};"
 									>
 										<Icon icon="mdi:lock-outline" width="11" /> Private
@@ -1096,13 +1096,13 @@
 						</div>
 
 						<div
-							class="inline-flex rounded-xl p-1"
+							class="grid w-full grid-cols-2 rounded-xl p-1 sm:inline-flex sm:w-auto sm:shrink-0"
 							style="background-color: {themeColor.bg}; border: 1px solid {themeColor.toggle};"
 						>
 							<button
 								type="button"
 								onclick={() => (roomSubTab = 'feed')}
-								class="min-h-[36px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors"
+								class="min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors"
 								style={roomSubTab === 'feed'
 									? `background-color: ${themeColor.button}; color: ${themeColor.buttonText};`
 									: `color: ${themeColor.lightText};`}
@@ -1112,7 +1112,7 @@
 							<button
 								type="button"
 								onclick={() => (roomSubTab = 'chat')}
-								class="min-h-[36px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors"
+								class="min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors"
 								style={roomSubTab === 'chat'
 									? `background-color: ${themeColor.button}; color: ${themeColor.buttonText};`
 									: `color: ${themeColor.lightText};`}
@@ -1124,7 +1124,7 @@
 
 					{#if roomSubTab === 'feed'}
 						{#if contextType === 'COMMUNITY' || availableHashtags.length > 0}
-							<div class="mb-3 flex flex-wrap items-center gap-2">
+							<div class="no-scrollbar mb-3 flex items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:gap-2">
 								{#if contextType === 'COMMUNITY'}
 									{#each [
 										{ id: '', label: 'All' },
@@ -1135,7 +1135,7 @@
 										<button
 											type="button"
 											onclick={() => (activePostTypeFilter = pt.id as '' | CommunityPostType)}
-											class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+											class="min-h-[34px] shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition-colors"
 											style={activePostTypeFilter === pt.id
 												? `background-color: ${themeColor.button}; border-color: ${themeColor.button}; color: ${themeColor.buttonText};`
 												: `background-color: ${themeColor.cover}; border-color: ${themeColor.toggle}; color: ${themeColor.lightText};`}
@@ -1149,7 +1149,7 @@
 										type="button"
 										onclick={() =>
 											(activeHashtagFilter = activeHashtagFilter === ht.tag ? '' : ht.tag)}
-										class="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
+										class="min-h-[32px] shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
 										style={activeHashtagFilter === ht.tag
 											? `background-color: ${themeColor.button}; border-color: ${themeColor.button}; color: ${themeColor.buttonText};`
 											: `background-color: ${themeColor.smallCover}; border-color: ${themeColor.toggle}; color: ${themeColor.button};`}
@@ -1164,7 +1164,7 @@
 											activeHashtagFilter = '';
 											activePostTypeFilter = '';
 										}}
-										class="text-xs underline"
+										class="shrink-0 whitespace-nowrap text-xs underline"
 										style="color: {themeColor.lightText};"
 									>
 										Clear filters

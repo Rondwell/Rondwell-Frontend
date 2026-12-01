@@ -31,6 +31,7 @@
 	export let align: 'start' | 'end' | 'center' = 'start';
 	export let matchAnchorWidth = true;
 	export let triggerClass = '';
+	export let onChange: ((value: string | number) => void) | undefined = undefined;
 
 	const dispatch = createEventDispatcher<{ change: { value: string | number } }>();
 
@@ -55,6 +56,7 @@
 		value = opt.value;
 		open = false;
 		dispatch('change', { value: opt.value });
+		onChange?.(opt.value);
 		triggerEl?.focus?.();
 	}
 

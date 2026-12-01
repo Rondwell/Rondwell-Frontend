@@ -55,19 +55,19 @@
 </script>
 
 {#if community}
-	<div class="mx-auto w-full max-w-5xl space-y-6 pb-10">
+	<div class="mx-auto w-full min-w-0 max-w-5xl space-y-5 pb-8">
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-			<div>
+			<div class="min-w-0">
 				<h1 class="text-xl font-bold text-[#17161E] sm:text-2xl">Linked Events &amp; Collections</h1>
-				<p class="text-xs text-[#6B6878]">
+				<p class="text-xs text-[#6B6878] sm:text-sm">
 					Connect your Rondwell events and event collections directly into {community.name}.
 				</p>
 			</div>
 
-			<div class="flex items-center gap-2">
+			<div class="flex flex-wrap items-center gap-2">
 				<a
 					href={`/community/${community._id}`}
-					class="inline-flex items-center gap-1.5 rounded-xl border border-black/10 bg-white px-3.5 py-2 text-xs font-semibold text-[#17161E] hover:bg-black/5"
+					class="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-black/10 bg-white px-3.5 py-2 text-xs font-semibold text-[#17161E] transition hover:bg-black/5"
 				>
 					<Icon icon="mdi:arrow-left" width="15" />
 					Workspace
@@ -76,7 +76,7 @@
 					<button
 						type="button"
 						on:click={() => (showLinkModal = true)}
-						class="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#513BE2] to-[#DB3EC6] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-95"
+						class="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#513BE2] to-[#DB3EC6] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-95 sm:flex-initial"
 					>
 						<Icon icon="mdi:link-plus" width="16" />
 						Link Event / Collection
@@ -86,13 +86,13 @@
 		</div>
 
 		{#if loading}
-			<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
 				{#each [1, 2, 3] as _}
 					<div class="h-44 animate-pulse rounded-2xl bg-white/80"></div>
 				{/each}
 			</div>
 		{:else if links.length === 0}
-			<div class="rounded-3xl border border-black/8 bg-white/95 p-12 text-center shadow-sm">
+			<div class="rounded-2xl border border-black/8 bg-white p-8 text-center shadow-sm sm:rounded-3xl sm:p-12">
 				<div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#513BE2]/10 text-[#513BE2]">
 					<Icon icon="mdi:calendar-multiple" width="24" />
 				</div>
@@ -104,7 +104,7 @@
 					<button
 						type="button"
 						on:click={() => (showLinkModal = true)}
-						class="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white"
+						class="mt-4 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white"
 					>
 						<Icon icon="mdi:link-plus" width="16" />
 						Link Your First Event
@@ -112,11 +112,11 @@
 				{/if}
 			</div>
 		{:else}
-			<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
 				{#each links as link (link._id)}
 					{@const href = link.targetType === 'EVENT' ? `/event-page/${link.targetId}` : `/c/${link.slug || link.targetId}`}
-					<div class="flex flex-col justify-between overflow-hidden rounded-2xl border border-black/8 bg-white/95 shadow-xs transition hover:shadow-md">
-						<a {href} class="block">
+					<div class="flex min-w-0 flex-col justify-between overflow-hidden rounded-2xl border border-black/8 bg-white shadow-xs transition hover:shadow-md">
+						<a {href} class="block min-w-0">
 							<div class="relative h-32 w-full bg-gradient-to-br from-[#513BE2]/20 to-[#DB3EC6]/20">
 								{#if link.bannerUrl}
 									<img src={link.bannerUrl} alt={link.title} class="h-full w-full object-cover" />
@@ -138,15 +138,15 @@
 								{/if}
 							</div>
 						</a>
-						<div class="flex items-center justify-between border-t border-black/6 px-4 py-2.5">
-							<a {href} class="text-xs font-semibold text-[#513BE2] hover:underline">
+						<div class="flex items-center justify-between border-t border-black/6 px-4 py-2">
+							<a {href} class="inline-flex min-h-[36px] items-center text-xs font-semibold text-[#513BE2] hover:underline">
 								Open Page →
 							</a>
 							{#if isAdmin}
 								<button
 									type="button"
 									on:click={() => (unlinkTarget = link)}
-									class="text-xs font-semibold text-red-500 hover:text-red-700"
+									class="inline-flex min-h-[36px] items-center rounded-lg px-2 text-xs font-semibold text-red-500 hover:bg-red-50 hover:text-red-700"
 								>
 									Unlink
 								</button>

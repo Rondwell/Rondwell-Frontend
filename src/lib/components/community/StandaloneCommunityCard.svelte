@@ -23,7 +23,7 @@
 </script>
 
 <div
-	class="group flex flex-col justify-between overflow-hidden rounded-[22px] border border-black/8 bg-white/85 shadow-[0_2px_12px_rgba(17,15,28,0.04)] backdrop-blur-md transition-all hover:-translate-y-0.5 hover:shadow-[0_10px_28px_rgba(81,59,226,0.1)]"
+	class="group flex min-w-0 flex-col justify-between overflow-hidden rounded-[22px] border border-black/8 bg-white/90 shadow-[0_2px_12px_rgba(17,15,28,0.04)] backdrop-blur-md transition-all hover:-translate-y-0.5 hover:shadow-[0_10px_28px_rgba(81,59,226,0.1)]"
 >
 	<div>
 		<!-- Cover -->

@@ -16,6 +16,7 @@
 	import Icon from '@iconify/svelte';
 	import { onDestroy } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
+	import CustomSelect, { type SelectOption } from '../CustomSelect.svelte';
 	import CommunityLiveBadge from './CommunityLiveBadge.svelte';
 
 	interface ParticipantOption {
@@ -95,6 +96,21 @@
 		}
 		return Array.from(map.values());
 	});
+
+	const dmOptions = $derived<SelectOption[]>([
+		{
+			value: '',
+			label: 'Public room chat',
+			icon: 'mdi:forum-outline',
+			description: 'Visible to everyone in this room'
+		},
+		...dmRecipients.map((person) => ({
+			value: person.id,
+			label: `Private DM: ${person.name}`,
+			icon: 'mdi:lock-outline',
+			description: 'Private 1-on-1 message'
+		}))
+	]);
 
 	const visibleMessages = $derived.by(() => {
 		if (!settings.allowPrivateChat || !privateRecipientId) {
@@ -300,38 +316,34 @@
 </script>
 
 <div
-	class="flex flex-col overflow-hidden rounded-2xl"
+	class="flex min-w-0 flex-col overflow-hidden rounded-2xl"
 	style="background-color: {themeColor.cover}; border: 1px solid {themeColor.toggle};"
 >
 	<!-- Chat Header -->
 	<div
-		class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3"
+		class="flex flex-col gap-2.5 border-b px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
 		style="border-color: {themeColor.toggle};"
 	>
-		<div class="flex items-center gap-2">
-			<Icon icon="mdi:chat-processing-outline" width="18" style="color: {themeColor.button};" />
-			<span class="text-sm font-semibold" style="color: {themeColor.text};">
+		<div class="flex min-w-0 items-center gap-2">
+			<Icon icon="mdi:chat-processing-outline" width="18" class="shrink-0" style="color: {themeColor.button};" />
+			<span class="truncate text-sm font-semibold" style="color: {themeColor.text};">
 				{roomName ? `${roomName} Chat` : 'Room Chat'}
 			</span>
 			<CommunityLiveBadge status={wsStatus} {themeColor} />
 		</div>
 
 		{#if isAuthenticated && settings.allowPrivateChat}
-			<div class="flex items-center gap-2">
-				<label for="dm-recipient" class="text-xs font-medium" style="color: {themeColor.lightText};">
-					Channel:
-				</label>
-				<select
+			<div class="flex items-center gap-2 sm:w-56">
+				<CustomSelect
 					id="dm-recipient"
+					size="sm"
 					bind:value={privateRecipientId}
-					class="min-h-[36px] rounded-xl border px-2.5 py-1 text-xs outline-none"
-					style="background-color: {themeColor.bg}; border-color: {themeColor.toggle}; color: {themeColor.text};"
-				>
-					<option value="">Public room chat</option>
-					{#each dmRecipients as person (person.id)}
-						<option value={person.id}>Private DM: {person.name}</option>
-					{/each}
-				</select>
+					options={dmOptions}
+					ariaLabel="Chat channel"
+					minWidth={220}
+					align="end"
+					triggerClass="w-full"
+				/>
 			</div>
 		{/if}
 	</div>
@@ -403,9 +415,14 @@
 							</div>
 						{/if}
 
-						<div class="flex items-start justify-between gap-2">
+						<div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
 							<div class="min-w-0 flex-1">
 								<div class="flex flex-wrap items-center gap-1.5">
+									<span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
+										style="background-color: {themeColor.smallCover}; color: {themeColor.button};"
+									>
+										{(msg.senderDisplayName || 'A').charAt(0).toUpperCase()}
+									</span>
 									<span class="text-xs font-semibold" style="color: {themeColor.text};">
 										{msg.senderDisplayName || 'Attendee'}
 									</span>
@@ -423,7 +440,7 @@
 								</div>
 
 								{#if msg.content}
-									<p class="mt-1 whitespace-pre-wrap break-words text-sm" style="color: {themeColor.text};">
+									<p class="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed" style="color: {themeColor.text};">
 										{msg.content}
 									</p>
 								{/if}
@@ -442,7 +459,7 @@
 								{/if}
 							</div>
 
-							<div class="flex flex-shrink-0 items-center gap-1">
+							<div class="flex flex-shrink-0 items-center gap-1 border-t pt-1.5 sm:border-0 sm:pt-0" style="border-color: {themeColor.toggle};">
 								{#if settings.allowUpvoteDownvote && !isMine && socketReady}
 									<button
 										type="button"
@@ -556,7 +573,7 @@
 				oninput={handleTyping}
 				onkeydown={(e) => e.key === 'Enter' && !e.shiftKey && handleSend()}
 				placeholder={privateRecipientId ? 'Send a private message…' : 'Message this room…'}
-				class="min-h-[40px] flex-1 rounded-xl border px-3.5 py-2 text-sm outline-none"
+				class="min-h-[42px] min-w-0 flex-1 rounded-xl border px-3.5 py-2 text-sm outline-none"
 				style="background-color: {themeColor.bg}; border-color: {themeColor.toggle}; color: {themeColor.text};"
 			/>
 
@@ -564,7 +581,7 @@
 				type="button"
 				disabled={sending || !draft.trim()}
 				onclick={handleSend}
-				class="flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
+				class="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
 				style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 			>
 				{#if sending}

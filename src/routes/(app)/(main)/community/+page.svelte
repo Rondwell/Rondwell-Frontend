@@ -201,18 +201,18 @@
 	<title>Community | Rondwell</title>
 </svelte:head>
 
-<div class="w-full pb-16">
+<div class="w-full min-w-0 pb-8">
 	<!-- Header -->
-	<div class="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-		<div>
+	<div class="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+		<div class="min-w-0">
 			<h1 class="text-2xl font-bold tracking-tight text-[#17161E] sm:text-3xl">Community</h1>
-			<p class="mt-1 text-sm text-[#6B6878]">
-				Discover forums, follow creators, connect events & collections, and build thriving member hubs.
+			<p class="mt-1 text-xs leading-relaxed text-[#6B6878] sm:text-sm">
+				Discover forums, follow creators, connect events &amp; collections, and build thriving member hubs.
 			</p>
 		</div>
 		<a
 			href="/community/create"
-			class="inline-flex w-fit items-center gap-2 rounded-full bg-gradient-to-r from-[#513BE2] via-[#963DD4] to-[#DB3EC6] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95"
+			class="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#513BE2] via-[#963DD4] to-[#DB3EC6] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95 sm:w-fit"
 		>
 			<Icon icon="mdi:plus" class="h-4 w-4" />
 			Create Community
@@ -221,7 +221,7 @@
 
 	<!-- Tabs & Search -->
 	<div class="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-		<div class="flex flex-wrap items-center gap-1.5 rounded-2xl border border-black/8 bg-white/80 p-1.5 backdrop-blur-md">
+		<div class="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-2xl border border-black/[0.07] bg-white/90 p-1.5 shadow-2xs backdrop-blur-md">
 			{#each [
 				{ id: 'discover', label: 'Discover', count: null },
 				{ id: 'joined', label: 'Joined', count: joinedCommunities.length },
@@ -231,7 +231,7 @@
 				<button
 					type="button"
 					on:click={() => (activeTab = tab.id as typeof activeTab)}
-					class="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition sm:text-sm {activeTab === tab.id
+					class="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm {activeTab === tab.id
 						? 'bg-[#17161E] text-white shadow-sm'
 						: 'text-[#6B6878] hover:bg-black/5 hover:text-[#17161E]'}"
 				>
@@ -246,7 +246,7 @@
 		</div>
 
 		<form
-			class="relative w-full lg:max-w-xs"
+			class="relative w-full min-w-0 lg:max-w-xs"
 			on:submit|preventDefault={() => activeTab === 'discover' && loadDiscoverOnly()}
 		>
 			<Icon icon="mdi:magnify" class="absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#6B6878]" />
@@ -255,15 +255,28 @@
 				bind:value={searchQuery}
 				on:input={() => activeTab === 'discover' && loadDiscoverOnly()}
 				placeholder="Search communities or #hashtags"
-				class="w-full rounded-2xl border border-black/8 bg-white/85 py-2.5 pr-4 pl-10 text-sm text-[#17161E] placeholder:text-[#6B6878] focus:border-[#513BE2] focus:outline-none"
+				class="min-h-[42px] w-full rounded-2xl border border-black/[0.08] bg-white/90 py-2.5 pr-9 pl-10 text-sm text-[#17161E] placeholder:text-[#6B6878] focus:border-[#513BE2] focus:outline-none focus:ring-2 focus:ring-[#513BE2]/15"
 			/>
+			{#if searchQuery}
+				<button
+					type="button"
+					aria-label="Clear search"
+					on:click={() => {
+						searchQuery = '';
+						if (activeTab === 'discover') loadDiscoverOnly();
+					}}
+					class="absolute top-1/2 right-2.5 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-[#6B6878] hover:bg-black/5"
+				>
+					<Icon icon="mdi:close" width="15" />
+				</button>
+			{/if}
 		</form>
 	</div>
 
 	{#if activeTab === 'discover'}
 		<!-- Categories & Trending Hashtags -->
 		<div class="mb-5 space-y-2.5">
-			<div class="flex flex-wrap items-center gap-1.5">
+			<div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap">
 				{#each categories as cat}
 					<button
 						type="button"
@@ -271,9 +284,9 @@
 							selectedCategory = cat;
 							loadDiscoverOnly();
 						}}
-						class="rounded-full border px-3.5 py-1.5 text-xs font-semibold transition {selectedCategory === cat
+						class="min-h-[34px] shrink-0 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold transition {selectedCategory === cat
 							? 'border-[#17161E] bg-[#17161E] text-white'
-							: 'border-black/8 bg-white/80 text-[#6B6878] hover:bg-white'}"
+							: 'border-black/8 bg-white/85 text-[#6B6878] hover:bg-white'}"
 					>
 						{cat}
 					</button>
@@ -281,13 +294,13 @@
 			</div>
 
 			{#if trendingHashtags.length > 0}
-				<div class="flex flex-wrap items-center gap-1.5">
-					<span class="mr-1 text-xs font-semibold text-[#6B6878]">Trending:</span>
+				<div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap">
+					<span class="mr-1 shrink-0 text-xs font-semibold text-[#6B6878]">Trending:</span>
 					{#each trendingHashtags as ht (ht.tag)}
 						<button
 							type="button"
 							on:click={() => selectHashtag(ht.tag)}
-							class="rounded-full border px-2.5 py-1 text-xs font-medium transition {selectedHashtag === ht.tag
+							class="shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium transition {selectedHashtag === ht.tag
 								? 'border-[#513BE2] bg-[#513BE2] text-white'
 								: 'border-[#513BE2]/20 bg-[#F4F3FF] text-[#513BE2] hover:bg-[#EAE7FF]'}"
 						>
@@ -298,7 +311,7 @@
 						<button
 							type="button"
 							on:click={() => selectHashtag(selectedHashtag)}
-							class="text-xs font-medium text-[#6B6878] underline"
+							class="shrink-0 whitespace-nowrap text-xs font-medium text-[#6B6878] underline"
 						>
 							Clear #{selectedHashtag}
 						</button>
@@ -309,14 +322,14 @@
 	{/if}
 
 	{#if loading}
-		<div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
 			{#each [1, 2, 3, 4, 5, 6] as _}
-				<div class="h-72 animate-pulse rounded-[22px] bg-white/70"></div>
+				<div class="h-72 animate-pulse rounded-[22px] bg-white/75"></div>
 			{/each}
 		</div>
 	{:else if activeTab === 'discover'}
 		{#if discoverCommunities.length === 0}
-			<div class="rounded-[22px] border border-black/8 bg-white/80 p-10 text-center shadow-sm backdrop-blur-md">
+			<div class="rounded-[22px] border border-black/8 bg-white/85 p-8 text-center shadow-sm backdrop-blur-md sm:p-10">
 				<Icon icon="solar:users-group-rounded-bold-duotone" class="mx-auto mb-3 h-12 w-12 text-[#513BE2]/60" />
 				<h2 class="text-lg font-semibold text-[#17161E]">No matching communities yet</h2>
 				<p class="mx-auto mt-1 max-w-md text-sm text-[#6B6878]">
@@ -324,13 +337,13 @@
 				</p>
 				<a
 					href="/community/create"
-					class="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white"
+					class="mt-4 inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white"
 				>
 					<Icon icon="mdi:plus" width="16" /> Create Community
 				</a>
 			</div>
 		{:else}
-			<div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
 				{#each discoverCommunities as community (community._id)}
 					<StandaloneCommunityCard
 						{community}
@@ -343,19 +356,19 @@
 		{/if}
 	{:else if activeTab === 'joined'}
 		{#if filteredJoined.length === 0}
-			<div class="rounded-[22px] border border-black/8 bg-white/80 p-10 text-center">
+			<div class="rounded-[22px] border border-black/8 bg-white/85 p-8 text-center sm:p-10">
 				<p class="text-base font-semibold text-[#17161E]">You haven't joined or followed any communities yet</p>
 				<p class="mt-1 text-sm text-[#6B6878]">Switch to Discover to explore public forums and discussions.</p>
 				<button
 					type="button"
 					on:click={() => (activeTab = 'discover')}
-					class="mt-4 rounded-full bg-[#17161E] px-5 py-2 text-xs font-semibold text-white"
+					class="mt-4 min-h-[42px] rounded-full bg-[#17161E] px-5 py-2 text-xs font-semibold text-white"
 				>
 					Explore Communities
 				</button>
 			</div>
 		{:else}
-			<div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
 				{#each filteredJoined as community (community._id)}
 					<StandaloneCommunityCard
 						{community}
@@ -367,20 +380,20 @@
 		{/if}
 	{:else if activeTab === 'managed'}
 		{#if filteredManaged.length === 0}
-			<div class="rounded-[22px] border border-black/8 bg-white/80 p-10 text-center">
+			<div class="rounded-[22px] border border-black/8 bg-white/85 p-8 text-center sm:p-10">
 				<p class="text-base font-semibold text-[#17161E]">No communities managed yet</p>
 				<p class="mt-1 text-sm text-[#6B6878]">
-					Create your own standalone community hub, link events & collections, and optionally monetize access.
+					Create your own standalone community hub, link events &amp; collections, and optionally monetize access.
 				</p>
 				<a
 					href="/community/create"
-					class="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white"
+					class="mt-4 inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white"
 				>
 					<Icon icon="mdi:plus" width="16" /> Create Community
 				</a>
 			</div>
 		{:else}
-			<div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
 				{#each filteredManaged as community (community._id)}
 					<StandaloneCommunityCard {community} showManage={true} />
 				{/each}
@@ -388,7 +401,7 @@
 		{/if}
 	{:else}
 		{#if invites.length === 0}
-			<div class="rounded-[22px] border border-black/8 bg-white/80 p-10 text-center">
+			<div class="rounded-[22px] border border-black/8 bg-white/85 p-8 text-center sm:p-10">
 				<Icon icon="mdi:email-open-outline" class="mx-auto mb-2 h-10 w-10 text-[#6B6878]" />
 				<p class="text-base font-semibold text-[#17161E]">No pending invites</p>
 				<p class="mt-1 text-sm text-[#6B6878]">Community invitations sent to your account or email will appear here.</p>
@@ -396,28 +409,28 @@
 		{:else}
 			<div class="space-y-3">
 				{#each invites as inv (inv._id)}
-					<div class="flex flex-col justify-between gap-4 rounded-2xl border border-black/8 bg-white/85 p-4 shadow-sm sm:flex-row sm:items-center">
-						<div class="flex items-center gap-3">
-							<div class="flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-[#513BE2] to-[#DB3EC6] text-base font-bold text-white">
+					<div class="flex flex-col justify-between gap-4 rounded-2xl border border-black/8 bg-white/90 p-4 shadow-sm sm:flex-row sm:items-center">
+						<div class="flex min-w-0 items-center gap-3">
+							<div class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-[#513BE2] to-[#DB3EC6] text-base font-bold text-white">
 								{#if inv.community?.avatarUrl}
 									<img src={inv.community.avatarUrl} alt={inv.community.name} class="h-full w-full object-cover" />
 								{:else}
 									{(inv.community?.name || 'C').charAt(0).toUpperCase()}
 								{/if}
 							</div>
-							<div>
-								<p class="text-sm font-bold text-[#17161E]">{inv.community?.name || 'Community Invite'}</p>
-								<p class="text-xs text-[#6B6878]">
+							<div class="min-w-0 flex-1">
+								<p class="truncate text-sm font-bold text-[#17161E]">{inv.community?.name || 'Community Invite'}</p>
+								<p class="truncate text-xs text-[#6B6878]">
 									Invited as <span class="font-semibold text-[#513BE2]">{inv.role}</span> · {inv.community?.category || 'General'}
 								</p>
 							</div>
 						</div>
-						<div class="flex items-center gap-2">
+						<div class="grid grid-cols-2 gap-2 sm:flex sm:shrink-0 sm:items-center">
 							<button
 								type="button"
 								disabled={inviteBusyId === inv._id}
 								on:click={() => handleDeclineInvite(inv)}
-								class="min-h-[38px] rounded-xl border border-black/10 px-4 py-2 text-xs font-semibold text-[#6B6878] hover:bg-black/5 disabled:opacity-50"
+								class="min-h-[40px] rounded-xl border border-black/10 px-4 py-2 text-xs font-semibold text-[#6B6878] hover:bg-black/5 disabled:opacity-50"
 							>
 								Decline
 							</button>
@@ -425,7 +438,7 @@
 								type="button"
 								disabled={inviteBusyId === inv._id}
 								on:click={() => handleAcceptInvite(inv)}
-								class="min-h-[38px] rounded-xl bg-[#513BE2] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+								class="min-h-[40px] rounded-xl bg-[#513BE2] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
 							>
 								{inviteBusyId === inv._id ? 'Joining...' : 'Accept Invite'}
 							</button>

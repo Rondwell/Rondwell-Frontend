@@ -33,8 +33,14 @@
 	export let panelClass = '';
 	/** Extra elements that should not count as "outside" (e.g. a second trigger). */
 	export let ignore: Array<HTMLElement | null> = [];
+	export let onClose: (() => void) | undefined = undefined;
 
 	const dispatch = createEventDispatcher<{ close: null }>();
+
+	function requestClose() {
+		dispatch('close', null);
+		onClose?.();
+	}
 
 	let panel: HTMLDivElement | null = null;
 	let placement: 'bottom' | 'top' = 'bottom';
@@ -106,13 +112,13 @@
 	}
 
 	function handlePointerDown(event: PointerEvent) {
-		if (!isInside(event.target as Node)) dispatch('close', null);
+		if (!isInside(event.target as Node)) requestClose();
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
 		if (event.key === 'Escape') {
 			event.stopPropagation();
-			dispatch('close', null);
+			requestClose();
 			anchor?.focus?.();
 		}
 	}
@@ -189,7 +195,7 @@
 		<div
 			class="glass-sheet-backdrop"
 			use:portal
-			on:click={() => dispatch('close', null)}
+			on:click={requestClose}
 		></div>
 	{/if}
 	<div

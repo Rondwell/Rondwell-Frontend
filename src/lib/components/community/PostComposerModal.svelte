@@ -7,6 +7,7 @@
 		type CommunityPostType
 	} from '$lib/services/community.services';
 	import { DEFAULT_THEME, type Color } from '$lib/utils/colors';
+	import { portal } from '$lib/utils/portal';
 	import Icon from '@iconify/svelte';
 	import Image from '@tiptap/extension-image';
 	import Link from '@tiptap/extension-link';
@@ -274,11 +275,20 @@
 	export function resetAfterSubmit() {
 		reset(true);
 	}
+
+	function handleKeydown(e: KeyboardEvent) {
+		if (open && e.key === 'Escape' && !submitting) {
+			close();
+		}
+	}
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 {#if open}
 	<div
-		class="fixed inset-0 z-[999] flex items-center justify-center p-4"
+		use:portal
+		class="fixed inset-0 z-[900] flex items-end justify-center p-0 sm:items-center sm:p-4"
 		role="dialog"
 		aria-modal="true"
 		aria-labelledby="post-composer-title"
@@ -291,25 +301,27 @@
 		></button>
 
 		<div
-			class="relative z-10 flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+			class="relative z-10 flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-[28px] shadow-2xl sm:rounded-[26px]"
 			style="background-color: {themeColor.bg}; border: 1px solid {themeColor.toggle};"
 		>
+			<div class="mx-auto mt-2.5 h-1 w-10 rounded-full bg-black/15 sm:hidden" aria-hidden="true"></div>
+
 			<!-- Header -->
 			<div
 				class="flex items-center justify-between border-b px-5 py-4"
 				style="border-color: {themeColor.toggle};"
 			>
-				<div>
+				<div class="min-w-0">
 					<h2 id="post-composer-title" class="text-base font-semibold" style="color: {themeColor.text};">
 						Create Post
 					</h2>
 					{#if roomName}
-						<p class="text-xs" style="color: {themeColor.lightText};">in {roomName}</p>
+						<p class="truncate text-xs" style="color: {themeColor.lightText};">in {roomName}</p>
 					{/if}
 				</div>
 				<button
 					type="button"
-					class="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full"
+					class="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-full"
 					style="background-color: {themeColor.smallCover}; color: {themeColor.lightText};"
 					aria-label="Close"
 					onclick={close}
@@ -497,13 +509,13 @@
 								type="url"
 								bind:value={linkUrl}
 								placeholder="https://example.com"
-								class="flex-1 rounded-md border px-2 py-1 text-sm outline-none"
+								class="min-w-0 flex-1 rounded-md border px-2 py-1 text-sm outline-none"
 								style="border-color: {themeColor.toggle}; background-color: {themeColor.bg}; color: {themeColor.text};"
 								onkeydown={(e) => e.key === 'Enter' && insertLink()}
 							/>
 							<button
 								type="button"
-								class="min-h-[34px] rounded-md px-3 py-1 text-xs font-medium"
+								class="min-h-[34px] shrink-0 rounded-md px-3 py-1 text-xs font-medium"
 								style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 								onclick={insertLink}
 							>
@@ -570,16 +582,16 @@
 					<div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
 						<div>
 							<p class="mb-1 text-xs font-medium" style="color: {themeColor.lightText};">Post Format</p>
-							<div class="flex gap-1.5">
+							<div class="grid grid-cols-3 gap-1.5">
 								{#each [
 									{ id: 'DISCUSSION', label: 'Discussion' },
-									{ id: 'THREAD', label: 'Forum Thread' },
-									{ id: 'ANNOUNCEMENT', label: 'Announcement' }
+									{ id: 'THREAD', label: 'Thread' },
+									{ id: 'ANNOUNCEMENT', label: 'Update' }
 								] as pt (pt.id)}
 									<button
 										type="button"
 										onclick={() => (postType = pt.id as CommunityPostType)}
-										class="min-h-[34px] rounded-xl border px-2.5 py-1 text-xs font-medium transition-colors"
+										class="min-h-[38px] rounded-xl border px-2 py-1 text-xs font-medium transition-colors"
 										style="background-color: {postType === pt.id
 											? themeColor.smallCover
 											: themeColor.cover}; border-color: {postType === pt.id
@@ -593,7 +605,7 @@
 						</div>
 						<div>
 							<p class="mb-1 text-xs font-medium" style="color: {themeColor.lightText};">Hashtags</p>
-							<div class="flex gap-1.5">
+							<div class="flex items-center gap-1.5">
 								<input
 									bind:value={hashtagInput}
 									placeholder="#devfest, #networking"
@@ -603,13 +615,13 @@
 											addHashtagFromInput();
 										}
 									}}
-									class="min-h-[34px] flex-1 rounded-xl border px-3 py-1 text-xs outline-none"
+									class="min-h-[38px] min-w-0 flex-1 rounded-xl border px-3 py-1 text-xs outline-none"
 									style="background-color: {themeColor.cover}; border-color: {themeColor.toggle}; color: {themeColor.text};"
 								/>
 								<button
 									type="button"
 									onclick={addHashtagFromInput}
-									class="min-h-[34px] rounded-xl px-3 py-1 text-xs font-medium"
+									class="min-h-[38px] shrink-0 rounded-xl px-3 py-1 text-xs font-semibold"
 									style="background-color: {themeColor.smallCover}; color: {themeColor.button};"
 								>
 									Add
@@ -641,20 +653,20 @@
 
 			<!-- Footer -->
 			<div
-				class="flex items-center justify-end gap-2 border-t px-5 py-4"
+				class="grid grid-cols-2 gap-2 border-t px-5 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:flex sm:items-center sm:justify-end"
 				style="border-color: {themeColor.toggle};"
 			>
 				<button
 					type="button"
-					class="min-h-[40px] rounded-xl px-4 py-2 text-sm"
-					style="color: {themeColor.lightText};"
+					class="min-h-[42px] rounded-xl px-4 py-2 text-sm font-medium"
+					style="background-color: {themeColor.smallCover}; color: {themeColor.text};"
 					onclick={close}
 				>
 					Cancel
 				</button>
 				<button
 					type="button"
-					class="flex min-h-[40px] items-center gap-1.5 rounded-xl px-5 py-2 text-sm font-medium disabled:opacity-50"
+					class="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-5 py-2 text-sm font-semibold disabled:opacity-50"
 					style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 					onclick={submit}
 					disabled={submitting || !title.trim()}

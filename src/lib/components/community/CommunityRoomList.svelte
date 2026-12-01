@@ -2,6 +2,7 @@
 	import type { CommunityRoom } from '$lib/services/community.services';
 	import { DEFAULT_THEME, type Color } from '$lib/utils/colors';
 	import Icon from '@iconify/svelte';
+	import GlassPopover from '../GlassPopover.svelte';
 
 	interface Props {
 		rooms?: CommunityRoom[];
@@ -26,15 +27,23 @@
 	}: Props = $props();
 
 	let openMenuRoomId = $state<string | null>(null);
+	let menuAnchorEl = $state<HTMLElement | null>(null);
 
-	function toggleMenu(roomId: string, e: Event) {
+	const activeMenuRoom = $derived(rooms.find((r) => r._id === openMenuRoomId) ?? null);
+
+	function toggleMenu(roomId: string, e: MouseEvent) {
 		e.stopPropagation();
-		openMenuRoomId = openMenuRoomId === roomId ? null : roomId;
+		if (openMenuRoomId === roomId) {
+			openMenuRoomId = null;
+			return;
+		}
+		menuAnchorEl = e.currentTarget as HTMLElement;
+		openMenuRoomId = roomId;
 	}
 </script>
 
 <!-- Mobile horizontal pill bar -->
-<div class="mb-4 md:hidden">
+<div class="mb-3 w-full min-w-0 md:hidden">
 	<div class="mb-2 flex items-center justify-between">
 		<span class="text-xs font-semibold tracking-wide uppercase" style="color: {themeColor.lightText};">
 			Rooms ({rooms.length})
@@ -43,7 +52,7 @@
 			<button
 				type="button"
 				onclick={() => onCreateRoom?.()}
-				class="inline-flex min-h-[36px] items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium"
+				class="inline-flex min-h-[36px] items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold"
 				style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 			>
 				<Icon icon="mdi:plus" width="15" /> New Room
@@ -79,46 +88,17 @@
 					</span>
 				</button>
 				{#if canManage}
-					<div class="relative flex items-center pr-1">
+					<div class="flex items-center pr-1">
 						<button
 							type="button"
 							aria-label="Room actions for {room.name}"
+							aria-expanded={openMenuRoomId === room._id}
 							onclick={(e) => toggleMenu(room._id, e)}
-							class="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg"
+							class="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg hover:bg-black/5"
 							style="color: {themeColor.lightText};"
 						>
 							<Icon icon="mdi:dots-vertical" width="16" />
 						</button>
-						{#if openMenuRoomId === room._id}
-							<div
-								class="absolute right-0 top-full z-40 mt-1 w-36 rounded-xl border p-1 shadow-lg"
-								style="background-color: {themeColor.bg}; border-color: {themeColor.toggle};"
-							>
-								<button
-									type="button"
-									onclick={() => {
-										openMenuRoomId = null;
-										onEditRoom?.(room);
-									}}
-									class="flex min-h-[36px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium hover:opacity-80"
-									style="color: {themeColor.text};"
-								>
-									<Icon icon="mdi:pencil-outline" width="14" /> Edit
-								</button>
-								{#if !room.isDefault}
-									<button
-										type="button"
-										onclick={() => {
-											openMenuRoomId = null;
-											onDeleteRoom?.(room);
-										}}
-										class="flex min-h-[36px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-red-600 hover:bg-red-50"
-									>
-										<Icon icon="mdi:trash-can-outline" width="14" /> Delete
-									</button>
-								{/if}
-							</div>
-						{/if}
 					</div>
 				{/if}
 			</div>
@@ -194,46 +174,17 @@
 					</button>
 
 					{#if canManage}
-						<div class="relative flex-shrink-0 pr-1">
+						<div class="flex-shrink-0 pr-1">
 							<button
 								type="button"
 								aria-label="Room actions for {room.name}"
+								aria-expanded={openMenuRoomId === room._id}
 								onclick={(e) => toggleMenu(room._id, e)}
 								class="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg transition-colors hover:bg-black/5"
 								style="color: {themeColor.lightText};"
 							>
 								<Icon icon="mdi:dots-horizontal" width="18" />
 							</button>
-							{#if openMenuRoomId === room._id}
-								<div
-									class="absolute right-0 top-full z-40 mt-1 w-36 rounded-xl border p-1 shadow-xl"
-									style="background-color: {themeColor.bg}; border-color: {themeColor.toggle};"
-								>
-									<button
-										type="button"
-										onclick={() => {
-											openMenuRoomId = null;
-											onEditRoom?.(room);
-										}}
-										class="flex min-h-[36px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium hover:bg-black/5"
-										style="color: {themeColor.text};"
-									>
-										<Icon icon="mdi:pencil-outline" width="15" /> Edit room
-									</button>
-									{#if !room.isDefault}
-										<button
-											type="button"
-											onclick={() => {
-												openMenuRoomId = null;
-												onDeleteRoom?.(room);
-											}}
-											class="flex min-h-[36px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-red-600 hover:bg-red-50"
-										>
-											<Icon icon="mdi:trash-can-outline" width="15" /> Delete room
-										</button>
-									{/if}
-								</div>
-							{/if}
 						</div>
 					{/if}
 				</div>
@@ -241,3 +192,47 @@
 		</div>
 	{/if}
 </aside>
+
+<GlassPopover
+	open={Boolean(activeMenuRoom)}
+	anchor={menuAnchorEl}
+	align="end"
+	minWidth={176}
+	maxWidth={220}
+	offset={6}
+	label={activeMenuRoom ? `Actions for ${activeMenuRoom.name}` : 'Room actions'}
+	onClose={() => (openMenuRoomId = null)}
+>
+	{#if activeMenuRoom}
+		{@const targetRoom = activeMenuRoom}
+		<div class="relative z-10 p-1.5">
+			<div class="px-2.5 py-1.5 text-[11px] font-semibold tracking-wide text-[#6B6878] uppercase">
+				{targetRoom.emoji || '💬'} {targetRoom.name}
+			</div>
+			<button
+				type="button"
+				onclick={() => {
+					openMenuRoomId = null;
+					onEditRoom?.(targetRoom);
+				}}
+				class="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#17161E] transition hover:bg-black/5"
+			>
+				<Icon icon="mdi:pencil-outline" width="16" class="text-[#513BE2]" />
+				Edit room
+			</button>
+			{#if !targetRoom.isDefault}
+				<button
+					type="button"
+					onclick={() => {
+						openMenuRoomId = null;
+						onDeleteRoom?.(targetRoom);
+					}}
+					class="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-red-600 transition hover:bg-red-50"
+				>
+					<Icon icon="mdi:trash-can-outline" width="16" />
+					Delete room
+				</button>
+			{/if}
+		</div>
+	{/if}
+</GlassPopover>

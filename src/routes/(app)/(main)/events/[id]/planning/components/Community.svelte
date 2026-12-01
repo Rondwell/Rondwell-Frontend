@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/stores';
+	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
 	import { CommunityRoomModal, ConfirmModal } from '$lib/components/community';
 	import {
 		appointRoomModerator,
@@ -353,9 +354,25 @@
 	$: filteredChatRooms = chatRooms.filter(
 		(r) => !searchQuery || r.name.toLowerCase().includes(searchQuery.toLowerCase())
 	);
+
+	$: candidateOptions = [
+		{ value: '', label: 'Choose admin or attendee…', icon: 'mdi:account-search-outline' },
+		...memberCandidates.map((cand) => ({
+			value: cand.userId,
+			label: cand.label,
+			icon: cand.label.includes('(Admin)') ? 'mdi:shield-account-outline' : 'mdi:account-outline'
+		}))
+	] satisfies SelectOption[];
+
+	const muteDurationOptions: SelectOption[] = [
+		{ value: 900, label: '15 mins', icon: 'mdi:clock-fast', description: 'Short cool-down' },
+		{ value: 3600, label: '1 hour', icon: 'mdi:clock-outline', description: 'Standard 1h timeout' },
+		{ value: 86400, label: '24 hours', icon: 'mdi:calendar-today-outline', description: 'Full-day mute' },
+		{ value: 0, label: 'Unmute', icon: 'mdi:volume-high', description: 'Restore chat privileges' }
+	];
 </script>
 
-<div>
+<div class="w-full min-w-0">
 	<!-- Live View Banner -->
 	{#if showBanner}
 		<div class="mb-4 rounded-lg border p-4">
@@ -388,20 +405,20 @@
 
 	<!-- Header -->
 	<div class="my-6 flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
-		<div>
-			<h1 class="text-2xl font-semibold">Event Community for {eventTitle || 'Event'}</h1>
+		<div class="min-w-0">
+			<h1 class="text-xl font-semibold sm:text-2xl">Event Community for {eventTitle || 'Event'}</h1>
 			<p class="text-sm text-gray-500">
 				Manage your event's community forums, chats, and engagement features.
 			</p>
 		</div>
-		<div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-			<div class="flex items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-sm text-[#5D646F]">
+		<div class="flex w-full flex-col gap-2 sm:flex-row sm:items-center lg:w-fit lg:shrink-0">
+			<div class="flex w-full items-center justify-between gap-3 rounded-xl bg-[#EBECED] px-3.5 py-2.5 text-sm text-[#5D646F] lg:w-fit">
 				<span class="font-medium">Event-Wide Community Forum</span>
 				<button
 					aria-label="Toggle community"
 					aria-pressed={communityEnabled}
 					on:click={toggleCommunity}
-					class="relative h-6 w-10 rounded-full transition-colors duration-300"
+					class="relative h-6 w-10 shrink-0 rounded-full transition-colors duration-300"
 					class:bg-gray-300={!communityEnabled}
 					class:bg-gray-800={communityEnabled}
 				>
@@ -431,38 +448,32 @@
 		</div>
 	{:else}
 		<!-- Stats Cards -->
-		<div class="mb-6 flex w-full flex-wrap gap-3">
-			<div
-				class="flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-[200px] md:w-fit"
-			>
-				<div class="flex h-[44px] w-[44px] items-center justify-center rounded-sm bg-[#DBF4DA]">
+		<div class="mb-6 grid w-full grid-cols-1 gap-3 sm:grid-cols-3">
+			<div class="flex items-center gap-3 rounded-2xl bg-[#FDFDFD] p-3.5 text-sm font-medium shadow-sm">
+				<div class="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-xl bg-[#DBF4DA]">
 					<Icon icon="mdi:account-group" class="text-2xl text-[#3CBD2C]" />
 				</div>
-				<div>
-					<p>{overviewStats.activeUsers}</p>
-					<p class="text-xs text-[#B8BABA]">Active Users</p>
+				<div class="min-w-0">
+					<p class="text-base font-bold text-gray-900">{overviewStats.activeUsers}</p>
+					<p class="text-xs text-[#8E9297]">Active Users</p>
 				</div>
 			</div>
-			<div
-				class="flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-[200px] md:w-fit"
-			>
-				<div class="flex h-[44px] w-[44px] items-center justify-center rounded-sm bg-[#F8E8E0]">
+			<div class="flex items-center gap-3 rounded-2xl bg-[#FDFDFD] p-3.5 text-sm font-medium shadow-sm">
+				<div class="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-xl bg-[#F8E8E0]">
 					<Icon icon="mdi:message-text" class="text-2xl text-[#F87937]" />
 				</div>
-				<div>
-					<p>{overviewStats.totalPosts}</p>
-					<p class="text-xs text-[#B8BABA]">Total Posts</p>
+				<div class="min-w-0">
+					<p class="text-base font-bold text-gray-900">{overviewStats.totalPosts}</p>
+					<p class="text-xs text-[#8E9297]">Total Posts</p>
 				</div>
 			</div>
-			<div
-				class="flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-[200px] md:w-fit"
-			>
-				<div class="flex h-[44px] w-[44px] items-center justify-center rounded-sm bg-[#E4E0FF]">
+			<div class="flex items-center gap-3 rounded-2xl bg-[#FDFDFD] p-3.5 text-sm font-medium shadow-sm">
+				<div class="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-xl bg-[#E4E0FF]">
 					<Icon icon="mdi:chat-processing-outline" class="text-2xl text-[#7762F6]" />
 				</div>
-				<div>
-					<p>{overviewStats.chatRooms}</p>
-					<p class="text-xs text-[#B8BABA]">Chat Rooms</p>
+				<div class="min-w-0">
+					<p class="text-base font-bold text-gray-900">{overviewStats.chatRooms}</p>
+					<p class="text-xs text-[#8E9297]">Chat Rooms</p>
 				</div>
 			</div>
 		</div>
@@ -470,18 +481,18 @@
 		<!-- Community Settings -->
 		<div class="mt-6">
 			<h2 class="text-lg font-semibold">Community Settings</h2>
-			<div class="mt-4 space-y-4 rounded-xl bg-white p-4 shadow-sm md:p-6">
+			<div class="mt-4 space-y-4 rounded-2xl bg-white p-4 shadow-sm md:p-6">
 				<h3 class="border-b pb-3 font-semibold">General Community Settings</h3>
 				<p class="text-xs text-gray-400">
 					Changes apply to the live event page community in real time.
 				</p>
 				<div class="rounded-xl border p-4">
-					<div class="flex items-center justify-between border-b pb-4">
-						<span class="text-sm">Allow Attendees to Create Posts</span>
+					<div class="flex items-center justify-between gap-3 border-b pb-4">
+						<span class="min-w-0 text-sm">Allow Attendees to Create Posts</span>
 						<button
 							aria-label="Toggle posts"
 							on:click={() => (allowPosts = !allowPosts)}
-							class="relative h-6 w-10 rounded-full transition-colors duration-300"
+							class="relative h-6 w-10 shrink-0 rounded-full transition-colors duration-300"
 							class:bg-gray-200={!allowPosts}
 							class:bg-gray-800={allowPosts}
 						>
@@ -491,12 +502,12 @@
 							></span>
 						</button>
 					</div>
-					<div class="mt-4 flex items-center justify-between border-b pb-4">
-						<span class="text-sm">Allow Comments on Posts</span>
+					<div class="mt-4 flex items-center justify-between gap-3 border-b pb-4">
+						<span class="min-w-0 text-sm">Allow Comments on Posts</span>
 						<button
 							aria-label="Toggle comments"
 							on:click={() => (allowComments = !allowComments)}
-							class="relative h-6 w-10 rounded-full transition-colors duration-300"
+							class="relative h-6 w-10 shrink-0 rounded-full transition-colors duration-300"
 							class:bg-gray-200={!allowComments}
 							class:bg-gray-800={allowComments}
 						>
@@ -506,12 +517,12 @@
 							></span>
 						</button>
 					</div>
-					<div class="mt-4 flex items-center justify-between border-b pb-4">
-						<span class="text-sm">Allow Reactions (Likes) on Posts</span>
+					<div class="mt-4 flex items-center justify-between gap-3 border-b pb-4">
+						<span class="min-w-0 text-sm">Allow Reactions (Likes) on Posts</span>
 						<button
 							aria-label="Toggle reactions"
 							on:click={() => (allowReactions = !allowReactions)}
-							class="relative h-6 w-10 rounded-full transition-colors duration-300"
+							class="relative h-6 w-10 shrink-0 rounded-full transition-colors duration-300"
 							class:bg-gray-200={!allowReactions}
 							class:bg-gray-800={allowReactions}
 						>
@@ -521,12 +532,12 @@
 							></span>
 						</button>
 					</div>
-					<div class="mt-4 flex items-center justify-between border-b pb-4">
-						<span class="text-sm">Allow Attendees to Create Public Polls</span>
+					<div class="mt-4 flex items-center justify-between gap-3 border-b pb-4">
+						<span class="min-w-0 text-sm">Allow Attendees to Create Public Polls</span>
 						<button
 							aria-label="Toggle polls"
 							on:click={() => (allowPolls = !allowPolls)}
-							class="relative h-6 w-10 rounded-full transition-colors duration-300"
+							class="relative h-6 w-10 shrink-0 rounded-full transition-colors duration-300"
 							class:bg-gray-200={!allowPolls}
 							class:bg-gray-800={allowPolls}
 						>
@@ -536,12 +547,12 @@
 							></span>
 						</button>
 					</div>
-					<div class="mt-4 flex items-center justify-between border-b pb-4">
-						<span class="text-sm">Allow Attendees to Initiate Private Chats</span>
+					<div class="mt-4 flex items-center justify-between gap-3 border-b pb-4">
+						<span class="min-w-0 text-sm">Allow Attendees to Initiate Private Chats</span>
 						<button
 							aria-label="Toggle private chats"
 							on:click={() => (allowPrivateChat = !allowPrivateChat)}
-							class="relative h-6 w-10 rounded-full transition-colors duration-300"
+							class="relative h-6 w-10 shrink-0 rounded-full transition-colors duration-300"
 							class:bg-gray-200={!allowPrivateChat}
 							class:bg-gray-800={allowPrivateChat}
 						>
@@ -551,12 +562,12 @@
 							></span>
 						</button>
 					</div>
-					<div class="mt-4 flex items-center justify-between border-b pb-4">
-						<span class="text-sm">Allow File Sharing in Public Chats</span>
+					<div class="mt-4 flex items-center justify-between gap-3 border-b pb-4">
+						<span class="min-w-0 text-sm">Allow File Sharing in Public Chats</span>
 						<button
 							aria-label="Toggle file sharing"
 							on:click={() => (allowFileSharing = !allowFileSharing)}
-							class="relative h-6 w-10 rounded-full transition-colors duration-300"
+							class="relative h-6 w-10 shrink-0 rounded-full transition-colors duration-300"
 							class:bg-gray-200={!allowFileSharing}
 							class:bg-gray-800={allowFileSharing}
 						>
@@ -566,12 +577,12 @@
 							></span>
 						</button>
 					</div>
-					<div class="mt-4 flex items-center justify-between">
-						<span class="text-sm">Enable Upvote/Downvote on Posts</span>
+					<div class="mt-4 flex items-center justify-between gap-3">
+						<span class="min-w-0 text-sm">Enable Upvote/Downvote on Posts</span>
 						<button
 							aria-label="Toggle upvote"
 							on:click={() => (allowUpvoteDownvote = !allowUpvoteDownvote)}
-							class="relative h-6 w-10 rounded-full transition-colors duration-300"
+							class="relative h-6 w-10 shrink-0 rounded-full transition-colors duration-300"
 							class:bg-gray-200={!allowUpvoteDownvote}
 							class:bg-gray-800={allowUpvoteDownvote}
 						>
@@ -585,7 +596,7 @@
 
 				<!-- Profanity Filter -->
 				<div>
-					<div class="flex items-center justify-between">
+					<div class="flex items-center justify-between gap-3">
 						<p class="flex items-center gap-1 text-sm font-medium">
 							Enable Profanity Filter
 							<Icon icon="mdi:information-outline" width="14" class="text-gray-400" />
@@ -593,7 +604,7 @@
 						<button
 							aria-label="Toggle profanity filter"
 							on:click={() => (profanityFilterEnabled = !profanityFilterEnabled)}
-							class="relative h-6 w-10 rounded-full transition-colors duration-300"
+							class="relative h-6 w-10 shrink-0 rounded-full transition-colors duration-300"
 							class:bg-gray-200={!profanityFilterEnabled}
 							class:bg-gray-800={profanityFilterEnabled}
 						>
@@ -610,7 +621,7 @@
 						placeholder="e.g., damn, crap, idiot"
 					></textarea>
 					<p class="mt-1 flex items-center gap-1 text-xs text-gray-500">
-						<Icon icon="mdi:information-outline" width="12" class="text-gray-400" />
+						<Icon icon="mdi:information-outline" width="12" class="shrink-0 text-gray-400" />
 						Comma-separated words to auto-filter from community posts and comments.
 					</p>
 				</div>
@@ -619,7 +630,7 @@
 				<button
 					on:click={saveSettings}
 					disabled={saving}
-					class="flex items-center gap-2 rounded-lg bg-gray-900 px-5 py-3 text-sm font-medium text-white disabled:opacity-50"
+					class="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-gray-900 px-5 py-3 text-sm font-medium text-white disabled:opacity-50 sm:w-auto"
 				>
 					<Icon icon="mdi:content-save-check-outline" class="text-lg" />
 					{saving ? 'Saving...' : 'Save Community Settings'}
@@ -657,41 +668,41 @@
 							class="flex flex-col justify-between gap-3 border-b px-4 py-3 last:border-none md:flex-row md:items-center"
 						>
 							<div
-								class="flex w-full flex-col justify-between gap-3 md:w-[68%] md:flex-row md:items-center"
+								class="flex min-w-0 w-full flex-col justify-between gap-2 md:w-[68%] md:flex-row md:items-center"
 							>
-								<div class="flex items-center gap-3">
-									<span class="flex h-7 w-7 items-center justify-center text-lg">
+								<div class="flex min-w-0 items-center gap-3">
+									<span class="flex h-7 w-7 shrink-0 items-center justify-center text-lg">
 										{room.emoji || '💬'}
 									</span>
-									<div class="flex flex-wrap items-center gap-2">
-										<span class="font-medium text-gray-900">{room.name}</span>
+									<div class="flex min-w-0 flex-wrap items-center gap-2">
+										<span class="truncate font-medium text-gray-900">{room.name}</span>
 										{#if room.isDefault}
 											<span
-												class="rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-500"
+												class="shrink-0 rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-500"
 											>
 												Default
 											</span>
 										{/if}
 										{#if room.visibility === 'PRIVATE'}
 											<span
-												class="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700"
+												class="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700"
 											>
 												<Icon icon="mdi:lock-outline" width="11" /> Private
 											</span>
 										{:else}
 											<span
-												class="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700"
+												class="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700"
 											>
 												Public
 											</span>
 										{/if}
 									</div>
 								</div>
-								<div class="truncate text-sm text-gray-500">
+								<div class="min-w-0 truncate text-sm text-gray-500">
 									{room.description || 'No description'}
 								</div>
 							</div>
-							<div class="flex items-center gap-2">
+							<div class="flex flex-wrap items-center gap-2 md:shrink-0">
 								<span class="mr-1 flex items-center gap-1 text-xs text-gray-400">
 									<Icon icon="mdi:message-text-outline" width="14" />
 									{room.postCount ?? 0}
@@ -780,29 +791,30 @@
 								<p class="mb-3 text-xs text-gray-400">No extra moderators assigned yet.</p>
 							{/if}
 
-							<div class="flex flex-col gap-2 sm:flex-row">
+							<div class="flex flex-col gap-2 sm:flex-row sm:items-center">
 								{#if memberCandidates.length > 0}
-									<select
-										bind:value={selectedCandidateId}
-										class="flex-1 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs text-gray-800 outline-none"
-									>
-										<option value="">Choose admin or attendee…</option>
-										{#each memberCandidates as cand}
-											<option value={cand.userId}>{cand.label}</option>
-										{/each}
-									</select>
+									<div class="min-w-0 flex-1">
+										<CustomSelect
+											size="sm"
+											bind:value={selectedCandidateId}
+											options={candidateOptions}
+											placeholder="Choose admin or attendee…"
+											ariaLabel="Choose moderator candidate"
+											minWidth={220}
+										/>
+									</div>
 								{:else}
 									<input
 										bind:value={manualModeratorId}
 										placeholder="Enter user ID"
-										class="flex-1 rounded-lg border border-gray-200 px-3 py-2 text-xs text-gray-800 outline-none"
+										class="min-h-[38px] min-w-0 flex-1 rounded-xl border border-gray-200 px-3 py-2 text-xs text-gray-800 outline-none focus:border-[#513BE2]"
 									/>
 								{/if}
 								<button
 									type="button"
 									disabled={modBusy}
 									on:click={handleAddModerator}
-									class="min-h-[36px] rounded-lg bg-gray-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+									class="min-h-[38px] w-full shrink-0 rounded-xl bg-gray-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-50 sm:w-auto"
 								>
 									Assign
 								</button>
@@ -812,38 +824,40 @@
 						<!-- Mute participant -->
 						<div>
 							<p class="mb-2 text-xs font-semibold text-gray-700">Mute / Unmute User</p>
-							<div class="flex flex-col gap-2 sm:flex-row">
+							<div class="flex flex-col gap-2 sm:flex-row sm:items-center">
 								{#if memberCandidates.length > 0}
-									<select
-										bind:value={muteTargetUserId}
-										class="flex-1 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs text-gray-800 outline-none"
-									>
-										<option value="">Select attendee…</option>
-										{#each memberCandidates as cand}
-											<option value={cand.userId}>{cand.label}</option>
-										{/each}
-									</select>
+									<div class="min-w-0 flex-1">
+										<CustomSelect
+											size="sm"
+											bind:value={muteTargetUserId}
+											options={candidateOptions}
+											placeholder="Select attendee…"
+											ariaLabel="Select user to mute"
+											minWidth={220}
+										/>
+									</div>
 								{:else}
 									<input
 										bind:value={muteTargetUserId}
 										placeholder="Enter user ID"
-										class="flex-1 rounded-lg border border-gray-200 px-3 py-2 text-xs text-gray-800 outline-none"
+										class="min-h-[38px] min-w-0 flex-1 rounded-xl border border-gray-200 px-3 py-2 text-xs text-gray-800 outline-none focus:border-[#513BE2]"
 									/>
 								{/if}
-								<select
-									bind:value={muteDurationSec}
-									class="rounded-lg border border-gray-200 bg-white px-2.5 py-2 text-xs text-gray-800 outline-none"
-								>
-									<option value={900}>15 mins</option>
-									<option value={3600}>1 hour</option>
-									<option value={86400}>24 hours</option>
-									<option value={0}>Unmute</option>
-								</select>
+								<div class="w-full sm:w-32">
+									<CustomSelect
+										size="sm"
+										bind:value={muteDurationSec}
+										options={muteDurationOptions}
+										ariaLabel="Mute duration"
+										minWidth={180}
+										align="end"
+									/>
+								</div>
 								<button
 									type="button"
 									disabled={modBusy}
 									on:click={handleMuteUser}
-									class="min-h-[36px] rounded-lg bg-amber-600 px-4 py-2 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+									class="min-h-[38px] w-full shrink-0 rounded-xl bg-amber-600 px-4 py-2 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50 sm:w-auto"
 								>
 									Apply
 								</button>

@@ -93,17 +93,19 @@
 </script>
 
 {#if loading}
-	<div class="space-y-4 py-6">
+	<div class="w-full min-w-0 space-y-4 py-6">
 		<div class="h-36 animate-pulse rounded-2xl bg-white/70"></div>
 		<div class="h-64 animate-pulse rounded-2xl bg-white/70"></div>
 	</div>
 {:else if loadError}
-	<div class="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center">
+	<div class="flex min-h-[50vh] w-full min-w-0 flex-col items-center justify-center gap-3 text-center">
 		<p class="text-lg font-semibold text-[#17161E]">{loadError}</p>
 		<a href="/community" class="rounded-xl bg-[#17161E] px-5 py-2 text-xs font-semibold text-white">
 			Back to Community Hub
 		</a>
 	</div>
 {:else}
-	<slot />
+	<div class="w-full min-w-0">
+		<slot />
+	</div>
 {/if}

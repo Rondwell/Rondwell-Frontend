@@ -128,15 +128,24 @@
 	}
 </script>
 
-<div class="mb-12">
+<div class="space-y-6">
 	<!-- Withdrawal Methods (Bank Accounts) -->
-	<div class="mb-8">
-		<div class="mb-4 flex items-center justify-between">
-			<div>
-				<h2 class="text-lg font-semibold">Withdrawal Methods</h2>
-				<p class="text-sm text-[#8C8F93]">Bank accounts for receiving withdrawals.</p>
+	<section class="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6">
+		<div class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+			<div class="flex items-start gap-3">
+				<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 sm:h-10 sm:w-10">
+					<Icon icon="mdi:bank-outline" class="text-xl" />
+				</div>
+				<div class="min-w-0">
+					<h2 class="text-base font-bold tracking-tight text-[#17161E] sm:text-lg">Withdrawal Methods</h2>
+					<p class="mt-0.5 text-xs text-[#6B6878] sm:text-sm">Bank accounts verified for receiving event payouts and wallet withdrawals.</p>
+				</div>
 			</div>
-			<button on:click={() => (showAddBankModal = true)} class="flex items-center gap-1 rounded-lg bg-gray-900 px-3 py-2 text-sm font-medium text-white hover:bg-gray-800">
+			<button
+				type="button"
+				on:click={() => (showAddBankModal = true)}
+				class="inline-flex min-h-[40px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#17161E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#513BE2] sm:w-auto sm:text-sm"
+			>
 				<Icon icon="mdi:plus" class="text-base" /> Add Account
 			</button>
 		</div>
@@ -144,62 +153,82 @@
 		{#if loadingBanks}
 			<div class="space-y-3">
 				{#each [1, 2] as _}
-					<div class="flex animate-pulse items-center justify-between rounded-lg border bg-white p-4">
+					<div class="flex animate-pulse items-center justify-between rounded-xl border border-gray-100 bg-[#FAFAFC] p-4">
 						<div class="flex items-center gap-3">
-							<div class="h-10 w-10 rounded-lg bg-gray-200"></div>
-							<div><div class="h-4 w-24 rounded bg-gray-200"></div><div class="mt-1 h-3 w-40 rounded bg-gray-200"></div></div>
+							<div class="h-10 w-10 rounded-xl bg-gray-200"></div>
+							<div>
+								<div class="h-4 w-28 rounded bg-gray-200"></div>
+								<div class="mt-1.5 h-3 w-44 rounded bg-gray-200"></div>
+							</div>
 						</div>
 					</div>
 				{/each}
 			</div>
 		{:else if bankAccounts.length > 0}
-			<div class="space-y-3">
+			<div class="space-y-2.5">
 				{#each bankAccounts as bank}
-					<div class="flex items-center justify-between rounded-lg border bg-white p-4">
-						<div class="flex items-center gap-3">
-							<div class="flex h-10 w-10 items-center justify-center rounded-lg bg-[#E2E8FC]">
-								<Icon icon="mdi:bank" class="text-xl text-[#146AEB]" />
+					<div class="flex items-center justify-between gap-3 rounded-xl border border-gray-200/80 bg-[#FAFAFC] p-3.5 sm:p-4">
+						<div class="flex min-w-0 items-center gap-3">
+							<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-gray-200/70 bg-white text-[#513BE2] shadow-xs">
+								<Icon icon="mdi:bank" class="text-xl" />
 							</div>
-							<div>
-								<p class="text-sm font-medium">{bank.bankName}</p>
-								<p class="text-xs text-gray-400">{bank.accountNumber} · {bank.accountName}</p>
+							<div class="min-w-0">
+								<p class="truncate text-sm font-semibold text-[#17161E]">{bank.bankName}</p>
+								<p class="truncate font-mono text-xs text-[#6B6878]">{bank.accountNumber} · {bank.accountName}</p>
 							</div>
 						</div>
-						<button on:click={() => deleteBank(bank.id)} class="text-gray-400 hover:text-red-500">
+						<button
+							type="button"
+							on:click={() => deleteBank(bank.id)}
+							aria-label="Remove bank account"
+							class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-gray-400 transition hover:bg-red-50 hover:text-red-600"
+						>
 							<Icon icon="mdi:trash-can-outline" class="text-lg" />
 						</button>
 					</div>
 				{/each}
 			</div>
 		{:else}
-			<div class="flex h-32 flex-col items-center justify-center rounded-lg border bg-white">
-				<Icon icon="mdi:bank-off" class="mb-1 text-2xl text-gray-300" />
-				<p class="text-sm text-gray-400">No bank accounts added yet.</p>
+			<div class="flex flex-col items-center justify-center rounded-xl border border-dashed border-gray-200 bg-[#FAFAFC] py-8 text-center">
+				<Icon icon="mdi:bank-off" class="mb-1.5 text-3xl text-gray-300" />
+				<p class="text-sm font-medium text-[#17161E]">No bank accounts added yet</p>
+				<p class="mt-0.5 text-xs text-[#6B6878]">Add a settlement account to withdraw funds from your wallet.</p>
 			</div>
 		{/if}
-	</div>
+	</section>
 
 	<!-- Payment Cards (Coming Soon) -->
-	<div class="border-t pt-8">
-		<div class="mb-4">
-			<h2 class="text-lg font-semibold">Payment Cards</h2>
-			<p class="text-sm text-[#8C8F93]">Saved cards for ticket purchases and subscriptions.</p>
+	<section class="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6">
+		<div class="mb-4 flex items-start gap-3">
+			<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-[#513BE2] sm:h-10 sm:w-10">
+				<Icon icon="mdi:credit-card-outline" class="text-xl" />
+			</div>
+			<div>
+				<h2 class="text-base font-bold tracking-tight text-[#17161E] sm:text-lg">Payment Cards</h2>
+				<p class="mt-0.5 text-xs text-[#6B6878] sm:text-sm">Saved cards for ticket purchases and subscriptions.</p>
+			</div>
 		</div>
-		<div class="flex h-32 flex-col items-center justify-center rounded-lg border bg-white">
-			<Icon icon="mdi:credit-card-outline" class="mb-1 text-2xl text-gray-300" />
-			<p class="text-sm text-gray-400">Card management coming soon.</p>
+		<div class="flex flex-col items-center justify-center rounded-xl border border-dashed border-gray-200 bg-[#FAFAFC] py-8 text-center">
+			<Icon icon="mdi:credit-card-clock-outline" class="mb-1.5 text-3xl text-gray-300" />
+			<p class="text-sm font-medium text-[#17161E]">Card management coming soon</p>
+			<p class="mt-0.5 text-xs text-[#6B6878]">Saved payment cards for one-click checkout will appear here.</p>
 		</div>
-	</div>
+	</section>
 
 	<!-- Transactions, refunds & disputes -->
-	<div class="border-t pt-8">
-		<div class="mb-4">
-			<h2 class="text-lg font-semibold">Transactions & Disputes</h2>
-			<p class="text-sm text-[#8C8F93]">
-				Manage escrows, refunds, chargebacks, and tax records tied to your payments.
-			</p>
+	<section class="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6">
+		<div class="mb-4 flex items-start gap-3">
+			<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 sm:h-10 sm:w-10">
+				<Icon icon="mdi:scale-balance" class="text-xl" />
+			</div>
+			<div>
+				<h2 class="text-base font-bold tracking-tight text-[#17161E] sm:text-lg">Transactions & Disputes</h2>
+				<p class="mt-0.5 text-xs text-[#6B6878] sm:text-sm">
+					Manage escrows, refunds, chargebacks, and tax records tied to your payments.
+				</p>
+			</div>
 		</div>
-		<div class="space-y-3">
+		<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 			<SettingsLinkCard
 				icon="mdi:safe-square-outline"
 				title="Escrows"
@@ -235,7 +264,7 @@
 				/>
 			{/if}
 		</div>
-	</div>
+	</section>
 </div>
 
 <!-- Add Bank Modal -->
@@ -251,32 +280,54 @@
 	transition:fade={{ duration: 140 }}
 >
 <div
-	class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-100 bg-[#F4F5F6] shadow-2xl"
+	class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200/80 bg-white shadow-2xl"
 	role="document"
 	on:click|stopPropagation
 	on:keydown|stopPropagation
 	transition:scale={{ duration: 160, start: 0.97 }}
 >
-	<div class="px-6 py-6">
+	<div class="p-5 sm:p-6">
 		<div class="mb-5 flex items-center justify-between">
-			<h2 class="text-xl font-semibold">Add Bank Account</h2>
-			<button on:click={() => (showAddBankModal = false)}><Icon icon="mdi:close" class="text-xl text-gray-400" /></button>
+			<div>
+				<h2 class="text-lg font-bold tracking-tight text-[#17161E] sm:text-xl">Add Bank Account</h2>
+				<p class="mt-0.5 text-xs text-[#6B6878]">Used for wallet withdrawals and payouts.</p>
+			</div>
+			<button
+				type="button"
+				on:click={() => (showAddBankModal = false)}
+				aria-label="Close modal"
+				class="flex h-8 w-8 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+			>
+				<Icon icon="mdi:close" class="text-lg" />
+			</button>
 		</div>
 
-		{#if addBankError}<p class="mb-3 rounded-md bg-red-50 p-3 text-sm text-red-600">{addBankError}</p>{/if}
+		{#if addBankError}
+			<p class="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700 sm:text-sm">{addBankError}</p>
+		{/if}
 
 		<div class="mb-4">
-			<label for="pm-bank-search" class="mb-1 block text-sm font-medium text-gray-700">Bank Name</label>
+			<label for="pm-bank-search" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">Bank Name</label>
 			<div use:clickOutside={() => (showBankDropdown = false)} class="relative">
-				<input id="pm-bank-search" type="text" bind:value={bankSearchQuery}
+				<input
+					id="pm-bank-search"
+					type="text"
+					bind:value={bankSearchQuery}
 					on:focus={() => (showBankDropdown = true)}
 					on:input={() => { showBankDropdown = true; selectedBank = null; }}
 					placeholder="Search for a bank..."
-					class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none" />
+					class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-base text-[#17161E] placeholder:text-gray-400 outline-none transition focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-sm"
+				/>
 				{#if showBankDropdown && filteredBanks.length > 0}
-					<div class="absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border bg-white shadow-lg">
+					<div class="absolute z-20 mt-1.5 max-h-52 w-full overflow-y-auto rounded-xl border border-gray-200 bg-white py-1 shadow-xl">
 						{#each filteredBanks as bank}
-							<button on:click={() => selectBank(bank)} class="w-full px-3 py-2 text-left text-sm hover:bg-gray-50">{bank.name}</button>
+							<button
+								type="button"
+								on:click={() => selectBank(bank)}
+								class="w-full px-3.5 py-2 text-left text-sm text-[#17161E] transition hover:bg-[#513BE2]/5 hover:text-[#513BE2]"
+							>
+								{bank.name}
+							</button>
 						{/each}
 					</div>
 				{/if}
@@ -284,27 +335,44 @@
 		</div>
 
 		<div class="mb-4">
-			<label for="pm-account-number" class="mb-1 block text-sm font-medium text-gray-700">Account Number</label>
-			<input id="pm-account-number" type="text" bind:value={newAccountNumber} on:input={onAccountNumberInput}
-				placeholder="0123456789" maxlength="10"
-				class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none" />
+			<label for="pm-account-number" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">Account Number</label>
+			<input
+				id="pm-account-number"
+				type="text"
+				inputmode="numeric"
+				bind:value={newAccountNumber}
+				on:input={onAccountNumberInput}
+				placeholder="0123456789"
+				maxlength="10"
+				class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 font-mono text-base text-[#17161E] placeholder:text-gray-400 outline-none transition focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-sm"
+			/>
 		</div>
 
 		<div class="mb-5">
-			<label for="pm-account-name" class="mb-1 block text-sm font-medium text-gray-700">Account Name</label>
+			<label for="pm-account-name" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">Account Name</label>
 			{#if resolvingAccount}
-				<div class="flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm text-gray-400">
-					<Icon icon="mdi:loading" class="animate-spin" /> Resolving...
+				<div class="flex items-center gap-2 rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-sm text-[#6B6878]">
+					<Icon icon="mdi:loading" class="animate-spin text-[#513BE2]" /> Resolving account name...
 				</div>
 			{:else}
-				<input id="pm-account-name" type="text" bind:value={newAccountName} placeholder="Will auto-fill when account is resolved" readonly
-					class="w-full rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm focus:outline-none" />
+				<input
+					id="pm-account-name"
+					type="text"
+					bind:value={newAccountName}
+					placeholder="Will auto-fill when account is resolved"
+					readonly
+					class="w-full rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-base font-medium text-[#17161E] placeholder:text-gray-400 outline-none sm:text-sm"
+				/>
 			{/if}
-			{#if resolveError}<p class="mt-1 text-xs text-red-500">{resolveError}</p>{/if}
+			{#if resolveError}<p class="mt-1.5 text-xs font-medium text-red-600">{resolveError}</p>{/if}
 		</div>
 
-		<button on:click={handleAddBank} disabled={addingBank || !selectedBank || !newAccountNumber.trim() || !newAccountName.trim()}
-			class="w-full rounded-lg bg-gray-900 py-3 text-center font-medium text-white disabled:opacity-50">
+		<button
+			type="button"
+			on:click={handleAddBank}
+			disabled={addingBank || !selectedBank || !newAccountNumber.trim() || !newAccountName.trim()}
+			class="min-h-[44px] w-full rounded-xl bg-[#17161E] py-3 text-center text-sm font-semibold text-white transition hover:bg-[#513BE2] disabled:opacity-50"
+		>
 			{addingBank ? 'Adding...' : 'Add Bank Account'}
 		</button>
 	</div>

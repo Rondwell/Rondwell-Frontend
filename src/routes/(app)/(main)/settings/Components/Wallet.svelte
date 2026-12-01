@@ -42,6 +42,7 @@
 	import { mapWithdrawalError, type MappedWithdrawalError } from '$lib/utils/withdrawalErrors';
 	// FE-P5-03 (NEW-11.1) — rolling payout reserve explainer + release schedule.
 	import PayoutReservePanel from '$lib/components/PayoutReservePanel.svelte';
+	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
@@ -538,21 +539,36 @@
 		const minor = Math.round(inDisplay * (aggregateDisplayCurrency === 'ETH' ? 1_000_000 : 100));
 		return formatMoney(minor, aggregateDisplayCurrency);
 	})();
+
+	const TX_CURRENCY_OPTIONS: SelectOption[] = [
+		{ value: '', label: 'All currencies' },
+		{ value: 'NGN', label: 'NGN · Naira' },
+		{ value: 'USD', label: 'USD · US Dollar' },
+		{ value: 'ETH', label: 'ETH · Ethereum' }
+	];
+
+	$: bankSelectOptions = bankAccounts.map((bank) => ({
+		value: bank.id,
+		label: bank.bankName,
+		description: `${bank.accountNumber}${bank.accountName ? ` · ${bank.accountName}` : ''}`,
+		icon: 'mdi:bank-outline',
+		mono: true
+	})) satisfies SelectOption[];
 </script>
 
-<div class="mb-12">
+<div class="space-y-6">
 	<!-- FE-P4-01 — Wallet may be on hold pending recon review. Neutral copy
 	     for the user; ops uses /hq/wallets/:id for the full picture. -->
 	{#if walletFrozen}
-		<div class="mb-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4">
-			<Icon icon="mdi:snowflake" class="mt-0.5 text-xl text-red-600" />
-			<div class="flex-1">
-				<p class="text-sm font-semibold text-red-900">Your wallet is temporarily on hold</p>
-				<p class="mt-1 text-xs text-red-700">
+		<div class="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50/90 p-4 shadow-xs">
+			<Icon icon="mdi:snowflake" class="mt-0.5 shrink-0 text-xl text-red-600" />
+			<div class="min-w-0 flex-1">
+				<p class="text-sm font-bold text-red-900">Your wallet is temporarily on hold</p>
+				<p class="mt-1 text-xs leading-relaxed text-red-700">
 					{walletFrozenReason ?? "We're verifying recent activity. Withdrawals are paused while the review is in progress."}
 					Contact support and we'll get back to you within 24h.
 				</p>
-				<a href="/help-center?topic=wallet-hold" class="mt-2 inline-block text-xs font-medium text-red-900 underline">
+				<a href="/help-center?topic=wallet-hold" class="mt-2 inline-block text-xs font-semibold text-red-900 underline">
 					Contact support
 				</a>
 			</div>
@@ -562,21 +578,23 @@
 	<!-- P1-16: per-currency balance cards. Each currency stays in its own
 	     bucket. The "view all" toggle reveals an approximate aggregated
 	     figure that is display-only — never used to authorise actions. -->
-	<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-		<div class="flex items-center gap-2">
+	<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+		<div class="inline-flex w-fit items-center gap-1 rounded-full border border-gray-200/80 bg-white p-1 shadow-xs">
 			{#each CURRENCIES as ccy}
 				<button
+					type="button"
 					on:click={() => (activeCurrency = ccy)}
-					class="rounded-full px-3 py-1.5 text-xs font-medium transition {activeCurrency === ccy ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}"
+					class="min-h-[34px] rounded-full px-3.5 py-1 text-xs font-semibold transition {activeCurrency === ccy ? 'bg-[#17161E] text-white shadow-xs' : 'text-[#6B6878] hover:text-[#17161E]'}"
 				>{ccy}</button>
 			{/each}
 		</div>
 		<button
+			type="button"
 			on:click={() => (showAggregateView = !showAggregateView)}
-			class="flex items-center gap-1 rounded-md bg-[#EBECED] px-3 py-1.5 text-xs text-[#616265] hover:bg-gray-200"
+			class="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#3C3B47] shadow-xs transition hover:border-gray-300 hover:bg-gray-50 sm:w-auto"
 			aria-pressed={showAggregateView}
 		>
-			<Icon icon={showAggregateView ? 'mdi:eye-off-outline' : 'mdi:eye-outline'} class="text-sm" />
+			<Icon icon={showAggregateView ? 'mdi:eye-off-outline' : 'mdi:eye-outline'} class="text-base text-[#513BE2]" />
 			{showAggregateView ? 'Hide aggregate' : 'View all (≈ converted)'}
 		</button>
 	</div>
@@ -584,18 +602,19 @@
 	{#if showAggregateView}
 		<!-- Display-only aggregate. The `≈` and "Approximate" copy make it
 		     unambiguous that this is not authoritative for commerce. -->
-		<div class="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
-			<div class="flex items-center justify-between gap-3">
+		<div class="rounded-2xl border border-amber-200 bg-amber-50/80 p-4 sm:p-5">
+			<div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
 				<div>
-					<p class="text-xs font-medium text-amber-700">Approximate combined balance</p>
-					<p class="mt-1 text-2xl font-semibold text-amber-900">{aggregateApprox}</p>
-					<p class="mt-1 text-[11px] text-amber-700">Converted at indicative rates. Use the per-currency cards below to authorise withdrawals.</p>
+					<p class="text-xs font-semibold tracking-wider text-amber-800 uppercase">Approximate combined balance</p>
+					<p class="mt-1 text-2xl font-bold tracking-tight text-amber-950 tabular-nums sm:text-3xl">{aggregateApprox}</p>
+					<p class="mt-1 text-xs text-amber-800/80">Converted at indicative rates. Use the per-currency cards below to authorise withdrawals.</p>
 				</div>
-				<div class="flex items-center gap-1">
+				<div class="flex w-fit items-center gap-1 rounded-xl border border-amber-200/70 bg-white p-1">
 					{#each CURRENCIES as ccy}
 						<button
+							type="button"
 							on:click={() => (aggregateDisplayCurrency = ccy)}
-							class="rounded-md px-2 py-1 text-[11px] font-medium {aggregateDisplayCurrency === ccy ? 'bg-amber-700 text-white' : 'bg-white text-amber-700 hover:bg-amber-100'}"
+							class="rounded-lg px-2.5 py-1 text-xs font-semibold transition {aggregateDisplayCurrency === ccy ? 'bg-amber-700 text-white' : 'text-amber-800 hover:bg-amber-50'}"
 						>{ccy}</button>
 					{/each}
 				</div>
@@ -604,75 +623,79 @@
 	{/if}
 
 	<!-- Balance Cards (per-currency) -->
-	<div class="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
+	<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 		<!-- Total Balance -->
-		<div class="rounded-xl border bg-white p-6">
-			<div class="mb-1 flex items-center gap-2">
-				<p class="text-xs text-gray-500">Total Balance</p>
-				<span class="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-600">{activeCurrency}</span>
+		<div class="rounded-2xl border border-gray-200/80 bg-white p-5 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6">
+			<div class="mb-1.5 flex items-center gap-2">
+				<p class="text-xs font-semibold text-[#6B6878]">Total Balance</p>
+				<span class="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-bold text-[#3C3B47]">{activeCurrency}</span>
 				<button
 					type="button"
-					class="text-gray-400 hover:text-gray-600"
+					class="text-gray-400 transition hover:text-[#513BE2]"
 					aria-label="What's included in Total Balance"
 					on:click={() => (showBalanceBreakdown[activeCurrency] = !showBalanceBreakdown[activeCurrency])}
 				>
-					<Icon icon="mdi:information-outline" class="text-sm" />
+					<Icon icon="mdi:information-outline" class="text-base" />
 				</button>
 			</div>
 			{#if loadingBalance}
-				<div class="mt-1 h-9 w-40 animate-pulse rounded bg-gray-200"></div>
+				<div class="mt-1.5 h-9 w-40 animate-pulse rounded-lg bg-gray-200"></div>
 			{:else}
-				<p class="mt-1 text-3xl font-semibold">{formatMoney(balancesByCurrency[activeCurrency], activeCurrency)}</p>
+				<p class="mt-1.5 text-2xl font-bold tracking-tight text-[#17161E] tabular-nums sm:text-3xl">{formatMoney(balancesByCurrency[activeCurrency], activeCurrency)}</p>
 			{/if}
-			<p class="mt-2 text-xs text-gray-400">Includes reserved and disputed funds</p>
+			<p class="mt-2 text-xs text-[#6B6878]">Includes reserved and disputed funds</p>
 			{#if showBalanceBreakdown[activeCurrency]}
-				<div class="mt-3 space-y-1 rounded-lg bg-gray-50 p-3 text-[11px] text-gray-600">
-					<div class="flex justify-between"><span>Total balance</span><span class="font-medium">{formatMoney(balancesByCurrency[activeCurrency], activeCurrency)}</span></div>
-					<div class="flex justify-between"><span>− Reserved (in-flight withdrawals)</span><span>{formatMoney(reservedByCurrency[activeCurrency], activeCurrency)}</span></div>
-					<div class="flex justify-between"><span>− Disputed (pending dispute reserve)</span><span>{formatMoney(disputedReserveByCurrency[activeCurrency], activeCurrency)}</span></div>
+				<div class="mt-4 space-y-1.5 rounded-xl border border-gray-100 bg-[#FAFAFC] p-3 text-xs text-[#3C3B47] tabular-nums">
+					<div class="flex justify-between gap-2"><span>Total balance</span><span class="font-semibold">{formatMoney(balancesByCurrency[activeCurrency], activeCurrency)}</span></div>
+					<div class="flex justify-between gap-2"><span>− Reserved (in-flight)</span><span>{formatMoney(reservedByCurrency[activeCurrency], activeCurrency)}</span></div>
+					<div class="flex justify-between gap-2"><span>− Disputed reserve</span><span>{formatMoney(disputedReserveByCurrency[activeCurrency], activeCurrency)}</span></div>
 					<!-- FE-P5-03 — show the payout reserve as its own line so the
 					     breakdown actually adds up to the withdrawable figure. -->
-					<div class="flex justify-between"><span>− Payout reserve (released after your event)</span><span>{formatMoney(payoutReserveByCurrency[activeCurrency], activeCurrency)}</span></div>
-					<div class="mt-1 flex justify-between border-t pt-1 font-medium text-gray-900"><span>= Withdrawable</span><span class="text-green-600">{formatMoney(withdrawableByCurrency[activeCurrency], activeCurrency)}</span></div>
+					<div class="flex justify-between gap-2"><span>− Payout reserve</span><span>{formatMoney(payoutReserveByCurrency[activeCurrency], activeCurrency)}</span></div>
+					<div class="mt-1.5 flex justify-between gap-2 border-t border-gray-200 pt-1.5 font-bold text-[#17161E]"><span>= Withdrawable</span><span class="text-emerald-600">{formatMoney(withdrawableByCurrency[activeCurrency], activeCurrency)}</span></div>
 				</div>
 			{/if}
 		</div>
 
 		<!-- Withdrawable Balance -->
-		<div class="rounded-xl border bg-white p-6">
-			<div class="flex items-start justify-between">
-				<div>
-					<div class="mb-1 flex items-center gap-2">
-						<p class="text-xs text-gray-500">Withdrawable Balance</p>
-						<span class="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-600">{activeCurrency}</span>
+		<div class="rounded-2xl border border-gray-200/80 bg-white p-5 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6">
+			<div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+				<div class="min-w-0">
+					<div class="mb-1.5 flex items-center gap-2">
+						<p class="text-xs font-semibold text-[#6B6878]">Withdrawable Balance</p>
+						<span class="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">{activeCurrency}</span>
 					</div>
 					{#if loadingBalance}
-						<div class="mt-1 h-9 w-40 animate-pulse rounded bg-gray-200"></div>
+						<div class="mt-1.5 h-9 w-40 animate-pulse rounded-lg bg-gray-200"></div>
 					{:else}
-						<p class="mt-1 text-3xl font-semibold text-green-600">{formatMoney(withdrawableByCurrency[activeCurrency], activeCurrency)}</p>
+						<p class="mt-1.5 text-2xl font-bold tracking-tight text-emerald-600 tabular-nums sm:text-3xl">{formatMoney(withdrawableByCurrency[activeCurrency], activeCurrency)}</p>
 					{/if}
-					<p class="mt-2 text-xs text-gray-400">Available for withdrawal · excludes reserved, disputed &amp; held payout reserve</p>
+					<p class="mt-2 text-xs leading-relaxed text-[#6B6878]">Available for withdrawal · excludes reserved, disputed &amp; held payout reserve</p>
 				</div>
-				{#if $kycStore.loaded && $kycStore.tier === 'UNVERIFIED' && $kycStore.status !== 'PENDING_REVIEW'}
-					<button
-						on:click={() => goto('/account/kyc/start')}
-						class="rounded-lg bg-pink-600 px-4 py-2 text-sm font-medium text-white hover:bg-pink-700"
-					>
-						Verify to withdraw
-					</button>
-				{:else if $kycStore.loaded && $kycStore.tier === 'UNVERIFIED' && $kycStore.status === 'PENDING_REVIEW'}
-					<span class="rounded-lg bg-blue-100 px-4 py-2 text-sm font-medium text-blue-700">
-						Under review
-					</span>
-				{:else}
-					<button
-						on:click={openWithdrawModal}
-						disabled={withdrawableByCurrency[activeCurrency] === 0 || walletFrozen}
-						class="rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-40"
-					>
-						Withdraw
-					</button>
-				{/if}
+				<div class="shrink-0">
+					{#if $kycStore.loaded && $kycStore.tier === 'UNVERIFIED' && $kycStore.status !== 'PENDING_REVIEW'}
+						<button
+							type="button"
+							on:click={() => goto('/account/kyc/start')}
+							class="min-h-[40px] w-full rounded-xl bg-pink-600 px-4 py-2 text-xs font-semibold whitespace-nowrap text-white transition hover:bg-pink-700 sm:w-auto sm:text-sm"
+						>
+							Verify to withdraw
+						</button>
+					{:else if $kycStore.loaded && $kycStore.tier === 'UNVERIFIED' && $kycStore.status === 'PENDING_REVIEW'}
+						<span class="inline-flex min-h-[40px] w-full items-center justify-center rounded-xl bg-blue-50 px-4 py-2 text-xs font-semibold whitespace-nowrap text-blue-700 sm:w-auto sm:text-sm">
+							Under review
+						</span>
+					{:else}
+						<button
+							type="button"
+							on:click={openWithdrawModal}
+							disabled={withdrawableByCurrency[activeCurrency] === 0 || walletFrozen}
+							class="min-h-[40px] w-full rounded-xl bg-[#17161E] px-5 py-2 text-xs font-semibold whitespace-nowrap text-white transition hover:bg-[#513BE2] disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto sm:text-sm"
+						>
+							Withdraw
+						</button>
+					{/if}
+				</div>
 			</div>
 			<!-- FE-P2-07/09: KYC + AML pre-flight banners -->
 			{#if $kycStore.loaded && $kycStore.status === 'REJECTED'}
@@ -683,42 +706,42 @@
 					user had already been reviewed and turned down. They had no idea a
 					decision had been made, or why.
 				-->
-				<div class="mt-3 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-2 text-xs">
-					<Icon icon="mdi:close-circle-outline" class="mt-0.5 text-red-600" />
+				<div class="mt-3.5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs">
+					<Icon icon="mdi:close-circle-outline" class="mt-0.5 shrink-0 text-base text-red-600" />
 					<p class="text-red-800">
 						{#if $kycStore.wasRevoked}
 							Your verified status was withdrawn{#if $kycStore.rejectedReason}: {$kycStore.rejectedReason}{/if}
 						{:else}
 							Your verification wasn't approved{#if $kycStore.rejectedReason}: {$kycStore.rejectedReason}{/if}
 						{/if}
-						<a href="/account/kyc/start" class="font-medium text-red-900 underline">Fix and resubmit</a>
+						<a href="/account/kyc/start" class="font-semibold text-red-900 underline">Fix and resubmit</a>
 					</p>
 				</div>
 			{:else if $kycStore.loaded && $kycStore.tier === 'UNVERIFIED' && $kycStore.status !== 'PENDING_REVIEW'}
-				<div class="mt-3 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs">
-					<Icon icon="mdi:shield-account-outline" class="mt-0.5 text-amber-600" />
+				<div class="mt-3.5 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs">
+					<Icon icon="mdi:shield-account-outline" class="mt-0.5 shrink-0 text-base text-amber-600" />
 					<p class="text-amber-800">
 						Verify your identity to enable withdrawals.
-						<a href="/account/kyc/start" class="font-medium text-amber-900 underline">Start verification</a>
+						<a href="/account/kyc/start" class="font-semibold text-amber-900 underline">Start verification</a>
 					</p>
 				</div>
 			{:else if $kycStore.loaded && $kycStore.tier === 'UNVERIFIED' && $kycStore.status === 'PENDING_REVIEW'}
-				<div class="mt-3 flex items-start gap-2 rounded-md border border-blue-200 bg-blue-50 p-2 text-xs">
-					<Icon icon="mdi:clock-outline" class="mt-0.5 text-blue-600" />
+				<div class="mt-3.5 flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50 p-2.5 text-xs">
+					<Icon icon="mdi:clock-outline" class="mt-0.5 shrink-0 text-base text-blue-600" />
 					<p class="text-blue-800">
 						Your identity verification is under review. Withdrawals will be enabled once approved (typically within 24 hours).
 					</p>
 				</div>
 			{:else if $kycStore.loaded && $kycStore.tier === 'BASIC' && $kycStore.dailyLimitKobo}
-				<div class="mt-3 flex items-start gap-2 rounded-md border border-blue-200 bg-blue-50 p-2 text-xs">
-					<Icon icon="mdi:gauge" class="mt-0.5 text-blue-600" />
+				<div class="mt-3.5 flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50 p-2.5 text-xs">
+					<Icon icon="mdi:gauge" class="mt-0.5 shrink-0 text-base text-blue-600" />
 					<p class="text-blue-800">
-						Daily limit {formatMoney($kycStore.dailyLimitKobo, activeCurrency)}
+						Daily limit <span class="font-semibold tabular-nums">{formatMoney($kycStore.dailyLimitKobo, activeCurrency)}</span>
 						{#if typeof $kycStore.dailyUsageKobo === 'number'}
-							· used today {formatMoney($kycStore.dailyUsageKobo, activeCurrency)}
+							· used today <span class="font-semibold tabular-nums">{formatMoney($kycStore.dailyUsageKobo, activeCurrency)}</span>
 						{/if}
 						·
-						<a href="/account/kyc/start" class="font-medium text-blue-900 underline">Upgrade KYC</a>
+						<a href="/account/kyc/start" class="font-semibold text-blue-900 underline">Upgrade KYC</a>
 					</p>
 				</div>
 			{/if}
@@ -732,61 +755,99 @@
 		exactly when each held slice unlocks. Without it, an organizer's only signal
 		that a reserve exists is a refused withdrawal.
 	-->
-	<div class="mb-8">
-		<PayoutReservePanel />
-	</div>
+	<PayoutReservePanel />
 
 	<!-- FE-P1-06: Withdrawals state machine -->
 	{#if !loadingWithdrawals && withdrawalRows.length > 0}
-		<div class="mb-8 border-t pt-8">
-			<div class="mb-4">
-				<h2 class="text-lg font-semibold">Recent Withdrawals</h2>
-				<p class="text-sm text-[#8C8F93]">Track the status of recent transfers.</p>
+		<section class="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6">
+			<div class="mb-4 flex items-start gap-3">
+				<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 sm:h-10 sm:w-10">
+					<Icon icon="mdi:bank-transfer-out" class="text-xl" />
+				</div>
+				<div>
+					<h2 class="text-base font-bold tracking-tight text-[#17161E] sm:text-lg">Recent Withdrawals</h2>
+					<p class="mt-0.5 text-xs text-[#6B6878] sm:text-sm">Track the status of recent transfers.</p>
+				</div>
 			</div>
-			<div class="overflow-visible rounded-xl bg-white shadow-sm">
-				<div class="hidden border-b px-4 py-3 text-xs font-medium text-gray-400 lg:flex">
+
+			<div class="overflow-hidden rounded-xl border border-gray-200/80 bg-[#FAFAFC]">
+				<div class="hidden border-b border-gray-200/70 bg-white px-4 py-3 text-xs font-semibold tracking-wider text-[#6B6878] uppercase lg:flex">
 					<div class="w-1/4">Date</div>
-					<div class="w-1/4">Bank / Reference</div>
-					<div class="w-1/4">Status</div>
+					<div class="w-1/3">Bank / Reference</div>
+					<div class="w-1/6">Status</div>
 					<div class="w-1/4 text-right">Amount</div>
 				</div>
-				{#each withdrawalRows as row}
-					{@const status = getWithdrawalStatusStyle(row.settlementStatus ?? row.status ?? row.withdrawalStatus)}
-					<div class="flex flex-col gap-2 border-b px-4 py-3 last:border-none lg:flex-row lg:items-center lg:gap-0">
-						<div class="text-sm text-gray-500 lg:w-1/4">{row.createdAt ? formatDate(row.createdAt) : '—'}</div>
-						<div class="text-sm text-gray-700 lg:w-1/4">
-							<p class="truncate">{row.bankName ?? row.beneficiary?.bankName ?? row.reference ?? '—'}</p>
-							{#if row.accountNumber || row.beneficiary?.accountNumber}
-								<p class="truncate text-xs text-gray-400">··{(row.accountNumber ?? row.beneficiary?.accountNumber ?? '').slice(-4)}</p>
-							{/if}
+				<div class="divide-y divide-gray-100">
+					{#each withdrawalRows as row}
+						{@const status = getWithdrawalStatusStyle(row.settlementStatus ?? row.status ?? row.withdrawalStatus)}
+						<!-- Desktop row -->
+						<div class="hidden items-center px-4 py-3.5 transition hover:bg-white lg:flex">
+							<div class="w-1/4 text-sm text-[#6B6878]">{row.createdAt ? formatDate(row.createdAt) : '—'}</div>
+							<div class="w-1/3 min-w-0 pr-3 text-sm text-[#17161E]">
+								<p class="truncate font-mono text-xs font-medium text-[#17161E]">{row.bankName ?? row.beneficiary?.bankName ?? row.reference ?? '—'}</p>
+								{#if row.accountNumber || row.beneficiary?.accountNumber}
+									<p class="truncate text-xs text-[#6B6878]">··{(row.accountNumber ?? row.beneficiary?.accountNumber ?? '').slice(-4)}</p>
+								{/if}
+							</div>
+							<div class="w-1/6">
+								<span class="rounded-full px-2.5 py-1 text-[11px] font-semibold {status.bg}" title={status.tooltip}>{status.label}</span>
+							</div>
+							<div class="w-1/4 text-right text-sm font-bold text-[#17161E] tabular-nums">{formatMoney(row.amount ?? 0, row.currency ?? activeCurrency)}</div>
 						</div>
-						<div class="lg:w-1/4">
-							<span class="rounded-full px-2 py-1 text-xs font-medium {status.bg}" title={status.tooltip}>{status.label}</span>
+						<!-- Mobile card row -->
+						<div class="flex flex-col gap-2 bg-white p-3.5 lg:hidden">
+							<div class="flex items-start justify-between gap-2">
+								<div class="min-w-0">
+									<p class="truncate font-mono text-xs font-semibold text-[#17161E]">{row.bankName ?? row.beneficiary?.bankName ?? row.reference ?? '—'}</p>
+									{#if row.accountNumber || row.beneficiary?.accountNumber}
+										<p class="text-[11px] text-[#6B6878]">··{(row.accountNumber ?? row.beneficiary?.accountNumber ?? '').slice(-4)}</p>
+									{/if}
+								</div>
+								<span class="shrink-0 text-sm font-bold text-[#17161E] tabular-nums">{formatMoney(row.amount ?? 0, row.currency ?? activeCurrency)}</span>
+							</div>
+							<div class="flex items-center justify-between gap-2">
+								<span class="text-xs text-[#6B6878]">{row.createdAt ? formatDate(row.createdAt) : '—'}</span>
+								<span class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold {status.bg}" title={status.tooltip}>{status.label}</span>
+							</div>
 						</div>
-						<div class="text-sm font-medium lg:w-1/4 lg:text-right">{formatMoney(row.amount ?? 0, row.currency ?? activeCurrency)}</div>
-					</div>
-				{/each}
+					{/each}
+				</div>
 			</div>
-		</div>
+		</section>
 	{/if}
 
 	<!-- Earnings by Event/Collection -->
-	<div class="border-t pt-8">
-		<div class="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-			<div>
-				<h2 class="text-lg font-semibold">Earnings Overview</h2>
-				<p class="text-sm text-[#8C8F93]">Revenue from all your events and collections.</p>
+	<section class="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6">
+		<div class="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+			<div class="flex items-start gap-3">
+				<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-[#513BE2] sm:h-10 sm:w-10">
+					<Icon icon="mdi:chart-line" class="text-xl" />
+				</div>
+				<div>
+					<h2 class="text-base font-bold tracking-tight text-[#17161E] sm:text-lg">Earnings Overview</h2>
+					<p class="mt-0.5 text-xs text-[#6B6878] sm:text-sm">Revenue from all your events and collections.</p>
+				</div>
 			</div>
-			<div class="flex items-center gap-2">
-				<div class="flex h-[33px] w-[33px] items-center justify-center rounded-lg bg-[#EBECED]"><img src="/download-icon.svg" alt="download" /></div>
+			<div class="flex items-center gap-2 self-end sm:self-auto">
+				<div class="flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-gray-200 bg-[#FAFAFC]">
+					<img src="/download-icon.svg" alt="download" class="h-4 w-4" />
+				</div>
 				<div use:clickOutside={() => (showDateFilter = false)} class="relative">
-					<button on:click={() => (showDateFilter = !showDateFilter)} class="flex items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
-						<Icon icon="mdi:calendar-outline" class="text-base" /> {dateFilter}
+					<button
+						type="button"
+						on:click={() => (showDateFilter = !showDateFilter)}
+						class="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-gray-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#17161E] transition hover:bg-gray-50 sm:text-sm"
+					>
+						<Icon icon="mdi:calendar-outline" class="text-base text-[#513BE2]" /> {dateFilter}
 					</button>
 					{#if showDateFilter}
-						<div class="absolute right-0 z-10 mt-1 w-40 rounded-lg border bg-white shadow-lg">
+						<div class="absolute right-0 z-20 mt-1.5 w-44 rounded-xl border border-gray-200 bg-white py-1 shadow-xl">
 							{#each dateOptions as opt}
-								<button on:click={() => { dateFilter = opt; showDateFilter = false; }} class="w-full px-3 py-2 text-left text-sm hover:bg-gray-50 {dateFilter === opt ? 'font-medium text-pink-600' : ''}">{opt}</button>
+								<button
+									type="button"
+									on:click={() => { dateFilter = opt; showDateFilter = false; }}
+									class="w-full px-3.5 py-2 text-left text-xs transition hover:bg-gray-50 sm:text-sm {dateFilter === opt ? 'font-semibold text-[#513BE2] bg-[#513BE2]/5' : 'text-[#17161E]'}"
+								>{opt}</button>
 							{/each}
 						</div>
 					{/if}
@@ -797,7 +858,7 @@
 		{#if loadingEarnings}
 			<div class="space-y-3">
 				{#each [1, 2, 3] as _}
-					<div class="flex animate-pulse items-center gap-4 rounded-xl bg-white px-4 py-4">
+					<div class="flex animate-pulse items-center gap-4 rounded-xl border border-gray-100 bg-[#FAFAFC] px-4 py-4">
 						<div class="h-8 w-8 rounded-lg bg-gray-200"></div>
 						<div class="h-4 w-32 rounded bg-gray-200"></div>
 						<div class="h-4 w-20 rounded bg-gray-200"></div>
@@ -806,8 +867,8 @@
 				{/each}
 			</div>
 		{:else if eventEarnings.length > 0}
-			<div class="overflow-visible rounded-xl bg-white shadow-sm">
-				<div class="hidden border-b px-4 py-3 text-xs font-medium text-gray-400 lg:flex">
+			<div class="overflow-hidden rounded-xl border border-gray-200/80 bg-[#FAFAFC]">
+				<div class="hidden border-b border-gray-200/70 bg-white px-4 py-3 text-xs font-semibold tracking-wider text-[#6B6878] uppercase lg:flex">
 					<div class="w-1/4">Event / Collection</div>
 					<div class="w-1/6">Date</div>
 					<div class="w-1/6">Time</div>
@@ -815,73 +876,100 @@
 					<div class="w-1/6 text-right">Amount Earned</div>
 					<div class="w-1/6 text-right">Action</div>
 				</div>
-				{#each eventEarnings as e}
-					<div class="flex flex-col gap-2 border-b px-4 py-3 last:border-none lg:flex-row lg:items-center lg:gap-0">
-						<div class="flex items-center gap-3 lg:w-1/4">
-							<div class="flex h-8 w-8 items-center justify-center rounded-lg {e.type === 'Event' ? 'bg-[#F2E4F8]' : 'bg-[#E2E8FC]'}">
-								<Icon icon={e.type === 'Event' ? 'mdi:calendar-star' : 'mdi:folder-multiple'} class="text-base {e.type === 'Event' ? 'text-[#AB46DD]' : 'text-[#146AEB]'}" />
+				<div class="divide-y divide-gray-100">
+					{#each eventEarnings as e}
+						<!-- Desktop row -->
+						<div class="hidden items-center px-4 py-3.5 transition hover:bg-white lg:flex">
+							<div class="flex w-1/4 items-center gap-3 min-w-0 pr-2">
+								<div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg {e.type === 'Event' ? 'bg-[#F2E4F8]' : 'bg-[#E2E8FC]'}">
+									<Icon icon={e.type === 'Event' ? 'mdi:calendar-star' : 'mdi:folder-multiple'} class="text-base {e.type === 'Event' ? 'text-[#AB46DD]' : 'text-[#146AEB]'}" />
+								</div>
+								<div class="min-w-0">
+									<p class="truncate text-sm font-semibold text-[#17161E]" title={e.name || 'Event'}>{e.name || 'Event'}</p>
+									<p class="text-xs text-[#6B6878]">{e.type}</p>
+								</div>
 							</div>
-							<div>
-								<p class="text-sm font-medium truncate max-w-[180px]" title={e.name || 'Event'}>{e.name || 'Event'}</p>
-								<p class="text-xs text-gray-400">{e.type}</p>
+							<div class="w-1/6 text-sm text-[#6B6878]">{formatDate(e.date)}</div>
+							<div class="w-1/6 text-sm text-[#6B6878]">{formatTime(e.date)}</div>
+							<div class="w-1/6">
+								<span class="rounded-full px-2.5 py-1 text-[11px] font-semibold {getStatusStyle(e.status)}">{e.status.charAt(0) + e.status.slice(1).toLowerCase()}</span>
+							</div>
+							<div class="w-1/6 text-right text-sm font-bold text-[#17161E] tabular-nums">{formatMoney(e.netAmount ?? e.amount, e.currency ?? activeCurrency)}</div>
+							<div class="w-1/6 text-right">
+								{#if e.eventId}
+									<button type="button" on:click={() => goto(`/events/${e.eventId}/earnings`)} class="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#17161E] transition hover:border-[#513BE2]/40 hover:text-[#513BE2]">View</button>
+								{/if}
 							</div>
 						</div>
-						<div class="text-sm text-gray-500 lg:w-1/6">{formatDate(e.date)}</div>
-						<div class="text-sm text-gray-500 lg:w-1/6">{formatTime(e.date)}</div>
-						<div class="lg:w-1/6">
-							<span class="rounded-full px-2 py-1 text-xs font-medium {getStatusStyle(e.status)}">{e.status.charAt(0) + e.status.slice(1).toLowerCase()}</span>
+						<!-- Mobile card row -->
+						<div class="flex flex-col gap-2.5 bg-white p-3.5 lg:hidden">
+							<div class="flex items-start justify-between gap-3">
+								<div class="flex min-w-0 items-center gap-2.5">
+									<div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg {e.type === 'Event' ? 'bg-[#F2E4F8]' : 'bg-[#E2E8FC]'}">
+										<Icon icon={e.type === 'Event' ? 'mdi:calendar-star' : 'mdi:folder-multiple'} class="text-base {e.type === 'Event' ? 'text-[#AB46DD]' : 'text-[#146AEB]'}" />
+									</div>
+									<div class="min-w-0">
+										<p class="truncate text-sm font-semibold text-[#17161E]" title={e.name || 'Event'}>{e.name || 'Event'}</p>
+										<p class="text-[11px] text-[#6B6878]">{e.type} · {formatDate(e.date)} · {formatTime(e.date)}</p>
+									</div>
+								</div>
+								<span class="shrink-0 text-sm font-bold text-[#17161E] tabular-nums">{formatMoney(e.netAmount ?? e.amount, e.currency ?? activeCurrency)}</span>
+							</div>
+							<div class="flex items-center justify-between gap-2">
+								<span class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold {getStatusStyle(e.status)}">{e.status.charAt(0) + e.status.slice(1).toLowerCase()}</span>
+								{#if e.eventId}
+									<button type="button" on:click={() => goto(`/events/${e.eventId}/earnings`)} class="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#17161E] hover:text-[#513BE2]">View Earnings</button>
+								{/if}
+							</div>
 						</div>
-						<div class="text-sm font-medium lg:w-1/6 lg:text-right">{formatMoney(e.netAmount ?? e.amount, e.currency ?? activeCurrency)}</div>
-						<div class="lg:w-1/6 lg:text-right">
-							{#if e.eventId}
-								<button on:click={() => goto(`/events/${e.eventId}/earnings`)} class="rounded-md bg-[#EBECED] px-3 py-1.5 text-xs font-medium text-[#616265] hover:bg-gray-200">View</button>
-							{/if}
-						</div>
-					</div>
-				{/each}
+					{/each}
+				</div>
 			</div>
 		{:else}
-			<div class="flex h-60 flex-col items-center justify-center rounded-xl bg-white">
-				<Icon icon="mdi:cash-off" class="mb-2 text-4xl text-gray-300" />
-				<p class="text-lg font-medium text-[#A2ACB2]">No earnings yet</p>
-				<p class="mt-1 text-sm text-gray-400">Revenue from your events will appear here.</p>
+			<div class="flex h-48 flex-col items-center justify-center rounded-xl border border-dashed border-gray-200 bg-[#FAFAFC]">
+				<Icon icon="mdi:cash-off" class="mb-2 text-3xl text-gray-300" />
+				<p class="text-sm font-semibold text-[#17161E]">No earnings yet</p>
+				<p class="mt-0.5 text-xs text-[#6B6878]">Revenue from your events will appear here.</p>
 			</div>
 		{/if}
-	</div>
+	</section>
 
 	<!-- FE-P3-12 — Unified, ledger-backed wallet transactions feed. -->
 	{#if useUnifiedFeed}
-		<div class="mt-10 border-t pt-8">
-			<div class="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-				<div>
-					<h2 class="text-lg font-semibold">Wallet Transactions</h2>
-					<p class="text-sm text-[#8C8F93]">Every credit and debit, sourced from the canonical ledger.</p>
+		<section class="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6">
+			<div class="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+				<div class="flex items-start gap-3">
+					<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 sm:h-10 sm:w-10">
+						<Icon icon="mdi:swap-horizontal" class="text-xl" />
+					</div>
+					<div>
+						<h2 class="text-base font-bold tracking-tight text-[#17161E] sm:text-lg">Wallet Transactions</h2>
+						<p class="mt-0.5 text-xs text-[#6B6878] sm:text-sm">Every credit and debit, sourced from the canonical ledger.</p>
+					</div>
 				</div>
-				<div class="flex items-center gap-2">
-					<select
+				<div class="w-full sm:w-auto">
+					<CustomSelect
+						options={TX_CURRENCY_OPTIONS}
 						bind:value={txCurrencyFilter}
-						on:change={() => setTxCurrency(txCurrencyFilter)}
-						class="rounded-md bg-[#EBECED] px-2 py-1.5 text-xs text-[#616265]"
-					>
-						<option value="">All currencies</option>
-						<option value="NGN">NGN</option>
-						<option value="USD">USD</option>
-						<option value="ETH">ETH</option>
-					</select>
+						size="sm"
+						minWidth="168px"
+						ariaLabel="Filter transactions by currency"
+						on:change={(e) => setTxCurrency(String(e.detail.value))}
+					/>
 				</div>
 			</div>
 
 			{#if receiptError}
-				<div class="mb-3 flex items-start justify-between rounded-md bg-yellow-50 p-3 text-xs text-yellow-700">
+				<div class="mb-3 flex items-start justify-between rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-medium text-amber-800">
 					<span>{receiptError}</span>
-					<button on:click={() => (receiptError = '')} aria-label="Dismiss"><Icon icon="mdi:close" /></button>
+					<button type="button" on:click={() => (receiptError = '')} aria-label="Dismiss"><Icon icon="mdi:close" class="text-base" /></button>
 				</div>
 			{/if}
 
 			{#if loadingWalletTx}
 				<div class="space-y-3">
 					{#each [1, 2, 3] as _}
-						<div class="flex animate-pulse items-center gap-4 rounded-xl bg-white px-4 py-4">
+						<div class="flex animate-pulse items-center gap-4 rounded-xl border border-gray-100 bg-[#FAFAFC] px-4 py-4">
 							<div class="h-8 w-8 rounded-lg bg-gray-200"></div>
 							<div class="h-4 w-32 rounded bg-gray-200"></div>
 							<div class="h-4 w-20 rounded bg-gray-200"></div>
@@ -890,54 +978,93 @@
 					{/each}
 				</div>
 			{:else if walletTxRows.length > 0}
-				<div class="overflow-visible rounded-xl bg-white shadow-sm">
-					<div class="hidden border-b px-4 py-3 text-xs font-medium text-gray-400 lg:flex">
+				<div class="overflow-hidden rounded-xl border border-gray-200/80 bg-[#FAFAFC]">
+					<div class="hidden border-b border-gray-200/70 bg-white px-4 py-3 text-xs font-semibold tracking-wider text-[#6B6878] uppercase lg:flex">
 						<div class="w-1/4">Date</div>
 						<div class="w-1/4">Type</div>
 						<div class="w-1/5">Status</div>
 						<div class="w-1/5 text-right">Amount</div>
 						<div class="w-[10%] text-right">Receipt</div>
 					</div>
-					{#each walletTxRows as row}
-						<div class="flex flex-col gap-2 border-b px-4 py-3 last:border-none lg:flex-row lg:items-center lg:gap-0">
-							<div class="text-sm text-gray-500 lg:w-1/4">{row.createdAt ? formatDate(row.createdAt) : '—'}</div>
-							<div class="text-sm text-gray-700 lg:w-1/4">
-								<div class="flex flex-wrap items-center gap-1.5">
-									<p class="capitalize">{(row.type ?? row.transactionType ?? '—').toString().toLowerCase().replace(/_/g, ' ')}</p>
-									{#if row.isGroupPurchase}
-										<span class="rounded-full bg-[#EDE9FE] px-2 py-0.5 text-xs font-medium text-[#513BE2]" title="Group registration">
-											👥 Group{row.groupMembersCount > 0 ? ` ×${row.groupMembersCount}` : ''}
-										</span>
+					<div class="divide-y divide-gray-100">
+						{#each walletTxRows as row}
+							<!-- Desktop row -->
+							<div class="hidden items-center px-4 py-3.5 transition hover:bg-white lg:flex">
+								<div class="w-1/4 text-sm text-[#6B6878]">{row.createdAt ? formatDate(row.createdAt) : '—'}</div>
+								<div class="w-1/4 min-w-0 pr-3 text-sm text-[#17161E]">
+									<div class="flex flex-wrap items-center gap-1.5">
+										<p class="font-medium capitalize">{(row.type ?? row.transactionType ?? '—').toString().toLowerCase().replace(/_/g, ' ')}</p>
+										{#if row.isGroupPurchase}
+											<span class="rounded-full bg-[#EDE9FE] px-2 py-0.5 text-[11px] font-semibold text-[#513BE2]" title="Group registration">
+												Group{row.groupMembersCount > 0 ? ` ×${row.groupMembersCount}` : ''}
+											</span>
+										{/if}
+									</div>
+									{#if row.description}<p class="truncate text-xs text-[#6B6878]">{row.description}</p>{/if}
+								</div>
+								<div class="w-1/5">
+									<span class="rounded-full px-2.5 py-1 text-[11px] font-semibold {getStatusStyle(row.status ?? '')}">{row.status ?? '—'}</span>
+								</div>
+								<div class="w-1/5 text-right text-sm font-bold tabular-nums {(row.direction ?? '').toUpperCase() === 'DEBIT' ? 'text-red-500' : 'text-emerald-600'}">
+									{(row.direction ?? '').toUpperCase() === 'DEBIT' ? '-' : '+'}{formatMoney(row.amountKobo ?? row.amount ?? 0, row.currency ?? activeCurrency)}
+								</div>
+								<!-- FE-P4-04 — Receipt link. Server returns presigned URL on click. -->
+								<div class="w-[10%] text-right text-xs">
+									{#if row.transactionId || row.id}
+										<button
+											type="button"
+											on:click={() => openReceipt(row.transactionId ?? row.id, { onError: (m) => (receiptError = m) })}
+											class="inline-flex items-center gap-1 font-semibold text-[#513BE2] hover:underline"
+											title="Open the PDF receipt for this transaction. Generated within 60s of payment."
+										>
+											<Icon icon="mdi:receipt-text-outline" class="text-sm" /> Receipt
+										</button>
 									{/if}
 								</div>
-								{#if row.description}<p class="truncate text-xs text-gray-400">{row.description}</p>{/if}
 							</div>
-							<div class="lg:w-1/5">
-								<span class="rounded-full px-2 py-1 text-xs font-medium {getStatusStyle(row.status ?? '')}">{row.status ?? '—'}</span>
+							<!-- Mobile card row -->
+							<div class="flex flex-col gap-2 bg-white p-3.5 lg:hidden">
+								<div class="flex items-start justify-between gap-2">
+									<div class="min-w-0">
+										<div class="flex flex-wrap items-center gap-1.5">
+											<p class="text-sm font-semibold text-[#17161E] capitalize">{(row.type ?? row.transactionType ?? '—').toString().toLowerCase().replace(/_/g, ' ')}</p>
+											{#if row.isGroupPurchase}
+												<span class="rounded-full bg-[#EDE9FE] px-2 py-0.5 text-[10px] font-semibold text-[#513BE2]">
+													Group{row.groupMembersCount > 0 ? ` ×${row.groupMembersCount}` : ''}
+												</span>
+											{/if}
+										</div>
+										{#if row.description}<p class="mt-0.5 truncate text-xs text-[#6B6878]">{row.description}</p>{/if}
+									</div>
+									<span class="shrink-0 text-sm font-bold tabular-nums {(row.direction ?? '').toUpperCase() === 'DEBIT' ? 'text-red-500' : 'text-emerald-600'}">
+										{(row.direction ?? '').toUpperCase() === 'DEBIT' ? '-' : '+'}{formatMoney(row.amountKobo ?? row.amount ?? 0, row.currency ?? activeCurrency)}
+									</span>
+								</div>
+								<div class="flex flex-wrap items-center justify-between gap-2">
+									<div class="flex items-center gap-2">
+										<span class="text-xs text-[#6B6878]">{row.createdAt ? formatDate(row.createdAt) : '—'}</span>
+										<span class="rounded-full px-2 py-0.5 text-[11px] font-semibold {getStatusStyle(row.status ?? '')}">{row.status ?? '—'}</span>
+									</div>
+									{#if row.transactionId || row.id}
+										<button
+											type="button"
+											on:click={() => openReceipt(row.transactionId ?? row.id, { onError: (m) => (receiptError = m) })}
+											class="inline-flex items-center gap-1 text-xs font-semibold text-[#513BE2] hover:underline"
+										>
+											<Icon icon="mdi:receipt-text-outline" class="text-sm" /> Receipt
+										</button>
+									{/if}
+								</div>
 							</div>
-							<div class="text-sm font-medium lg:w-1/5 lg:text-right {(row.direction ?? '').toUpperCase() === 'DEBIT' ? 'text-red-500' : 'text-green-600'}">
-								{(row.direction ?? '').toUpperCase() === 'DEBIT' ? '-' : '+'}{formatMoney(row.amountKobo ?? row.amount ?? 0, row.currency ?? activeCurrency)}
-							</div>
-							<!-- FE-P4-04 — Receipt link. Server returns presigned URL on click. -->
-							<div class="text-xs lg:w-[10%] lg:text-right">
-								{#if row.transactionId || row.id}
-									<button
-										on:click={() => openReceipt(row.transactionId ?? row.id, { onError: (m) => (receiptError = m) })}
-										class="inline-flex items-center gap-1 text-pink-600 hover:underline"
-										title="Open the PDF receipt for this transaction. Generated within 60s of payment."
-									>
-										<Icon icon="mdi:receipt-text-outline" class="text-sm" /> Receipt
-									</button>
-								{/if}
-							</div>
-						</div>
-					{/each}
+						{/each}
+					</div>
 					{#if walletTxHasMore}
-						<div class="flex justify-center border-t px-4 py-3">
+						<div class="flex justify-center border-t border-gray-200/70 bg-white px-4 py-3">
 							<button
+								type="button"
 								on:click={() => loadWalletTransactions(walletTxCursor)}
 								disabled={loadingMoreTx}
-								class="rounded-md bg-[#EBECED] px-3 py-1.5 text-xs text-[#616265] hover:bg-gray-200 disabled:opacity-40"
+								class="min-h-[38px] rounded-xl border border-gray-200 bg-white px-4 py-1.5 text-xs font-semibold text-[#17161E] transition hover:bg-gray-50 disabled:opacity-40"
 							>
 								{loadingMoreTx ? 'Loading…' : 'Load more'}
 							</button>
@@ -945,27 +1072,36 @@
 					{/if}
 				</div>
 			{:else}
-				<div class="flex h-40 flex-col items-center justify-center rounded-xl bg-white">
-					<Icon icon="mdi:scale-balance" class="mb-2 text-4xl text-gray-300" />
-					<p class="text-sm text-[#A2ACB2]">No transactions yet.</p>
+				<div class="flex h-40 flex-col items-center justify-center rounded-xl border border-dashed border-gray-200 bg-[#FAFAFC]">
+					<Icon icon="mdi:scale-balance" class="mb-2 text-3xl text-gray-300" />
+					<p class="text-sm font-medium text-[#17161E]">No transactions yet</p>
+					<p class="mt-0.5 text-xs text-[#6B6878]">Credits and withdrawals will appear here once processed.</p>
 				</div>
 			{/if}
-		</div>
+		</section>
 	{/if}
 
 	<!-- FE-P3-07 — TZ footer + dropdown. -->
-	<div class="mt-6 flex items-center justify-end gap-2 text-xs text-gray-500">
+	<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B6878] sm:justify-end">
 		<span title="All amounts are stored in UTC. Times are converted to your selected zone for display only.">
-			Showing data in {timezone}
+			Showing data in <strong class="font-semibold text-[#17161E]">{timezone}</strong>
 		</span>
 		<div use:clickOutside={() => (showTzDropdown = false)} class="relative">
-			<button on:click={() => (showTzDropdown = !showTzDropdown)} class="flex items-center gap-1 rounded-md bg-[#EBECED] px-2 py-1 text-xs text-[#616265]">
-				<Icon icon="mdi:earth" class="text-sm" /> Change
+			<button
+				type="button"
+				on:click={() => (showTzDropdown = !showTzDropdown)}
+				class="inline-flex items-center gap-1 rounded-xl border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#17161E] transition hover:bg-gray-50"
+			>
+				<Icon icon="mdi:earth" class="text-sm text-[#513BE2]" /> Change
 			</button>
 			{#if showTzDropdown}
-				<div class="absolute right-0 z-20 mt-1 max-h-72 w-56 overflow-auto rounded-lg border bg-white shadow-lg">
+				<div class="absolute right-0 bottom-full z-20 mb-1.5 max-h-72 w-56 overflow-auto rounded-xl border border-gray-200 bg-white py-1 shadow-xl">
 					{#each COMMON_TIMEZONES as tz}
-						<button on:click={() => changeTimezone(tz.value)} class="block w-full px-3 py-2 text-left text-xs hover:bg-gray-50 {timezone === tz.value ? 'font-medium text-pink-600' : ''}">{tz.label}</button>
+						<button
+							type="button"
+							on:click={() => changeTimezone(tz.value)}
+							class="block w-full px-3.5 py-2 text-left text-xs transition hover:bg-gray-50 {timezone === tz.value ? 'font-semibold text-[#513BE2] bg-[#513BE2]/5' : 'text-[#17161E]'}"
+						>{tz.label}</button>
 					{/each}
 				</div>
 			{/if}
@@ -986,48 +1122,70 @@
 	transition:fade={{ duration: 140 }}
 >
 <div
-	class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-100 bg-[#F4F5F6] shadow-2xl"
+	class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200/80 bg-white shadow-2xl"
 	role="document"
 	on:click|stopPropagation
 	on:keydown|stopPropagation
 	transition:scale={{ duration: 160, start: 0.97 }}
 >
-	<div class="px-6 py-6">
+	<div class="p-5 sm:p-6">
 		<div class="mb-1 flex items-center justify-between">
-			<h2 class="text-xl font-semibold">Withdraw Funds</h2>
-			<button on:click={() => (showWithdrawModal = false)}><Icon icon="mdi:close" class="text-xl text-gray-400" /></button>
+			<h2 class="text-lg font-bold tracking-tight text-[#17161E] sm:text-xl">Withdraw Funds</h2>
+			<button
+				type="button"
+				on:click={() => (showWithdrawModal = false)}
+				aria-label="Close modal"
+				class="flex h-8 w-8 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+			>
+				<Icon icon="mdi:close" class="text-lg" />
+			</button>
 		</div>
-		<p class="mb-5 text-sm text-gray-500">Available: {formatMoney(withdrawableByCurrency[activeCurrency], activeCurrency)}</p>
+		<p class="mb-5 text-xs font-medium text-[#6B6878] sm:text-sm">
+			Available: <span class="font-bold text-emerald-600 tabular-nums">{formatMoney(withdrawableByCurrency[activeCurrency], activeCurrency)}</span>
+		</p>
 
 		{#if mappedError}
-			<div class="mb-3 rounded-md bg-red-50 p-3 text-sm text-red-600">
-				<p class="font-medium">{mappedError.copy}</p>
+			<div class="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 sm:text-sm">
+				<p class="font-semibold">{mappedError.copy}</p>
 				{#if mappedError.hint}<p class="mt-0.5 text-xs">{mappedError.hint}</p>{/if}
 				{#if mappedError.actionHref && mappedError.actionLabel}
-					<a href={mappedError.actionHref} class="mt-1 inline-flex items-center gap-1 text-xs font-medium text-red-700 underline">
+					<a href={mappedError.actionHref} class="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-red-900 underline">
 						{mappedError.actionLabel} <Icon icon="mdi:arrow-right" class="text-sm" />
 					</a>
 				{/if}
 			</div>
 		{/if}
-		{#if withdrawSuccess}<p class="mb-3 rounded-md bg-green-50 p-3 text-sm text-green-600">{withdrawSuccess}</p>{/if}
+		{#if withdrawSuccess}
+			<p class="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-700 sm:text-sm">{withdrawSuccess}</p>
+		{/if}
 
 		<div class="mb-4">
-			<label for="withdraw-bank" class="mb-1 block text-sm font-medium text-gray-700">Bank Account</label>
+			<label for="withdraw-bank" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">Bank Account</label>
 			{#if bankAccounts.length > 0}
-				<select id="withdraw-bank" bind:value={selectedBankId} class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none">
-					{#each bankAccounts as bank}
-						<option value={bank.id}>{bank.bankName} · {bank.accountNumber}</option>
-					{/each}
-				</select>
+				<CustomSelect
+					id="withdraw-bank"
+					options={bankSelectOptions}
+					bind:value={selectedBankId}
+					placeholder="Select a bank account"
+					matchAnchorWidth={true}
+					ariaLabel="Bank Account"
+				/>
 			{:else}
-				<p class="text-sm text-gray-400">No bank accounts. <a href="/settings?tab=payments" class="font-medium text-pink-600">Add one</a></p>
+				<p class="rounded-xl border border-dashed border-gray-200 bg-[#FAFAFC] p-3 text-xs text-[#6B6878]">
+					No bank accounts found. <a href="/settings?tab=payments" class="font-semibold text-[#513BE2] underline">Add one</a>
+				</p>
 			{/if}
 		</div>
 
 		<div class="mb-4">
-			<label for="withdraw-amount" class="mb-1 block text-sm font-medium text-gray-700">Amount</label>
-			<input id="withdraw-amount" type="number" bind:value={withdrawAmount} placeholder="Enter amount" class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none" />
+			<label for="withdraw-amount" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">Amount ({activeCurrency})</label>
+			<input
+				id="withdraw-amount"
+				type="number"
+				bind:value={withdrawAmount}
+				placeholder="Enter amount"
+				class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-base font-medium text-[#17161E] tabular-nums placeholder:text-gray-400 outline-none transition focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-sm"
+			/>
 		</div>
 
 		{#if withdrawAmount && parseFloat(withdrawAmount) > 0}
@@ -1036,88 +1194,88 @@
 			{@const fee = Math.min(rawFee, 500)}
 			{@const youReceive = amt - fee}
 			{@const factor = activeCurrency === 'ETH' ? 1_000_000 : 100}
-			<div class="mb-4 rounded-lg border border-gray-200 bg-white p-3 text-sm">
-				<div class="flex justify-between text-gray-500">
+			<div class="mb-4 rounded-xl border border-gray-200/80 bg-[#FAFAFC] p-3.5 text-xs tabular-nums sm:text-sm">
+				<div class="flex justify-between gap-2 text-[#6B6878]">
 					<span>Withdrawal Fee (3%, max {formatMoney(500 * factor, activeCurrency)})</span>
-					<span class="text-red-500">-{formatMoney(Math.round(fee * factor), activeCurrency)}</span>
+					<span class="font-medium text-red-600">-{formatMoney(Math.round(fee * factor), activeCurrency)}</span>
 				</div>
-				<div class="mt-1 flex justify-between border-t pt-1 font-medium">
+				<div class="mt-2 flex justify-between gap-2 border-t border-gray-200 pt-2 font-bold text-[#17161E]">
 					<span>You'll receive</span>
-					<span class="text-green-600">{formatMoney(Math.round((youReceive > 0 ? youReceive : 0) * factor), activeCurrency)}</span>
+					<span class="text-emerald-600">{formatMoney(Math.round((youReceive > 0 ? youReceive : 0) * factor), activeCurrency)}</span>
 				</div>
 			</div>
 		{/if}
 
 		{#if checkingPin}
-			<div class="mb-4 flex items-center gap-2 text-sm text-gray-500">
-				<span class="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-700"></span>
+			<div class="mb-4 flex items-center gap-2 rounded-xl bg-[#FAFAFC] p-3 text-xs text-[#6B6878] sm:text-sm">
+				<span class="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-[#513BE2]"></span>
 				Checking your wallet PIN…
 			</div>
 		{:else if hasPin === false}
 			<!-- First-time PIN setup. The wallet has no PIN yet, so we let the user
 			     create one before continuing to the OTP step. -->
-			<div class="mb-4 rounded-lg border border-[#EDE9FE] bg-[#F7F5FF] p-3">
-				<p class="mb-3 text-sm font-medium text-gray-700">Set your withdrawal PIN</p>
-				<p class="mb-3 text-xs text-gray-500">You'll use this 4-digit PIN to authorise withdrawals. Keep it private.</p>
+			<div class="mb-4 rounded-xl border border-[#513BE2]/25 bg-[#513BE2]/[0.03] p-4">
+				<p class="mb-1 text-sm font-bold text-[#17161E]">Set your withdrawal PIN</p>
+				<p class="mb-3 text-xs text-[#6B6878]">You'll use this 4-digit PIN to authorise withdrawals. Keep it private.</p>
 				<div class="mb-3">
-					<label for="new-pin" class="mb-1 block text-xs font-medium text-gray-600">New PIN</label>
+					<label for="new-pin" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">New PIN</label>
 					<input id="new-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4"
 						bind:value={newPin} placeholder="4-digit PIN"
-						class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none" />
+						class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-base text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-sm" />
 				</div>
 				<div class="mb-3">
-					<label for="confirm-pin" class="mb-1 block text-xs font-medium text-gray-600">Confirm PIN</label>
+					<label for="confirm-pin" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">Confirm PIN</label>
 					<input id="confirm-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4"
 						bind:value={confirmPin} placeholder="Re-enter PIN"
-						class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none" />
+						class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-base text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-sm" />
 				</div>
-				{#if pinSetupError}<p class="mb-2 text-xs text-red-500">{pinSetupError}</p>{/if}
-				<button on:click={handleSetPin} disabled={settingPin || !newPin || !confirmPin}
-					class="w-full rounded-lg bg-gray-900 py-2.5 text-center text-sm font-medium text-white disabled:opacity-50">
+				{#if pinSetupError}<p class="mb-2 text-xs font-medium text-red-600">{pinSetupError}</p>{/if}
+				<button type="button" on:click={handleSetPin} disabled={settingPin || !newPin || !confirmPin}
+					class="min-h-[42px] w-full rounded-xl bg-[#17161E] py-2.5 text-center text-sm font-semibold text-white transition hover:bg-[#513BE2] disabled:opacity-50">
 					{settingPin ? 'Setting PIN…' : 'Set PIN'}
 				</button>
 			</div>
 		{:else if pinResetMode}
 			<!-- Forgot-PIN / reset flow. An OTP is emailed, then the user sets a
 			     new PIN. Requires OTP because the user no longer knows the PIN. -->
-			<div class="mb-4 rounded-lg border border-[#EDE9FE] bg-[#F7F5FF] p-3">
-				<div class="mb-3 flex items-center justify-between">
-					<p class="text-sm font-medium text-gray-700">Reset your PIN</p>
-					<button type="button" on:click={clearPinResetState} class="text-xs font-medium text-gray-500 hover:underline">Cancel</button>
+			<div class="mb-4 rounded-xl border border-[#513BE2]/25 bg-[#513BE2]/[0.03] p-4">
+				<div class="mb-2 flex items-center justify-between">
+					<p class="text-sm font-bold text-[#17161E]">Reset your PIN</p>
+					<button type="button" on:click={clearPinResetState} class="text-xs font-semibold text-[#6B6878] hover:text-[#17161E] hover:underline">Cancel</button>
 				</div>
 				{#if sendingResetOtp && !resetOtpSent}
-					<div class="flex items-center gap-2 text-sm text-gray-500">
-						<span class="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-700"></span>
+					<div class="flex items-center gap-2 text-xs text-[#6B6878] sm:text-sm">
+						<span class="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-[#513BE2]"></span>
 						Sending reset code to your email…
 					</div>
 				{:else}
-					<p class="mb-3 text-xs text-gray-500">Enter the 6-digit code sent to your email and choose a new 4-digit PIN.</p>
+					<p class="mb-3 text-xs text-[#6B6878]">Enter the 6-digit code sent to your email and choose a new 4-digit PIN.</p>
 					<div class="mb-3">
-						<label for="reset-otp" class="mb-1 block text-xs font-medium text-gray-600">Reset code (OTP)</label>
+						<label for="reset-otp" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">Reset code (OTP)</label>
 						<input id="reset-otp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6"
 							bind:value={resetOtp} placeholder="6-digit code"
-							class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-center font-mono tracking-widest text-sm focus:outline-none" />
+							class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-center font-mono text-base tracking-widest text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-sm" />
 					</div>
 					<div class="mb-3">
-						<label for="reset-new-pin" class="mb-1 block text-xs font-medium text-gray-600">New PIN</label>
+						<label for="reset-new-pin" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">New PIN</label>
 						<input id="reset-new-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4"
 							bind:value={resetNewPin} placeholder="4-digit PIN"
-							class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none" />
+							class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-base text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-sm" />
 					</div>
 					<div class="mb-3">
-						<label for="reset-confirm-pin" class="mb-1 block text-xs font-medium text-gray-600">Confirm new PIN</label>
+						<label for="reset-confirm-pin" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">Confirm new PIN</label>
 						<input id="reset-confirm-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4"
 							bind:value={resetConfirmPin} placeholder="Re-enter PIN"
-							class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none" />
+							class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-base text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-sm" />
 					</div>
-					{#if pinResetError}<p class="mb-2 text-xs text-red-500">{pinResetError}</p>{/if}
-					<div class="flex gap-2">
+					{#if pinResetError}<p class="mb-2 text-xs font-medium text-red-600">{pinResetError}</p>{/if}
+					<div class="flex flex-col gap-2 sm:flex-row">
 						<button type="button" on:click={startPinReset} disabled={sendingResetOtp}
-							class="flex-1 rounded-lg border border-gray-200 py-2.5 text-center text-sm font-medium text-gray-600 disabled:opacity-50">
+							class="min-h-[42px] flex-1 rounded-xl border border-gray-200 bg-white py-2.5 text-center text-sm font-semibold text-[#17161E] hover:bg-gray-50 disabled:opacity-50">
 							{sendingResetOtp ? 'Resending…' : 'Resend code'}
 						</button>
 						<button type="button" on:click={handleResetPin} disabled={resettingPin || !resetOtp || !resetNewPin || !resetConfirmPin}
-							class="flex-1 rounded-lg bg-gray-900 py-2.5 text-center text-sm font-medium text-white disabled:opacity-50">
+							class="min-h-[42px] flex-1 rounded-xl bg-[#17161E] py-2.5 text-center text-sm font-semibold text-white hover:bg-[#513BE2] disabled:opacity-50">
 							{resettingPin ? 'Resetting…' : 'Reset PIN'}
 						</button>
 					</div>
@@ -1129,7 +1287,7 @@
 		     (PIN_LOCKED → 423). Surfacing it before OTP keeps round-trips
 		     down and makes lockout copy obvious. -->
 		<div class="mb-4">
-			<label for="withdraw-pin" class="mb-1 block text-sm font-medium text-gray-700">Wallet PIN</label>
+			<label for="withdraw-pin" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">Wallet PIN</label>
 			<input
 				id="withdraw-pin"
 				type="password"
@@ -1138,26 +1296,27 @@
 				maxlength="4"
 				bind:value={withdrawPin}
 				placeholder="Enter your 4-digit PIN"
-				class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none"
+				class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-base text-[#17161E] placeholder:text-gray-400 outline-none transition focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-sm"
 			/>
-			<p class="mt-1 text-[11px] text-gray-400">
-				<button type="button" on:click={startPinReset} class="font-medium text-pink-600 hover:underline">Forgot PIN?</button>
+			<p class="mt-1.5 text-xs text-[#6B6878]">
+				<button type="button" on:click={startPinReset} class="font-semibold text-[#513BE2] hover:underline">Forgot PIN?</button>
 			</p>
-			{#if pinResetSuccess}<p class="mt-1 text-[11px] text-green-600">{pinResetSuccess}</p>{/if}
+			{#if pinResetSuccess}<p class="mt-1 text-xs font-medium text-emerald-600">{pinResetSuccess}</p>{/if}
 		</div>
 
 		{#if !otpSent}
 			<button
+				type="button"
 				on:click={handleRequestOtp}
 				disabled={sendingOtp || bankAccounts.length === 0 || !withdrawAmount || !withdrawPin}
-				class="w-full rounded-lg bg-gray-900 py-3 text-center font-medium text-white disabled:opacity-50"
+				class="min-h-[44px] w-full rounded-xl bg-[#17161E] py-3 text-center text-sm font-semibold text-white transition hover:bg-[#513BE2] disabled:opacity-50"
 			>
 				{sendingOtp ? 'Sending OTP...' : 'Send OTP to Email'}
 			</button>
 		{:else}
 			<div class="mb-4">
-				<label for="withdraw-otp" class="mb-1 block text-sm font-medium text-gray-700">Enter OTP</label>
-				<p class="mb-2 text-xs text-gray-400">A 6-digit code was sent to your email</p>
+				<label for="withdraw-otp" class="mb-1 block text-xs font-semibold text-[#3C3B47]">Enter OTP</label>
+				<p class="mb-2 text-xs text-[#6B6878]">A 6-digit code was sent to your email</p>
 				<input
 					id="withdraw-otp"
 					type="text"
@@ -1166,18 +1325,23 @@
 					bind:value={withdrawOtp}
 					placeholder="Enter 6-digit OTP"
 					maxlength="6"
-					class="w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-center text-lg font-mono tracking-widest focus:outline-none"
+					class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-center font-mono text-lg tracking-widest text-[#17161E] outline-none transition focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15"
 				/>
 			</div>
-			<div class="flex gap-2">
-				<button on:click={handleRequestOtp} disabled={sendingOtp}
-					class="flex-1 rounded-lg border border-gray-200 py-3 text-center text-sm font-medium text-gray-600 disabled:opacity-50">
+			<div class="flex flex-col gap-2 sm:flex-row">
+				<button
+					type="button"
+					on:click={handleRequestOtp}
+					disabled={sendingOtp}
+					class="min-h-[44px] flex-1 rounded-xl border border-gray-200 bg-white py-3 text-center text-sm font-semibold text-[#17161E] transition hover:bg-gray-50 disabled:opacity-50"
+				>
 					{sendingOtp ? 'Resending...' : 'Resend OTP'}
 				</button>
 				<button
+					type="button"
 					on:click={handleWithdraw}
 					disabled={withdrawing || withdrawOtp.length !== 6 || !withdrawPin}
-					class="flex-1 rounded-lg bg-gray-900 py-3 text-center font-medium text-white disabled:opacity-50"
+					class="min-h-[44px] flex-1 rounded-xl bg-[#17161E] py-3 text-center text-sm font-semibold text-white transition hover:bg-[#513BE2] disabled:opacity-50"
 				>
 					{withdrawing ? 'Processing...' : 'Confirm Withdrawal'}
 				</button>

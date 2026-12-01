@@ -61,20 +61,20 @@
 
 {#if active}
 	{#if loading}
-		<div class="h-24 animate-pulse rounded-xl bg-gray-100"></div>
+		<div class="h-24 animate-pulse rounded-2xl bg-gray-100"></div>
 	{:else if error}
-		<div class="rounded-xl border border-gray-200 bg-white p-4">
-			<p class="text-xs text-gray-500">{error}</p>
-			<button on:click={load} class="mt-1 text-xs font-medium text-pink-600 underline">Retry</button>
+		<div class="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-5">
+			<p class="text-xs text-[#6B6878]">{error}</p>
+			<button type="button" on:click={load} class="mt-1.5 text-xs font-semibold text-[#513BE2] underline">Retry</button>
 		</div>
 	{:else if summary}
-		<div class="rounded-xl border border-gray-200 bg-white p-4">
-			<div class="flex flex-wrap items-start justify-between gap-3">
+		<div class="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-5">
+			<div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
 				<div class="flex items-start gap-3">
 					<div
-						class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg {summary.policy
+						class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl {summary.policy
 							.mode === 'INSTANT'
-							? 'bg-green-50 text-green-600'
+							? 'bg-emerald-50 text-emerald-600'
 							: 'bg-[#EEF0FF] text-[#513BE2]'}"
 					>
 						<Icon
@@ -82,26 +82,26 @@
 							class="text-xl"
 						/>
 					</div>
-					<div>
-						<p class="text-sm font-semibold text-gray-900">
+					<div class="min-w-0">
+						<p class="text-sm font-bold tracking-tight text-[#17161E]">
 							{summary.policy.mode === 'INSTANT' ? 'Instant payouts' : 'Payout schedule'}
 						</p>
-						<p class="mt-0.5 max-w-md text-xs text-gray-500">
+						<p class="mt-0.5 max-w-md text-xs leading-relaxed text-[#6B6878]">
 							{summary.policy.explanation}
 						</p>
 					</div>
 				</div>
 
 				{#if hasHeld}
-					<div class="text-right">
-						<p class="text-xs text-gray-400">Currently held</p>
-						<p class="text-lg font-semibold text-gray-900">
+					<div class="rounded-xl border border-gray-100 bg-[#FAFAFC] px-3.5 py-2.5 text-left sm:border-0 sm:bg-transparent sm:p-0 sm:text-right">
+						<p class="text-[11px] font-medium text-[#6B6878]">Currently held</p>
+						<p class="mt-0.5 text-lg font-bold tracking-tight text-[#17161E] tabular-nums">
 							{#each summary.held.filter((c) => c.heldKobo > 0) as c, i}
 								{i > 0 ? ' · ' : ''}{formatMoney(c.heldKobo, c.currency)}
 							{/each}
 						</p>
 						{#if nextRelease}
-							<p class="text-[11px] text-gray-400">
+							<p class="mt-0.5 text-[11px] text-[#6B6878]">
 								Next release {fmtDate(nextRelease.releaseDueAt)}
 							</p>
 						{/if}
@@ -111,29 +111,30 @@
 
 			{#if hasHeld}
 				<button
+					type="button"
 					on:click={() => (expanded = !expanded)}
-					class="mt-3 flex items-center gap-1 text-xs font-medium text-[#513BE2] hover:underline"
+					class="mt-3.5 inline-flex items-center gap-1 text-xs font-semibold text-[#513BE2] hover:underline"
 				>
 					{expanded ? 'Hide' : 'See'} release schedule
-					<Icon icon={expanded ? 'mdi:chevron-up' : 'mdi:chevron-down'} />
+					<Icon icon={expanded ? 'mdi:chevron-up' : 'mdi:chevron-down'} class="text-base" />
 				</button>
 
 				{#if expanded}
-					<div class="mt-3 space-y-2 border-t border-gray-100 pt-3">
+					<div class="mt-3 space-y-2.5 border-t border-gray-100 pt-3.5">
 						{#each summary.schedule as h}
-							<div class="flex flex-wrap items-center justify-between gap-2">
+							<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FAFAFC] px-3 py-2">
 								<div class="min-w-0">
-									<p class="truncate text-sm text-gray-800">
+									<p class="truncate text-sm font-medium text-[#17161E]">
 										{h.eventTitle || 'Event'}
 									</p>
-									<p class="text-[11px] text-gray-400">
+									<p class="text-[11px] text-[#6B6878]">
 										Releases {fmtDate(h.releaseDueAt)}
 										{#if h.isProvisionalDate}
-											· <span class="text-[#EAAB26]">provisional — we're confirming the event end date</span>
+											· <span class="text-amber-600">provisional — we're confirming the event end date</span>
 										{/if}
 									</p>
 								</div>
-								<p class="shrink-0 text-sm font-medium text-gray-900">
+								<p class="shrink-0 text-sm font-semibold text-[#17161E] tabular-nums">
 									{formatMoney(h.heldKobo, h.currency)}
 								</p>
 							</div>
@@ -141,8 +142,8 @@
 					</div>
 				{/if}
 
-				<div class="mt-3 rounded-lg bg-[#F8F9F9] p-3">
-					<p class="text-[11px] leading-relaxed text-gray-500">
+				<div class="mt-3.5 rounded-xl border border-gray-100 bg-[#FAFAFC] p-3.5">
+					<p class="text-xs leading-relaxed text-[#6B6878]">
 						We hold a small share of each ticket sale until just after your event, so refunds and
 						card disputes can be covered without affecting your payouts. Everything else is
 						available to withdraw straight away, and the held amount is released automatically —

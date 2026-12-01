@@ -102,9 +102,15 @@
 		}
 	}
 
-	async function copyToClipboard(value: string) {
+	let copiedField: 'name' | 'value' | '' = '';
+
+	async function copyToClipboard(value: string, field?: 'name' | 'value') {
 		try {
 			await navigator.clipboard.writeText(value);
+			if (field) {
+				copiedField = field;
+				setTimeout(() => (copiedField = ''), 1800);
+			}
 		} catch {
 			/* swallow — best effort */
 		}
@@ -120,172 +126,185 @@
 	}
 </script>
 
-<div class="mb-12 border-t pt-12">
-	<div class="mb-6">
-		<h2 class="text-lg font-semibold">Custom callback domains</h2>
-		<p class="text-sm text-[#8C8F93]">
-			Redirect attendees back to your own subdomain after checkout. Verified domains are added to
-			Rondwell's payment callback allow-list automatically.
-		</p>
+<section class="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6">
+	<div class="mb-5 flex items-start gap-3">
+		<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-[#513BE2] sm:h-10 sm:w-10">
+			<Icon icon="mdi:web" class="text-xl" />
+		</div>
+		<div class="min-w-0 flex-1">
+			<h2 class="text-base font-bold tracking-tight text-[#17161E] sm:text-lg">Custom Callback Domains</h2>
+			<p class="mt-0.5 text-xs text-[#6B6878] sm:text-sm">
+				Redirect attendees back to your own subdomain after checkout. Verified domains are added to
+				Rondwell's payment callback allow-list automatically.
+			</p>
+		</div>
 	</div>
 
 	{#if loadError}
-		<p class="mb-3 rounded-md bg-red-50 p-3 text-sm text-red-600">{loadError}</p>
+		<p class="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700 sm:text-sm">{loadError}</p>
 	{/if}
 
 	<!-- Add domain form -->
-	<div class="mb-6 rounded-xl border bg-white p-5">
-		<h3 class="mb-2 text-sm font-semibold text-gray-900">Add a new domain</h3>
-		<p class="mb-3 text-xs text-gray-500">
-			Enter the hostname only — no <code>https://</code>, no path. Example: <code
-				class="rounded bg-gray-100 px-1.5 py-0.5">events.example.com</code
-			>
+	<div class="mb-5 rounded-xl border border-gray-200/80 bg-[#FAFAFC] p-4">
+		<h3 class="mb-1 text-xs font-semibold text-[#17161E] sm:text-sm">Add a new domain</h3>
+		<p class="mb-3 text-xs text-[#6B6878]">
+			Enter the hostname only — no URL scheme or path. Example:
+			<code class="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] text-[#513BE2]">events.example.com</code>
 		</p>
-		<div class="flex gap-2">
+		<div class="flex flex-col gap-2.5 sm:flex-row">
 			<input
 				type="text"
 				bind:value={newDomain}
 				placeholder="events.example.com"
-				class="flex-1 rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none"
+				class="flex-1 rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 font-mono text-base text-[#17161E] placeholder:text-gray-400 outline-none transition focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-sm"
 			/>
 			<button
+				type="button"
 				on:click={handleAdd}
 				disabled={adding || !newDomain.trim()}
-				class="rounded-lg bg-gray-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+				class="min-h-[42px] w-full rounded-xl bg-[#17161E] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#513BE2] disabled:opacity-50 sm:w-auto"
 			>
-				{adding ? 'Adding…' : 'Add'}
+				{adding ? 'Adding…' : 'Add Domain'}
 			</button>
 		</div>
 		{#if formError}
-			<p class="mt-2 text-xs text-red-600">{formError}</p>
+			<p class="mt-2 text-xs font-medium text-red-600">{formError}</p>
 		{/if}
 	</div>
 
 	<!-- Pending DNS challenge (shows the TXT record to publish) -->
 	{#if pendingChallenge}
-		<div class="mb-6 rounded-xl border-2 border-amber-200 bg-amber-50 p-5">
-			<div class="mb-3 flex items-center gap-2">
-				<Icon icon="mdi:dns-outline" class="text-xl text-amber-600" />
-				<h3 class="text-sm font-semibold text-amber-900">Verify ownership of {pendingChallenge.domain}</h3>
+		<div class="mb-5 rounded-xl border border-amber-200 bg-amber-50/70 p-4 sm:p-5">
+			<div class="mb-2.5 flex items-center gap-2">
+				<Icon icon="mdi:dns-outline" class="shrink-0 text-xl text-amber-600" />
+				<h3 class="text-sm font-bold text-amber-950">Verify ownership of {pendingChallenge.domain}</h3>
 			</div>
-			<p class="mb-3 text-sm text-amber-800">
-				Publish this TXT record at your DNS provider, then click <strong>Verify</strong> below. DNS
+			<p class="mb-3 text-xs leading-relaxed text-amber-900/80 sm:text-sm">
+				Publish this TXT record at your DNS provider, then click <strong>Verify now</strong> below. DNS
 				propagation can take a few minutes.
 			</p>
 			<div class="space-y-2">
-				<div class="rounded-lg bg-white p-3 font-mono text-xs">
+				<div class="rounded-xl border border-amber-200/70 bg-white p-3 font-mono text-xs">
 					<div class="flex items-center justify-between gap-2">
-						<span class="text-gray-500">Name</span>
+						<span class="font-sans text-[11px] font-semibold text-[#6B6878] uppercase">Name</span>
 						<button
-							on:click={() => copyToClipboard(pendingChallenge?.dnsRecord.name ?? '')}
-							class="text-amber-700 hover:underline"
+							type="button"
+							on:click={() => copyToClipboard(pendingChallenge?.dnsRecord.name ?? '', 'name')}
+							class="inline-flex items-center gap-1 font-sans text-xs font-semibold text-[#513BE2] hover:underline"
 						>
-							Copy
+							<Icon icon={copiedField === 'name' ? 'mdi:check' : 'mdi:content-copy'} class="text-sm" />
+							{copiedField === 'name' ? 'Copied' : 'Copy'}
 						</button>
 					</div>
-					<p class="mt-1 break-all text-gray-900">{pendingChallenge.dnsRecord.name}</p>
+					<p class="mt-1 break-all text-[#17161E]">{pendingChallenge.dnsRecord.name}</p>
 				</div>
-				<div class="rounded-lg bg-white p-3 font-mono text-xs">
-					<div class="flex items-center justify-between gap-2">
-						<span class="text-gray-500">Type</span>
-					</div>
-					<p class="mt-1 text-gray-900">{pendingChallenge.dnsRecord.type}</p>
+				<div class="rounded-xl border border-amber-200/70 bg-white p-3 font-mono text-xs">
+					<span class="font-sans text-[11px] font-semibold text-[#6B6878] uppercase">Type</span>
+					<p class="mt-1 text-[#17161E]">{pendingChallenge.dnsRecord.type}</p>
 				</div>
-				<div class="rounded-lg bg-white p-3 font-mono text-xs">
+				<div class="rounded-xl border border-amber-200/70 bg-white p-3 font-mono text-xs">
 					<div class="flex items-center justify-between gap-2">
-						<span class="text-gray-500">Value</span>
+						<span class="font-sans text-[11px] font-semibold text-[#6B6878] uppercase">Value</span>
 						<button
-							on:click={() => copyToClipboard(pendingChallenge?.dnsRecord.value ?? '')}
-							class="text-amber-700 hover:underline"
+							type="button"
+							on:click={() => copyToClipboard(pendingChallenge?.dnsRecord.value ?? '', 'value')}
+							class="inline-flex items-center gap-1 font-sans text-xs font-semibold text-[#513BE2] hover:underline"
 						>
-							Copy
+							<Icon icon={copiedField === 'value' ? 'mdi:check' : 'mdi:content-copy'} class="text-sm" />
+							{copiedField === 'value' ? 'Copied' : 'Copy'}
 						</button>
 					</div>
-					<p class="mt-1 break-all text-gray-900">{pendingChallenge.dnsRecord.value}</p>
+					<p class="mt-1 break-all text-[#17161E]">{pendingChallenge.dnsRecord.value}</p>
 				</div>
 			</div>
-			<div class="mt-3 flex items-center gap-2">
+			<div class="mt-3.5 flex flex-col gap-2 sm:flex-row sm:items-center">
 				<button
+					type="button"
 					on:click={() => handleVerify(pendingChallenge?.domain ?? '')}
 					disabled={verifying === pendingChallenge?.domain}
-					class="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
+					class="min-h-[38px] rounded-xl bg-amber-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
 				>
 					{verifying === pendingChallenge?.domain ? 'Checking DNS…' : 'Verify now'}
 				</button>
 				<button
+					type="button"
 					on:click={() => (pendingChallenge = null)}
-					class="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-100"
+					class="min-h-[38px] rounded-xl border border-amber-300 bg-white px-4 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
 				>
 					I'll verify later
 				</button>
 			</div>
 			{#if verifyError}
-				<p class="mt-2 text-xs text-red-600">{verifyError}</p>
+				<p class="mt-2 text-xs font-medium text-red-600">{verifyError}</p>
 			{/if}
 		</div>
 	{/if}
 
 	<!-- Existing domains list -->
-	<div class="rounded-xl border bg-white">
-		<div class="border-b px-4 py-3">
-			<h3 class="text-sm font-semibold text-gray-900">Your domains</h3>
+	<div class="overflow-hidden rounded-xl border border-gray-200/80 bg-[#FAFAFC]">
+		<div class="border-b border-gray-200/70 bg-white px-4 py-3">
+			<h3 class="text-xs font-semibold tracking-wider text-[#6B6878] uppercase">Your Domains</h3>
 		</div>
 		{#if loading}
 			<div class="space-y-2 p-4">
 				{#each [1, 2] as _}
-					<div class="h-12 animate-pulse rounded bg-gray-100"></div>
+					<div class="h-12 animate-pulse rounded-xl bg-gray-200/60"></div>
 				{/each}
 			</div>
 		{:else if domains.length === 0}
-			<div class="flex flex-col items-center gap-2 p-10 text-center text-sm text-gray-400">
+			<div class="flex flex-col items-center gap-2 p-8 text-center text-sm text-[#6B6878]">
 				<Icon icon="mdi:web" class="text-3xl text-gray-300" />
-				<p>No custom domains yet.</p>
-				<p class="text-xs">Until you add one, callbacks fall back to <code>*.rondwell.com</code>.</p>
+				<p class="font-medium text-[#17161E]">No custom domains yet.</p>
+				<p class="text-xs">Until you add one, callbacks fall back to <code class="rounded bg-white px-1.5 py-0.5 font-mono">*.rondwell.com</code>.</p>
 			</div>
 		{:else}
-			{#each domains as d}
-				<div class="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 last:border-none">
-					<div class="min-w-0">
-						<div class="flex items-center gap-2">
-							<p class="truncate text-sm font-medium text-gray-900">{d.domain}</p>
-							{#if d.verified}
-								<span class="flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-medium text-green-700">
-									<Icon icon="mdi:check-circle" class="text-xs" /> Verified
-								</span>
-							{:else}
-								<span class="flex items-center gap-1 rounded-full bg-yellow-100 px-2 py-0.5 text-[10px] font-medium text-yellow-700">
-									<Icon icon="mdi:clock-outline" class="text-xs" /> Pending DNS
-								</span>
-							{/if}
+			<div class="divide-y divide-gray-100">
+				{#each domains as d}
+					<div class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+						<div class="min-w-0">
+							<div class="flex flex-wrap items-center gap-2">
+								<p class="truncate font-mono text-sm font-semibold text-[#17161E]">{d.domain}</p>
+								{#if d.verified}
+									<span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+										<Icon icon="mdi:check-circle" class="text-xs" /> Verified
+									</span>
+								{:else}
+									<span class="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
+										<Icon icon="mdi:clock-outline" class="text-xs" /> Pending DNS
+									</span>
+								{/if}
+							</div>
+							<p class="mt-0.5 text-xs text-[#6B6878]">
+								{#if d.verified}
+									Verified {formatDate(d.verifiedAt)}
+								{:else}
+									Issued {formatDate(d.challengeIssuedAt)}
+								{/if}
+							</p>
 						</div>
-						<p class="mt-0.5 text-[11px] text-gray-400">
-							{#if d.verified}
-								Verified {formatDate(d.verifiedAt)}
-							{:else}
-								Issued {formatDate(d.challengeIssuedAt)}
+						<div class="flex w-full items-center gap-2 sm:w-auto">
+							{#if !d.verified}
+								<button
+									type="button"
+									on:click={() => handleVerify(d.domain)}
+									disabled={verifying === d.domain}
+									class="min-h-[38px] flex-1 rounded-xl bg-[#17161E] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#513BE2] disabled:opacity-50 sm:flex-none"
+								>
+									{verifying === d.domain ? 'Checking…' : 'Verify'}
+								</button>
 							{/if}
-						</p>
-					</div>
-					<div class="flex items-center gap-2">
-						{#if !d.verified}
 							<button
-								on:click={() => handleVerify(d.domain)}
-								disabled={verifying === d.domain}
-								class="rounded-md bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+								type="button"
+								on:click={() => handleRemove(d.domain)}
+								disabled={removing === d.domain}
+								class="min-h-[38px] flex-1 rounded-xl border border-gray-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#17161E] hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 sm:flex-none"
 							>
-								{verifying === d.domain ? 'Checking…' : 'Verify'}
+								{removing === d.domain ? 'Removing…' : 'Remove'}
 							</button>
-						{/if}
-						<button
-							on:click={() => handleRemove(d.domain)}
-							disabled={removing === d.domain}
-							class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-						>
-							{removing === d.domain ? 'Removing…' : 'Remove'}
-						</button>
+						</div>
 					</div>
-				</div>
-			{/each}
+				{/each}
+			</div>
 		{/if}
 	</div>
-</div>
+</section>

@@ -348,7 +348,7 @@
 						id="webhook-url"
 						bind:value={url}
 						placeholder="https://api.yourapp.com/webhooks/rondwell"
-						class="mt-1.5 w-full rounded-xl border border-gray-200 px-3.5 py-2.5 font-mono text-xs text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15"
+						class="mt-1.5 w-full rounded-xl border border-gray-200 px-3.5 py-2.5 font-mono text-base text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-xs"
 					/>
 				</div>
 
@@ -358,7 +358,7 @@
 						id="webhook-desc"
 						bind:value={description}
 						placeholder="e.g. CRM Sync Worker"
-						class="mt-1.5 w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-sm text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15"
+						class="mt-1.5 w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-base text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-sm"
 					/>
 				</div>
 

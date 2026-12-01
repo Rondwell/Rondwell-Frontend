@@ -182,90 +182,97 @@
 	}
 </script>
 
-<div class="mb-12 border-t pt-12">
-	<div class="mb-6">
-		<h2 class="text-lg font-semibold">Connected accounts</h2>
-		<p class="mt-1 text-sm text-gray-500">
-			Link your calendar so Rondwell can add your events to it, and your conferencing
-			account so it can create meeting rooms for you.
-		</p>
+<section class="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6">
+	<div class="mb-5 flex items-start gap-3">
+		<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 sm:h-10 sm:w-10">
+			<Icon icon="mdi:link-variant" class="text-xl" />
+		</div>
+		<div class="min-w-0 flex-1">
+			<h2 class="text-base font-bold tracking-tight text-[#17161E] sm:text-lg">Connected Accounts</h2>
+			<p class="mt-0.5 text-xs text-[#6B6878] sm:text-sm">
+				Link your calendar so Rondwell can add your events to it, and your conferencing
+				account so it can create meeting rooms for you.
+			</p>
+		</div>
 	</div>
 
 	{#if loadError}
-		<p class="mb-3 rounded-md bg-red-50 p-3 text-sm text-red-600">{loadError}</p>
+		<p class="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700 sm:text-sm">{loadError}</p>
 	{/if}
 
-	<div class="divide-y rounded-xl border bg-white">
+	<div class="divide-y divide-gray-100 rounded-xl border border-gray-200/80 bg-[#FAFAFC]">
 		{#each PROVIDERS as provider (provider.id)}
 			{@const entry = connectedFor(provider.id)}
 			{@const isAvailable = available[provider.id] !== false}
-			<div class="flex items-center gap-4 p-5">
-				<div
-					class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-gray-100 bg-gray-50"
-				>
-					<Icon icon={provider.icon} class="text-[22px]" />
-				</div>
-
-				<div class="min-w-0 flex-1">
-					<div class="flex flex-wrap items-center gap-2">
-						<span class="text-sm font-semibold text-gray-900">{provider.label}</span>
-
-						{#if loading}
-							<span class="h-4 w-16 animate-pulse rounded bg-gray-100"></span>
-						{:else if !isAvailable}
-							<span
-								class="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-500"
-							>
-								Unavailable
-							</span>
-						{:else if entry && entry.needsRefresh}
-							<span
-								class="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700"
-							>
-								Reconnect needed
-							</span>
-						{:else if entry}
-							<span
-								class="inline-flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-green-700"
-							>
-								<Icon icon="mdi:check-circle" class="text-[11px]" />
-								Connected
-							</span>
-						{/if}
+			<div class="flex flex-col gap-3.5 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:p-5">
+				<div class="flex min-w-0 flex-1 items-start gap-3.5 sm:items-center">
+					<div
+						class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-gray-200/80 bg-white shadow-xs"
+					>
+						<Icon icon={provider.icon} class="text-[22px]" />
 					</div>
 
-					<p class="mt-0.5 text-xs text-gray-500">
-						{#if !isAvailable}
-							This provider isn’t set up on Rondwell yet.
-						{:else if entry && entry.needsRefresh}
-							Access expired or was revoked. Reconnect to resume syncing.
-						{:else if entry}
-							Connected {formatDate(entry.connectedAt)}
-						{:else}
-							{provider.description}
-						{/if}
-					</p>
+					<div class="min-w-0 flex-1">
+						<div class="flex flex-wrap items-center gap-2">
+							<span class="text-sm font-semibold text-[#17161E]">{provider.label}</span>
+
+							{#if loading}
+								<span class="h-4 w-16 animate-pulse rounded bg-gray-200"></span>
+							{:else if !isAvailable}
+								<span
+									class="rounded-full bg-gray-200/80 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-600"
+								>
+									Unavailable
+								</span>
+							{:else if entry && entry.needsRefresh}
+								<span
+									class="rounded-full bg-amber-50 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700"
+								>
+									Reconnect needed
+								</span>
+							{:else if entry}
+								<span
+									class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700"
+								>
+									<Icon icon="mdi:check-circle" class="text-[11px]" />
+									Connected
+								</span>
+							{/if}
+						</div>
+
+						<p class="mt-0.5 text-xs leading-relaxed text-[#6B6878]">
+							{#if !isAvailable}
+								This provider isn’t set up on Rondwell yet.
+							{:else if entry && entry.needsRefresh}
+								Access expired or was revoked. Reconnect to resume syncing.
+							{:else if entry}
+								Connected {formatDate(entry.connectedAt)}
+							{:else}
+								{provider.description}
+							{/if}
+						</p>
+					</div>
 				</div>
 
-				<div class="shrink-0">
+				<div class="flex w-full shrink-0 sm:w-auto sm:justify-end">
 					{#if loading}
-						<div class="h-8 w-24 animate-pulse rounded-lg bg-gray-100"></div>
+						<div class="h-10 w-full animate-pulse rounded-xl bg-gray-200 sm:w-24"></div>
 					{:else if !isAvailable}
 						<button
 							type="button"
 							disabled
-							class="cursor-not-allowed rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-400"
+							class="min-h-[40px] w-full cursor-not-allowed rounded-xl border border-gray-200 bg-white px-4 py-2 text-xs font-semibold text-gray-400 sm:w-auto"
 						>
 							Connect
 						</button>
 					{:else if entry}
-						<div class="flex items-center gap-2">
+						<div class="flex w-full items-center gap-2 sm:w-auto">
 							{#if entry.needsRefresh}
 								<button
 									type="button"
 									disabled={busy === provider.id}
 									on:click={() => handleConnect(provider)}
-									class="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+									class="min-h-[40px] flex-1 rounded-xl bg-[#17161E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#513BE2] disabled:opacity-50 sm:flex-none"
 								>
 									Reconnect
 								</button>
@@ -274,7 +281,7 @@
 								type="button"
 								disabled={busy === provider.id}
 								on:click={() => handleDisconnect(provider, entry)}
-								class="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+								class="min-h-[40px] flex-1 rounded-xl border border-gray-200 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 sm:flex-none"
 							>
 								{busy === provider.id ? 'Working…' : 'Disconnect'}
 							</button>
@@ -284,7 +291,7 @@
 							type="button"
 							disabled={busy === provider.id}
 							on:click={() => handleConnect(provider)}
-							class="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+							class="min-h-[40px] w-full rounded-xl bg-[#17161E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#513BE2] disabled:opacity-50 sm:w-auto"
 						>
 							{busy === provider.id ? 'Redirecting…' : 'Connect'}
 						</button>
@@ -300,22 +307,22 @@
 		access is the difference between a connection people accept and one they
 		revoke a week later.
 	-->
-	<div class="mt-4 rounded-xl border border-gray-100 bg-[#FBFBFD] p-4">
-		<div class="flex items-start gap-2">
-			<Icon icon="mdi:shield-check-outline" class="mt-0.5 text-base text-gray-400" />
-			<div class="text-xs text-gray-600">
-				<p class="font-medium text-gray-700">What Rondwell does with this access</p>
-				<ul class="mt-1.5 list-disc space-y-0.5 pl-4">
+	<div class="mt-4 rounded-xl border border-gray-200/70 bg-[#FAFAFC] p-4">
+		<div class="flex items-start gap-2.5">
+			<Icon icon="mdi:shield-check-outline" class="mt-0.5 shrink-0 text-base text-[#513BE2]" />
+			<div class="text-xs leading-relaxed text-[#6B6878]">
+				<p class="font-semibold text-[#17161E]">What Rondwell does with this access</p>
+				<ul class="mt-1.5 list-disc space-y-1 pl-4">
 					<li>Creates and updates calendar entries for events you organize or attend.</li>
 					<li>Creates meeting rooms when you ask it to, on events you organize.</li>
 					<li>Reads your upcoming events only to show you that the link is working.</li>
 					<li>Never posts, never emails on your behalf, and never shares your calendar.</li>
 				</ul>
-				<p class="mt-1.5">
+				<p class="mt-2">
 					You can disconnect at any time here, which revokes Rondwell's access at the
 					provider too.
 				</p>
 			</div>
 		</div>
 	</div>
-</div>
+</section>

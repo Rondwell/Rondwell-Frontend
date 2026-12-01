@@ -40,20 +40,21 @@
 </script>
 
 <!-- Navigation Tabs -->
-<div class="mb-10">
+<div class="mb-6 sm:mb-8">
 	<nav
-		class="custom-scrollbar -mx-4 flex overflow-x-auto border-b border-gray-400 px-4 sm:mx-0 sm:px-0"
+		class="no-scrollbar -mx-4 flex items-center gap-1 overflow-x-auto border-b border-gray-200 px-4 sm:mx-0 sm:gap-2 sm:px-0"
 	>
 		{#each tabs as tab}
 			<button
+				type="button"
 				on:click|preventDefault={() => setTab(tab.id)}
-				class="flex flex-shrink-0 items-center justify-center gap-1.5 border-b-2 px-3 pb-3 text-sm font-medium whitespace-nowrap transition-colors duration-300 sm:px-4 sm:text-base
+				class="flex min-h-[44px] flex-shrink-0 items-center justify-center gap-2 border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors duration-200 sm:px-3.5
 					{activeTab === tab.id
-					? 'border-[#DB3EC6] text-[#DB3EC6]'
-					: 'border-transparent text-gray-500 hover:text-gray-700'}"
+					? 'border-[#513BE2] font-semibold text-[#17161E]'
+					: 'border-transparent text-[#6B6878] hover:border-gray-300 hover:text-[#17161E]'}"
 			>
-				<span class="flex items-center justify-center">{@html tab.icon}</span>
-				{tab.label}
+				<span class="flex items-center justify-center {activeTab === tab.id ? 'text-[#513BE2]' : 'text-[#8C899A]'}">{@html tab.icon}</span>
+				<span>{tab.label}</span>
 			</button>
 		{/each}
 	</nav>

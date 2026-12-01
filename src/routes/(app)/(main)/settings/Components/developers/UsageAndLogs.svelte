@@ -114,7 +114,8 @@
 				<p class="mt-1 text-xs text-gray-500">Send a test request from the Interactive API Console or mount a Web SDK to inspect live logs here.</p>
 			</div>
 		{:else}
-			<div class="mt-4 overflow-x-auto rounded-2xl border border-gray-200/80">
+			<!-- Desktop table -->
+			<div class="mt-4 hidden overflow-x-auto rounded-2xl border border-gray-200/80 md:block">
 				<table class="w-full text-left text-xs">
 					<thead class="bg-gray-50/90 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
 						<tr>
@@ -146,6 +147,28 @@
 						{/each}
 					</tbody>
 				</table>
+			</div>
+
+			<!-- Mobile cards -->
+			<div class="mt-4 space-y-2.5 md:hidden">
+				{#each logs as log}
+					<div class="rounded-xl border border-gray-200/80 bg-[#FAFAFC] p-3.5 text-xs">
+						<div class="flex items-center justify-between gap-2">
+							<span class="rounded-md px-2 py-0.5 font-mono text-[10px] font-bold {methodBadge(log.method)}">
+								{log.method}
+							</span>
+							<div class="flex items-center gap-2">
+								<span class="font-mono text-[11px] text-[#6B6878] tabular-nums">{log.durationMs}ms</span>
+								<span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold {log.statusCode < 400 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}">
+									<span class="h-1.5 w-1.5 rounded-full {log.statusCode < 400 ? 'bg-emerald-500' : 'bg-rose-500'}"></span>
+									{log.statusCode}
+								</span>
+							</div>
+						</div>
+						<p class="mt-2 break-all font-mono text-xs font-medium text-[#17161E]">{log.path}</p>
+						<p class="mt-1 text-[11px] text-[#6B6878]">{new Date(log.createdAt).toLocaleString()}</p>
+					</div>
+				{/each}
 			</div>
 		{/if}
 	</div>

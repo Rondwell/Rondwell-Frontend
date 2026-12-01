@@ -76,27 +76,34 @@
 	];
 </script>
 
-<div class="w-full max-w-4xl">
+<div class="w-full max-w-5xl pb-12">
 	<!-- Page Header -->
-	<h1 class="mb-12 text-3xl font-bold">Settings</h1>
+	<div class="mb-6 sm:mb-8">
+		<h1 class="text-2xl font-bold tracking-tight text-[#17161E] sm:text-3xl">Settings</h1>
+		<p class="mt-1 text-xs text-[#6B6878] sm:text-sm">
+			Manage your profile, security, wallet payouts, billing, and developer integrations.
+		</p>
+	</div>
 
 	<!-- Navigation Tabs -->
 	<Nav {tabs} bind:activeTab />
 
 	<!-- Content Area -->
 	{#if activeTab === 'account'}
-		<Account />
-		<NotificationPreferences />
-		<!--
-			Available to every role, not just organizers: an attendee benefits from
-			a connected calendar as much as an organizer does. The OAuth callback
-			redirects back to `/settings`, which is why this lives on the default
-			tab rather than behind one the user would have to re-select.
-		-->
-		<ConnectedAccounts />
-		{#if isOrganizer}
-			<CallbackDomains />
-		{/if}
+		<div class="space-y-6">
+			<Account />
+			<NotificationPreferences />
+			<!--
+				Available to every role, not just organizers: an attendee benefits from
+				a connected calendar as much as an organizer does. The OAuth callback
+				redirects back to `/settings`, which is why this lives on the default
+				tab rather than behind one the user would have to re-select.
+			-->
+			<ConnectedAccounts />
+			{#if isOrganizer}
+				<CallbackDomains />
+			{/if}
+		</div>
 	{:else if activeTab === 'wallet'}
 		<Wallet />
 	{:else if activeTab === 'payments'}

@@ -260,18 +260,18 @@
 </script>
 
 <div class="space-y-6">
-	<div class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-gray-200/80 bg-white p-5 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)]">
+	<div class="flex flex-col justify-between gap-4 rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:flex-row sm:items-center sm:p-5">
 		<div>
 			<h3 class="text-base font-bold text-[#17161E]">Account API &amp; SDK Credentials</h3>
-			<p class="mt-0.5 text-xs text-gray-500">
+			<p class="mt-0.5 text-xs text-[#6B6878]">
 				Use Secret Keys (<code class="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[11px] text-[#17161E]">rw_live_...</code>) on your backend and Publishable Keys (<code class="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[11px] text-[#513BE2]">rw_live_pub_...</code>) in Web SDKs.
 			</p>
 		</div>
-		<div class="flex flex-wrap gap-2.5">
+		<div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
 			<button
 				type="button"
 				on:click={() => openCreate('PUBLISHABLE')}
-				class="inline-flex items-center gap-1.5 rounded-xl border border-[#513BE2]/25 bg-[#513BE2]/[0.06] px-4 py-2.5 text-xs font-semibold text-[#513BE2] transition hover:bg-[#513BE2]/12"
+				class="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#513BE2]/25 bg-[#513BE2]/[0.06] px-4 py-2.5 text-xs font-semibold text-[#513BE2] transition hover:bg-[#513BE2]/12"
 			>
 				<Icon icon="solar:code-square-bold-duotone" class="h-4 w-4" />
 				Create SDK Publishable Key
@@ -279,7 +279,7 @@
 			<button
 				type="button"
 				on:click={() => openCreate('SECRET')}
-				class="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#513BE2] to-[#7C3AED] px-4 py-2.5 text-xs font-semibold text-white shadow-[0_6px_18px_-6px_rgba(81,59,226,0.65)] transition hover:brightness-110"
+				class="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#513BE2] to-[#7C3AED] px-4 py-2.5 text-xs font-semibold text-white shadow-[0_6px_18px_-6px_rgba(81,59,226,0.65)] transition hover:brightness-110"
 			>
 				<Icon icon="solar:key-minimalistic-square-2-bold-duotone" class="h-4 w-4" />
 				Create Secret API Key
@@ -469,7 +469,7 @@
 						id="create-key-name"
 						bind:value={name}
 						placeholder="e.g. Production Checkout Website"
-						class="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#17161E] shadow-[0_1px_2px_rgba(23,22,30,0.03)] transition outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15"
+						class="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-base text-[#17161E] shadow-[0_1px_2px_rgba(23,22,30,0.03)] transition outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-sm"
 					/>
 				</div>
 
@@ -580,7 +580,7 @@
 								bind:value={ipInput}
 								on:keydown={(e) => e.key === 'Enter' && (e.preventDefault(), addIpRule())}
 								placeholder="e.g. 203.0.113.0/24"
-								class="flex-1 rounded-xl border border-gray-200 px-3.5 py-2 font-mono text-xs text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15"
+								class="flex-1 rounded-xl border border-gray-200 px-3.5 py-2 font-mono text-base text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-xs"
 							/>
 							<button type="button" on:click={addIpRule} class="rounded-xl bg-[#17161E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#2a2838]">
 								Add IP
@@ -614,7 +614,7 @@
 								bind:value={originInput}
 								on:keydown={(e) => e.key === 'Enter' && (e.preventDefault(), addOriginRule())}
 								placeholder="e.g. https://mysite.com"
-								class="flex-1 rounded-xl border border-gray-200 px-3.5 py-2 font-mono text-xs text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15"
+								class="flex-1 rounded-xl border border-gray-200 px-3.5 py-2 font-mono text-base text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-xs"
 							/>
 							<button type="button" on:click={addOriginRule} class="rounded-xl bg-[#17161E] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#2a2838]">
 								Add Origin
@@ -713,7 +713,7 @@
 								}
 							}}
 							placeholder="203.0.113.0/24, 198.51.100.12"
-							class="mt-1.5 w-full rounded-xl border border-gray-200 px-3.5 py-2.5 font-mono text-xs text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15"
+							class="mt-1.5 w-full rounded-xl border border-gray-200 px-3.5 py-2.5 font-mono text-base text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-xs"
 						/>
 					</div>
 				{:else}
@@ -729,7 +729,7 @@
 								}
 							}}
 							placeholder="https://events.acme.com, https://*.acme.com"
-							class="mt-1.5 w-full rounded-xl border border-gray-200 px-3.5 py-2.5 font-mono text-xs text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15"
+							class="mt-1.5 w-full rounded-xl border border-gray-200 px-3.5 py-2.5 font-mono text-base text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-xs"
 						/>
 					</div>
 				{/if}

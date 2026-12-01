@@ -31,7 +31,7 @@
 		},
 		Community: {
 			icon: 'solar:users-group-rounded-bold-duotone',
-			subtitle: 'Curated collections',
+			subtitle: 'Forums, rooms & #hashtags',
 			accent: '#059669'
 		}
 	};

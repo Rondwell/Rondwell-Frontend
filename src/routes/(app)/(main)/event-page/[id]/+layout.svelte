@@ -112,6 +112,11 @@
 	$: features = data?.features ?? null;
 	$: giftsEnabled = features?.giftRegistry?.enabled === true;
 	$: memoriesEnabled = features?.memories?.enabled === true;
+	$: communityEnabled =
+		features?.community?.enabled !== undefined
+			? features.community.enabled === true
+			: data?.communityEnabled === true ||
+				$page.url.pathname.startsWith(`/event-page/${eventId}/community`);
 
 	$: tabs = [
 		{ label: 'Overview', link: `/event-page/${eventId}`, icon: tabIcons.overview },
@@ -129,7 +134,9 @@
 		...(memoriesEnabled
 			? [{ label: 'Memories', link: `/event-page/${eventId}/memories`, icon: tabIcons.memories }]
 			: []),
-		{ label: 'Community', link: `/event-page/${eventId}/community`, icon: tabIcons.community }
+		...(communityEnabled
+			? [{ label: 'Community', link: `/event-page/${eventId}/community`, icon: tabIcons.community }]
+			: [])
 	];
 
 	$: currentPath = $page.url.pathname;
@@ -163,7 +170,7 @@
 	 * VIEWING — the page itself renders a "register to contribute" state, and
 	 * the server separately refuses uploads from non-attendees.
 	 */
-	const PUBLIC_SUB_PAGES = ['/gifts', '/memories'];
+	const PUBLIC_SUB_PAGES = ['/gifts', '/memories', '/community'];
 	$: isPublicSubPage = PUBLIC_SUB_PAGES.some((suffix) =>
 		currentPath.startsWith(`/event-page/${eventId}${suffix}`)
 	);

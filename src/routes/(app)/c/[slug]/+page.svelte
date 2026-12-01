@@ -4,6 +4,12 @@
 	import { sanitizeHtml } from '$lib/security/sanitizeHtml';
 	import { page } from '$app/stores';
 	import SubscribeModal from '$lib/components/SubscribeModal.svelte';
+	import { CommunityWorkspace } from '$lib/components/community';
+	import {
+		getCollectionOverview,
+		getCommunitiesByLinkTarget,
+		type StandaloneCommunity
+	} from '$lib/services/community.services';
 	import { publicSubscribeToCollection } from '$lib/services/collection.services';
 	import { getPublicCollectionBySlug } from '$lib/services/event.services';
 	import { authState, isAuthenticated } from '$lib/stores/auth.store';
@@ -49,7 +55,12 @@
 	let showSubscribeModal = false;
 	let subscribing = false;
 
-	let activeTab: 'overview' | 'community' = 'overview';
+	let activeTab: 'overview' | 'community' =
+		$page.url.searchParams.get('tab') === 'community' ? 'community' : 'overview';
+	let communityEnabled = false;
+	let communityRoomsCount = 0;
+	let linkedCommunities: StandaloneCommunity[] = [];
+	let initialRoomId = $page.url.searchParams.get('room') ?? undefined;
 	let dateFilter: 'all' | 'upcoming' | 'past' = 'all';
 	let typeFilter = '';
 	let tagFilter = '';
@@ -82,6 +93,17 @@
 			// Tint the browser chrome (status bar / URL bar / notification pane)
 			// to the collection's actual theme so it fills the phone premium-style.
 			applyThemeColor(themeColor);
+
+			if (collection?._id) {
+				const ov = await getCollectionOverview(collection._id).catch(() => null);
+				communityEnabled = Boolean(collection.communityEnabled || ov?.enabled);
+				communityRoomsCount = ov?.rooms?.length ?? 0;
+				getCommunitiesByLinkTarget('COLLECTION', collection._id)
+					.then((comms) => {
+						linkedCommunities = comms;
+					})
+					.catch(() => {});
+			}
 		} catch { notFound = true; }
 		finally { loading = false; }
 	});
@@ -272,6 +294,22 @@
 				onSubscribed={handleSubscribed}
 			/>
 
+			{#if linkedCommunities.length > 0}
+				<div class="mt-4 flex flex-wrap items-center gap-2">
+					{#each linkedCommunities as comm (comm._id)}
+						<a
+							href={`/communities/${comm.slug || comm._id}`}
+							class="inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold no-underline transition hover:opacity-90"
+							style="background-color: {themeColor.cover}; border-color: {themeColor.toggle}; color: {themeColor.text};"
+						>
+							<span class="text-[11px]" style="color: {themeColor.lightText};">Part of</span>
+							<span>{comm.name}</span>
+							<span>→</span>
+						</a>
+					{/each}
+				</div>
+			{/if}
+
 			<!-- ABOUT section — right below header, before tabs -->
 			{#if collection.description}
 				<div class="mt-5 rounded-2xl p-5" style="background-color: {themeColor.cover}">
@@ -307,9 +345,16 @@
 					{#if activeTab === 'overview'}<div class="absolute bottom-0 left-0 right-0 h-0.5 rounded-full" style="background-color: {themeColor.button}"></div>{/if}
 				</button>
 				<button on:click={() => (activeTab = 'community')}
-					class="relative px-5 py-3 text-sm font-medium transition"
+					class="relative flex items-center gap-2 px-5 py-3 text-sm font-medium transition"
 					style="color: {activeTab === 'community' ? themeColor.text : themeColor.lightText}">
 					Community
+					{#if communityEnabled}
+						<span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+							style="background-color: {themeColor.smallCover}; color: {themeColor.button}">
+							<span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+							{communityRoomsCount > 0 ? `${communityRoomsCount} room${communityRoomsCount === 1 ? '' : 's'}` : 'Live'}
+						</span>
+					{/if}
 					{#if activeTab === 'community'}<div class="absolute bottom-0 left-0 right-0 h-0.5 rounded-full" style="background-color: {themeColor.button}"></div>{/if}
 				</button>
 			</div>
@@ -453,31 +498,63 @@
 			{:else}
 			<!-- COMMUNITY TAB -->
 			<div class="mt-6 pb-16">
-				<div class="rounded-2xl p-6" style="background-color: {themeColor.cover}">
-					<div class="flex flex-col items-center justify-center gap-4 py-12">
-						<div class="flex h-20 w-20 items-center justify-center rounded-full" style="background-color: {themeColor.smallCover}">
-							<svg width="40" height="40" viewBox="0 0 24 24" fill="none">
-								<path d="M17 20c0-1.657-2.239-3-5-3s-5 1.343-5 3" stroke="{themeColor.lightText}" stroke-width="1.5" stroke-linecap="round"/>
-								<circle cx="12" cy="10" r="3" stroke="{themeColor.lightText}" stroke-width="1.5"/>
-								<path d="M20 18c0-1.105-1.343-2-3-2-.552 0-1.072.1-1.533.28" stroke="{themeColor.lightText}" stroke-width="1.5" stroke-linecap="round"/>
-								<circle cx="17" cy="10" r="2" stroke="{themeColor.lightText}" stroke-width="1.5"/>
-								<path d="M4 18c0-1.105 1.343-2 3-2 .552 0 1.072.1 1.533.28" stroke="{themeColor.lightText}" stroke-width="1.5" stroke-linecap="round"/>
-								<circle cx="7" cy="10" r="2" stroke="{themeColor.lightText}" stroke-width="1.5"/>
-							</svg>
-						</div>
-						<div class="text-center">
-							<h3 class="text-lg font-semibold" style="color: {themeColor.text}">Community</h3>
-							<p class="mt-2 max-w-sm text-sm leading-relaxed" style="color: {themeColor.lightText}">
-								Connect with other subscribers and attendees. Community features are coming soon.
+				{#if communityEnabled}
+					<div class="mb-4 flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between" style="background-color: {themeColor.cover}">
+						<div class="min-w-0">
+							<p class="text-sm font-semibold" style="color: {themeColor.text}">
+								{collection.name} Subscriber Community
+							</p>
+							<p class="text-xs" style="color: {themeColor.lightText}">
+								Evergreen discussion across all events in this collection — stays active even after events end.
 							</p>
 						</div>
-						<button class="mt-2 rounded-lg px-6 py-2.5 text-sm font-medium transition hover:opacity-90"
+						<button
+							type="button"
+							class="w-fit shrink-0 rounded-xl px-4 py-2 text-xs font-semibold transition hover:opacity-90 disabled:opacity-60"
 							style="background-color: {themeColor.button}; color: {themeColor.buttonText}"
-							on:click={handleSubscribeClick}>
-							Subscribe to Get Notified
+							disabled={subscribing}
+							on:click={handleSubscribeClick}
+						>
+							{subscribing ? 'Subscribing...' : 'Subscribe & Join'}
 						</button>
 					</div>
-				</div>
+
+					<CommunityWorkspace
+						contextType="COLLECTION"
+						contextId={collection._id}
+						{initialRoomId}
+						mode="participant"
+						{themeColor}
+						authRedirectUrl={`/auth?returnUrl=${encodeURIComponent(`/c/${slug}?tab=community`)}`}
+					/>
+				{:else}
+					<div class="rounded-2xl p-6" style="background-color: {themeColor.cover}">
+						<div class="flex flex-col items-center justify-center gap-4 py-12">
+							<div class="flex h-20 w-20 items-center justify-center rounded-full" style="background-color: {themeColor.smallCover}">
+								<svg width="40" height="40" viewBox="0 0 24 24" fill="none">
+									<path d="M17 20c0-1.657-2.239-3-5-3s-5 1.343-5 3" stroke="{themeColor.lightText}" stroke-width="1.5" stroke-linecap="round"/>
+									<circle cx="12" cy="10" r="3" stroke="{themeColor.lightText}" stroke-width="1.5"/>
+									<path d="M20 18c0-1.105-1.343-2-3-2-.552 0-1.072.1-1.533.28" stroke="{themeColor.lightText}" stroke-width="1.5" stroke-linecap="round"/>
+									<circle cx="17" cy="10" r="2" stroke="{themeColor.lightText}" stroke-width="1.5"/>
+									<path d="M4 18c0-1.105 1.343-2 3-2 .552 0 1.072.1 1.533.28" stroke="{themeColor.lightText}" stroke-width="1.5" stroke-linecap="round"/>
+									<circle cx="7" cy="10" r="2" stroke="{themeColor.lightText}" stroke-width="1.5"/>
+								</svg>
+							</div>
+							<div class="text-center">
+								<h3 class="text-lg font-semibold" style="color: {themeColor.text}">Community Not Enabled Yet</h3>
+								<p class="mt-2 max-w-sm text-sm leading-relaxed" style="color: {themeColor.lightText}">
+									The organizer hasn't deployed the community space for this collection yet. Subscribe to get notified when it opens.
+								</p>
+							</div>
+							<button class="mt-2 rounded-lg px-6 py-2.5 text-sm font-medium transition hover:opacity-90 disabled:opacity-60"
+								style="background-color: {themeColor.button}; color: {themeColor.buttonText}"
+								disabled={subscribing}
+								on:click={handleSubscribeClick}>
+								{subscribing ? 'Subscribing...' : 'Subscribe to Get Notified'}
+							</button>
+						</div>
+					</div>
+				{/if}
 			</div>
 			{/if}
 		</div>

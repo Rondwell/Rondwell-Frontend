@@ -1,0 +1,414 @@
+<script lang="ts">
+	import { sanitizeHtml, toPlainText } from '$lib/security/sanitizeHtml';
+	import type { CommunityPost, CommunitySettings } from '$lib/services/community.services';
+	import { DEFAULT_THEME, type Color } from '$lib/utils/colors';
+	import Icon from '@iconify/svelte';
+
+	interface Props {
+		post: CommunityPost;
+		settings?: CommunitySettings;
+		currentUserId?: string;
+		canModerate?: boolean;
+		isAuthenticated?: boolean;
+		compact?: boolean;
+		themeColor?: Color;
+		onOpen?: (post: CommunityPost) => void;
+		onLike?: (post: CommunityPost) => void;
+		onVote?: (post: CommunityPost, direction: 'UPVOTE' | 'DOWNVOTE') => void;
+		onPin?: (post: CommunityPost) => void;
+		onDelete?: (post: CommunityPost) => void;
+		onReport?: (post: CommunityPost) => void;
+		onMuteAuthor?: (post: CommunityPost) => void;
+		onHashtagClick?: (tag: string) => void;
+	}
+
+	let {
+		post,
+		settings = {
+			allowPosts: true,
+			allowComments: true,
+			allowReactions: true,
+			allowPolls: false,
+			allowPrivateChat: false,
+			allowFileSharing: false,
+			allowUpvoteDownvote: false
+		},
+		currentUserId = '',
+		canModerate = false,
+		isAuthenticated = false,
+		compact = false,
+		themeColor = DEFAULT_THEME,
+		onOpen,
+		onLike,
+		onVote,
+		onPin,
+		onDelete,
+		onReport,
+		onMuteAuthor,
+		onHashtagClick
+	}: Props = $props();
+
+	let menuOpen = $state(false);
+
+	const isAuthor = $derived(!!currentUserId && post.authorId === currentUserId);
+	const canDelete = $derived(canModerate || isAuthor);
+	const liked = $derived(!!currentUserId && (post.likes ?? []).includes(currentUserId));
+	const upvoted = $derived(!!currentUserId && (post.upvotes ?? []).includes(currentUserId));
+	const downvoted = $derived(!!currentUserId && (post.downvotes ?? []).includes(currentUserId));
+	const upvoteCount = $derived(post.upvoteCount ?? (post.upvotes?.length ?? 0));
+	const downvoteCount = $derived(post.downvoteCount ?? (post.downvotes?.length ?? 0));
+	const netVotes = $derived(upvoteCount - downvoteCount);
+
+	function isHtml(s: string | undefined): boolean {
+		return !!s && /<[a-z][\s\S]*>/i.test(s);
+	}
+
+	function decodePlainPreview(s: string | undefined): string {
+		const plain = toPlainText(s);
+		if (!plain || typeof document === 'undefined') return plain;
+		const el = document.createElement('textarea');
+		el.innerHTML = plain;
+		return el.value;
+	}
+
+	function formatTimeAgo(dateStr: string): string {
+		if (!dateStr) return '';
+		const diff = Date.now() - new Date(dateStr).getTime();
+		const mins = Math.floor(diff / 60000);
+		if (mins < 1) return 'just now';
+		if (mins < 60) return `${mins}m ago`;
+		const hours = Math.floor(mins / 60);
+		if (hours < 24) return `${hours}h ago`;
+		return `${Math.floor(hours / 24)}d ago`;
+	}
+
+	function formatBytes(bytes?: number): string {
+		if (!bytes) return '';
+		if (bytes < 1024) return `${bytes} B`;
+		if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+		return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+	}
+</script>
+
+<article
+	class="relative rounded-2xl transition-shadow hover:shadow-md"
+	style="background-color: {themeColor.cover}; border: 1px solid {post.pinned
+		? themeColor.button
+		: themeColor.toggle};"
+>
+	{#if post.mediaUrl}
+		{#if compact && onOpen}
+			<button type="button" class="block w-full overflow-hidden rounded-t-2xl" onclick={() => onOpen?.(post)}>
+				<img src={post.mediaUrl} alt={post.title} class="h-44 w-full object-cover" />
+			</button>
+		{:else}
+			<img src={post.mediaUrl} alt={post.title} class="max-h-80 w-full rounded-t-2xl object-cover" />
+		{/if}
+	{/if}
+
+	<div class="p-4 sm:p-5">
+		<!-- Header row -->
+		<div class="mb-3 flex items-start justify-between gap-2">
+			<div class="flex min-w-0 items-center gap-2.5">
+				{#if post.authorAvatar}
+					<img
+						src={post.authorAvatar}
+						alt={post.authorName}
+						class="h-9 w-9 flex-shrink-0 rounded-full object-cover"
+					/>
+				{:else}
+					<div
+						class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full text-xs font-bold"
+						style="background: linear-gradient(135deg, {themeColor.button}, {themeColor.toggle}); color: {themeColor.buttonText};"
+					>
+						{(post.authorName ?? 'U').charAt(0).toUpperCase()}
+					</div>
+				{/if}
+				<div class="min-w-0">
+					<div class="flex flex-wrap items-center gap-1.5">
+						<p class="truncate text-sm font-semibold" style="color: {themeColor.text};">
+							{post.authorName || 'Attendee'}
+						</p>
+						{#if post.pinned}
+							<span
+								class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+								style="background-color: {themeColor.smallCover}; color: {themeColor.button};"
+							>
+								<Icon icon="solar:pin-bold" width="11" /> Pinned
+							</span>
+						{/if}
+						{#if post.postType === 'THREAD'}
+							<span
+								class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+								style="background-color: {themeColor.smallCover}; color: {themeColor.text};"
+							>
+								🗣️ Thread
+							</span>
+						{:else if post.postType === 'ANNOUNCEMENT'}
+							<span
+								class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+								style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
+							>
+								📢 Announcement
+							</span>
+						{/if}
+					</div>
+					<p class="text-xs" style="color: {themeColor.lightText};">{formatTimeAgo(post.createdAt)}</p>
+				</div>
+			</div>
+
+			<!-- Always-visible touch-friendly overflow actions -->
+			{#if canModerate || canDelete || isAuthenticated}
+				<div class="relative flex-shrink-0">
+					<button
+						type="button"
+						aria-label="Post options"
+						onclick={() => (menuOpen = !menuOpen)}
+						class="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full transition-colors hover:bg-black/5"
+						style="color: {themeColor.lightText};"
+					>
+						<Icon icon="mdi:dots-horizontal" width="18" />
+					</button>
+					{#if menuOpen}
+						<div
+							class="absolute right-0 top-full z-30 mt-1 w-44 rounded-xl border p-1 shadow-xl"
+							style="background-color: {themeColor.bg}; border-color: {themeColor.toggle};"
+						>
+							{#if canModerate && onPin}
+								<button
+									type="button"
+									onclick={() => {
+										menuOpen = false;
+										onPin?.(post);
+									}}
+									class="flex min-h-[36px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium hover:bg-black/5"
+									style="color: {themeColor.text};"
+								>
+									<Icon icon={post.pinned ? 'solar:pin-bold' : 'solar:pin-linear'} width="15" />
+									{post.pinned ? 'Unpin post' : 'Pin post'}
+								</button>
+							{/if}
+							{#if isAuthenticated && !isAuthor && onReport}
+								<button
+									type="button"
+									onclick={() => {
+										menuOpen = false;
+										onReport?.(post);
+									}}
+									class="flex min-h-[36px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium hover:bg-black/5"
+									style="color: {themeColor.text};"
+								>
+									<Icon icon="mdi:flag-outline" width="15" /> Report post
+								</button>
+							{/if}
+							{#if canModerate && !isAuthor && onMuteAuthor}
+								<button
+									type="button"
+									onclick={() => {
+										menuOpen = false;
+										onMuteAuthor?.(post);
+									}}
+									class="flex min-h-[36px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-amber-600 hover:bg-amber-50"
+								>
+									<Icon icon="mdi:volume-off" width="15" /> Mute author
+								</button>
+							{/if}
+							{#if canDelete && onDelete}
+								<button
+									type="button"
+									onclick={() => {
+										menuOpen = false;
+										onDelete?.(post);
+									}}
+									class="flex min-h-[36px] w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-red-600 hover:bg-red-50"
+								>
+									<Icon icon="solar:trash-bin-trash-linear" width="15" /> Delete post
+								</button>
+							{/if}
+						</div>
+					{/if}
+				</div>
+			{/if}
+		</div>
+
+		<!-- Body -->
+		{#if compact && onOpen}
+			<button type="button" class="block w-full text-left" onclick={() => onOpen?.(post)}>
+				<h3 class="mb-1.5 text-base font-semibold leading-snug" style="color: {themeColor.text};">
+					{post.title}
+				</h3>
+				{#if post.content}
+					<p class="mb-3 line-clamp-3 text-sm leading-relaxed" style="color: {themeColor.lightText};">
+						{decodePlainPreview(post.content)}
+					</p>
+				{/if}
+			</button>
+		{:else}
+			<h2 class="mb-3 text-xl font-bold leading-snug" style="color: {themeColor.text};">
+				{post.title}
+			</h2>
+			{#if post.content}
+				{#if isHtml(post.content)}
+					<div class="post-content text-sm leading-relaxed" style="color: {themeColor.text};">
+						{@html sanitizeHtml(post.content)}
+					</div>
+				{:else}
+					<div class="whitespace-pre-wrap text-sm leading-relaxed" style="color: {themeColor.text};">
+						{post.content}
+					</div>
+				{/if}
+			{/if}
+		{/if}
+
+		<!-- Hashtags -->
+		{#if (post.hashtags?.length ?? 0) > 0}
+			<div class="mt-3 flex flex-wrap gap-1.5">
+				{#each post.hashtags ?? [] as tag (tag)}
+					<button
+						type="button"
+						onclick={() => onHashtagClick?.(tag)}
+						class="rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-opacity hover:opacity-80"
+						style="background-color: {themeColor.smallCover}; color: {themeColor.button};"
+					>
+						#{tag}
+					</button>
+				{/each}
+			</div>
+		{/if}
+
+		<!-- File attachments -->
+		{#if (post.attachments?.length ?? 0) > 0 && (settings.allowFileSharing || !compact)}
+			<div class="mt-3 flex flex-wrap gap-2">
+				{#each post.attachments ?? [] as att (`${att.url}-${att.fileName}`)}
+					<a
+						href={att.url}
+						target="_blank"
+						rel="noopener noreferrer"
+						class="inline-flex min-h-[36px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-80"
+						style="background-color: {themeColor.bg}; border-color: {themeColor.toggle}; color: {themeColor.text};"
+					>
+						<Icon icon="mdi:paperclip" width="14" />
+						<span class="max-w-[180px] truncate">{att.fileName}</span>
+						{#if att.sizeBytes}
+							<span style="color: {themeColor.lightText};">({formatBytes(att.sizeBytes)})</span>
+						{/if}
+					</a>
+				{/each}
+			</div>
+		{/if}
+
+		<!-- Action bar -->
+		<div
+			class="mt-4 flex flex-wrap items-center gap-3 border-t pt-3"
+			style="border-color: {themeColor.toggle};"
+		>
+			{#if settings.allowReactions !== false}
+				<button
+					type="button"
+					disabled={!isAuthenticated || !onLike}
+					onclick={() => onLike?.(post)}
+					class="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors hover:bg-black/5 disabled:opacity-50"
+					style="color: {liked ? themeColor.button : themeColor.lightText};"
+					aria-label="Like post"
+				>
+					<Icon icon={liked ? 'solar:heart-bold' : 'solar:heart-linear'} width="16" />
+					<span>{(post.likes ?? []).length}</span>
+				</button>
+			{/if}
+
+			{#if settings.allowUpvoteDownvote}
+				<div
+					class="inline-flex items-center rounded-xl border"
+					style="border-color: {themeColor.toggle}; background-color: {themeColor.bg};"
+				>
+					<button
+						type="button"
+						disabled={!isAuthenticated || !onVote}
+						onclick={() => onVote?.(post, 'UPVOTE')}
+						class="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-l-xl px-2 transition-colors hover:bg-black/5 disabled:opacity-50"
+						style="color: {upvoted ? themeColor.button : themeColor.lightText};"
+						aria-label="Upvote post"
+					>
+						<Icon icon="mdi:arrow-up-bold" width="16" />
+					</button>
+					<span class="px-1.5 text-xs font-semibold" style="color: {themeColor.text};">
+						{netVotes}
+					</span>
+					<button
+						type="button"
+						disabled={!isAuthenticated || !onVote}
+						onclick={() => onVote?.(post, 'DOWNVOTE')}
+						class="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-r-xl px-2 transition-colors hover:bg-black/5 disabled:opacity-50"
+						style="color: {downvoted ? '#dc2626' : themeColor.lightText};"
+						aria-label="Downvote post"
+					>
+						<Icon icon="mdi:arrow-down-bold" width="16" />
+					</button>
+				</div>
+			{/if}
+
+			{#if onOpen && compact}
+				<button
+					type="button"
+					onclick={() => onOpen?.(post)}
+					class="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors hover:bg-black/5"
+					style="color: {themeColor.lightText};"
+				>
+					<Icon icon="solar:chat-round-line-linear" width="16" />
+					<span>{post.commentCount ?? 0}</span>
+				</button>
+			{:else}
+				<span
+					class="inline-flex min-h-[36px] items-center gap-1.5 px-2 py-1 text-xs font-medium"
+					style="color: {themeColor.lightText};"
+				>
+					<Icon icon="solar:chat-round-line-linear" width="16" />
+					<span>{post.commentCount ?? 0} {post.commentCount === 1 ? 'comment' : 'comments'}</span>
+				</span>
+			{/if}
+		</div>
+	</div>
+</article>
+
+<style>
+	:global(.post-content h1) {
+		font-size: 1.4rem;
+		font-weight: 700;
+		margin: 0.6rem 0 0.4rem;
+	}
+	:global(.post-content h2) {
+		font-size: 1.15rem;
+		font-weight: 600;
+		margin: 0.5rem 0 0.3rem;
+	}
+	:global(.post-content p) {
+		margin-bottom: 0.6rem;
+	}
+	:global(.post-content ul) {
+		list-style: disc;
+		padding-left: 1.5rem;
+		margin-bottom: 0.6rem;
+	}
+	:global(.post-content ol) {
+		list-style: decimal;
+		padding-left: 1.5rem;
+		margin-bottom: 0.6rem;
+	}
+	:global(.post-content blockquote) {
+		border-left: 3px solid currentColor;
+		opacity: 0.85;
+		padding-left: 0.75rem;
+		margin: 0.5rem 0;
+	}
+	:global(.post-content a) {
+		color: #7c3aed;
+		text-decoration: underline;
+	}
+	:global(.post-content img) {
+		max-width: 100%;
+		height: auto;
+		border-radius: 0.6rem;
+		margin: 0.6rem 0;
+		display: block;
+	}
+</style>

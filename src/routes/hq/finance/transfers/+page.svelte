@@ -33,7 +33,7 @@
 		type Bank,
 		type WalletSnapshot
 	} from '$lib/services/adminTransfer.services';
-	import { getAdminUser } from '$lib/services/admin.services';
+	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import { clickOutside } from '$lib/utils/constant';
 	import { page } from '$app/stores';
 	import { replaceState } from '$app/navigation';
@@ -94,8 +94,7 @@
 	// Detail drawer
 	let detail: AdminTransfer | null = null;
 
-	$: adminUser = getAdminUser();
-	$: isSuperAdmin = adminUser?.role === 'super_admin';
+	$: canExecuteTransfers = hasAdminPermission($adminRbac, 'finance.transfers.execute');
 
 	$: amountKobo = Math.round(Number(amount || 0) * 100);
 	$: overWithdrawable =
@@ -123,7 +122,7 @@
 		// The composer opens with the id already filled and the wallet loading,
 		// so the operator never copy-pastes an ObjectId between screens.
 		const deepLinkUserId = $page.url.searchParams.get('userId');
-		if (deepLinkUserId && isSuperAdmin) {
+		if (deepLinkUserId && canExecuteTransfers) {
 			openComposer();
 			userId = deepLinkUserId;
 			loadSnapshot();
@@ -374,7 +373,7 @@
 				emailed to you and permanently recorded against your account.
 			</p>
 		</div>
-		{#if isSuperAdmin}
+		{#if canExecuteTransfers}
 			<button
 				on:click={openComposer}
 				class="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-4 py-2 text-xs font-medium text-white hover:bg-gray-800"
@@ -384,14 +383,14 @@
 		{/if}
 	</div>
 
-	{#if !isSuperAdmin}
+	{#if !canExecuteTransfers}
 		<div class="mt-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
 			<Icon icon="mdi:shield-lock-outline" class="mt-0.5 shrink-0 text-lg text-amber-600" />
 			<div>
 				<p class="text-sm font-semibold text-amber-900">Read-only access</p>
 				<p class="mt-0.5 text-xs text-amber-800">
-					You can review the transfer history here, but starting a transfer requires a super
-					admin account.
+					You can review the transfer history here, but initiating transfers requires the
+					<code class="font-mono">finance.transfers.execute</code> permission.
 				</p>
 			</div>
 		</div>

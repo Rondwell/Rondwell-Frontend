@@ -6,7 +6,11 @@
 		getAdminEventRegistrations,
 		getAdminEventGroups
 	} from '$lib/services/admin.services';
+	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import { onMount } from 'svelte';
+
+	$: canManageStatus = hasAdminPermission($adminRbac, 'events.manage_status');
+	$: canViewRegistrations = hasAdminPermission($adminRbac, 'events.registrations.view');
 
 	let events: any[] = [];
 	let total = 0;
@@ -139,6 +143,7 @@
 	}
 
 	function selectDetailTab(tab: DetailTab) {
+		if ((tab === 'registrations' || tab === 'groups') && !canViewRegistrations) return;
 		detailTab = tab;
 		if (tab === 'registrations' && regs.length === 0 && !regsLoading) loadRegistrations();
 		if (tab === 'groups' && groups.length === 0 && !groupsLoading) loadGroups();
@@ -447,7 +452,11 @@
 				-->
 				<div class="custom-scrollbar mt-5 overflow-x-auto border-b border-gray-200">
 					<div class="flex w-max min-w-full gap-1">
-						{#each [['overview', 'Overview'], ['registrations', 'Registrations'], ['groups', 'Group tickets'], ['tickets', 'Tickets']] as [value, label]}
+						{#each [
+							['overview', 'Overview'],
+							...(canViewRegistrations ? [['registrations', 'Registrations'], ['groups', 'Group tickets']] : []),
+							['tickets', 'Tickets']
+						] as [value, label]}
 							<button on:click={() => selectDetailTab(value as DetailTab)}
 								class="-mb-px flex-shrink-0 border-b-2 px-3 py-2 text-sm whitespace-nowrap transition {detailTab === value ? 'border-[#513BE2] font-medium text-[#513BE2]' : 'border-transparent text-gray-500 hover:text-gray-700'}">
 								{label}
@@ -546,19 +555,21 @@
 				</div>
 
 				<!-- Actions -->
-				<div class="mt-4 rounded-xl bg-white p-4">
-					<h3 class="mb-3 text-sm font-semibold text-gray-700">Change Status</h3>
-					<div class="flex flex-wrap gap-2">
-						{#each ['LIVE', 'ENDED', 'CANCELLED', 'ARCHIVED'] as s}
-							{#if selectedEvent.eventStatus !== s}
-								<button on:click={() => handleStatusChange(selectedEvent._id, s)} disabled={statusUpdating}
-									class="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50">
-									{statusUpdating ? '...' : s}
-								</button>
-							{/if}
-						{/each}
+				{#if canManageStatus}
+					<div class="mt-4 rounded-xl bg-white p-4">
+						<h3 class="mb-3 text-sm font-semibold text-gray-700">Change Status</h3>
+						<div class="flex flex-wrap gap-2">
+							{#each ['LIVE', 'ENDED', 'CANCELLED', 'ARCHIVED'] as s}
+								{#if selectedEvent.eventStatus !== s}
+									<button on:click={() => handleStatusChange(selectedEvent._id, s)} disabled={statusUpdating}
+										class="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50">
+										{statusUpdating ? '...' : s}
+									</button>
+								{/if}
+							{/each}
+						</div>
 					</div>
-				</div>
+				{/if}
 
 				{:else if detailTab === 'registrations'}
 				<!-- ── Registrations ─────────────────────────────────────────── -->

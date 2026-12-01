@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { deleteEventRoom, updateEventRoom } from '$lib/services/event.services';
 	import { roomCommunityUrl, syncRoomCommunityChannel } from '$lib/services/roomChat';
+	import { toast } from '$lib/stores/toast.store';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher, onMount, tick } from 'svelte';
 
@@ -52,7 +53,7 @@
 					communityChatRoomId: sync.communityChatRoomId || '',
 				});
 				dispatch('updated', { notice: sync.warning });
-			} catch (e: any) { alert(e.message || 'Failed to toggle chat'); }
+			} catch (e: any) { toast.error(e.message || 'Failed to toggle chat'); }
 		} else if (action === 'copyLink') {
 			const link = room?.roomLink || `https://rondwell.com/event/${eventId}/room/${room?.id}`;
 			navigator.clipboard.writeText(link).then(() => { linkCopied = true; setTimeout(() => (linkCopied = false), 2000); });
@@ -71,7 +72,7 @@
 		try {
 			await updateEventRoom(eventId, room.id, { isActive: false });
 			dispatch('updated');
-		} catch (e: any) { alert(e.message || 'Failed to deactivate'); }
+		} catch (e: any) { toast.error(e.message || 'Failed to deactivate'); }
 		showDeactivateConfirm = false; open = false;
 	}
 
@@ -89,7 +90,7 @@
 			}
 			await deleteEventRoom(eventId, room.id);
 			dispatch('updated');
-		} catch (e: any) { alert(e.message || 'Failed to delete room'); }
+		} catch (e: any) { toast.error(e.message || 'Failed to delete room'); }
 		showDeleteConfirm = false; open = false;
 	}
 

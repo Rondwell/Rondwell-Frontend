@@ -14,8 +14,13 @@
 		type KycReviewItem,
 	} from '$lib/services/kyc.services';
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
+	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
+
+	$: canViewKycDocs = hasAdminPermission($adminRbac, 'kyc.documents.view');
+	$: canReviewKyc = hasAdminPermission($adminRbac, 'kyc.review');
+	$: canRevokeKyc = hasAdminPermission($adminRbac, 'kyc.revoke');
 
 	/**
 	 * FE-P5-08 — a REJECTED tab was added.
@@ -533,7 +538,7 @@
 							<p class="font-mono text-sm font-medium text-gray-800">{selected.idNumber}</p>
 						</div>
 					</div>
-					{#if selected.idDocumentUrl}
+					{#if selected.idDocumentUrl && canViewKycDocs}
 						<div>
 							<p class="mb-2 text-xs text-gray-400">Uploaded Document</p>
 							<button on:click={viewDocument} disabled={loadingDoc}
@@ -627,7 +632,7 @@
 				{/if}
 
 				<!-- Reviewer note (shared by approve / reject / revoke) -->
-				{#if (rejectingMode || revokingMode) === false && !actionSuccess && selected.status === 'PENDING_REVIEW'}
+				{#if canReviewKyc && (rejectingMode || revokingMode) === false && !actionSuccess && selected.status === 'PENDING_REVIEW'}
 					<div class="mt-4 rounded-xl border border-gray-200 bg-white p-4">
 						<label class="text-xs font-medium text-gray-700" for="reviewer-notes">
 							Internal note (optional — stored on the review trail)
@@ -707,7 +712,7 @@
 			</div>
 
 			<!-- Footer Actions -->
-			{#if !rejectingMode && !revokingMode && !actionSuccess && selected.status === 'PENDING_REVIEW'}
+			{#if canReviewKyc && !rejectingMode && !revokingMode && !actionSuccess && selected.status === 'PENDING_REVIEW'}
 				<div class="flex items-center justify-end gap-3 border-t border-gray-200 bg-white px-6 py-4">
 					<button on:click={() => (rejectingMode = true)}
 						disabled={!!processingId}
@@ -729,7 +734,7 @@
 				was `status !== 'VERIFIED'`), so a verified profile was a dead end: no
 				way to de-verify someone whose document later turned out to be forged.
 			-->
-			{#if !revokingMode && !actionSuccess && selected.status === 'VERIFIED'}
+			{#if canRevokeKyc && !revokingMode && !actionSuccess && selected.status === 'VERIFIED'}
 				<div class="flex items-center justify-between gap-3 border-t border-gray-200 bg-white px-6 py-4">
 					<p class="text-xs text-gray-400">Verified — withdrawals unlocked.</p>
 					<button on:click={() => (revokingMode = true)}

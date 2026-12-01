@@ -61,6 +61,18 @@
 			nav: '/discover?show=true'
 		},
 		{
+			id: 'community',
+			label: 'Community',
+			icon: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+			<path d="M17 20.5H7C4 20.5 2 19 2 15.5V8.5C2 5 4 3.5 7 3.5H17C20 3.5 22 5 22 8.5V15.5C22 19 20 20.5 17 20.5Z" stroke="currentColor" stroke-width="1.5" stroke-miterlimit="10" stroke-linecap="round" stroke-linejoin="round"/>
+			<circle cx="8.5" cy="9" r="2" stroke="currentColor" stroke-width="1.5"/>
+			<circle cx="15.5" cy="10" r="1.5" stroke="currentColor" stroke-width="1.5"/>
+			<path d="M5 16.5C5 14.843 6.567 13.5 8.5 13.5C10.433 13.5 12 14.843 12 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+			<path d="M13.5 16.5C13.5 15.119 14.619 14 16 14C17.381 14 18.5 15.119 18.5 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+			</svg>`,
+			nav: '/community'
+		},
+		{
 			id: 'experience',
 			label: 'Experience',
 			icon: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -68,17 +80,6 @@
 			<path d="M10.7509 2.45031C11.4409 1.86031 12.5709 1.86031 13.2709 2.45031L14.8509 3.81031C15.1509 4.07031 15.7109 4.28031 16.1109 4.28031H17.8109C18.8709 4.28031 19.7409 5.15031 19.7409 6.21031V7.91031C19.7409 8.30031 19.9509 8.87031 20.2109 9.17031L21.5709 10.7503C22.1609 11.4403 22.1609 12.5703 21.5709 13.2703L20.2109 14.8503C19.9509 15.1503 19.7409 15.7103 19.7409 16.1103V17.8103C19.7409 18.8703 18.8709 19.7403 17.8109 19.7403H16.1109C15.7209 19.7403 15.1509 19.9503 14.8509 20.2103L13.2709 21.5703C12.5809 22.1603 11.4509 22.1603 10.7509 21.5703L9.17086 20.2103C8.87086 19.9503 8.31086 19.7403 7.91086 19.7403H6.18086C5.12086 19.7403 4.25086 18.8703 4.25086 17.8103V16.1003C4.25086 15.7103 4.04086 15.1503 3.79086 14.8503L2.44086 13.2603C1.86086 12.5703 1.86086 11.4503 2.44086 10.7603L3.79086 9.17031C4.04086 8.87031 4.25086 8.31031 4.25086 7.92031V6.20031C4.25086 5.14031 5.12086 4.27031 6.18086 4.27031H7.91086C8.30086 4.27031 8.87086 4.06031 9.17086 3.80031L10.7509 2.45031Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 			</svg>`,
 			nav: '/experience'
-		},
-		{
-			// GAP 4 — kept in step with Sidebar.svelte. Two nav components,
-			// one menu; letting them diverge is how "Send Gift" ends up
-			// missing for exactly the newly-onboarded users it converts best.
-			id: 'gift',
-			label: 'Send Gift',
-			icon: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-			<path d="M20 12v9H4v-9M12 21V8M22 8H2v4h20V8zM12 8H7.5a2.5 2.5 0 010-5C11 3 12 8 12 8zM12 8h4.5a2.5 2.5 0 000-5C13 3 12 8 12 8z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-			</svg>`,
-			nav: '/gift'
 		}
 	];
 
@@ -100,7 +101,7 @@
 	});
 
 	$: if ($page && $page.url) {
-		let path = $page.url.pathname;
+		let path = String($page.url.pathname);
 		if (path === '/discover') {
 			path = `${path}?show=true`;
 		}
@@ -109,15 +110,18 @@
 	}
 
 	$: {
+		const currentPath = String($page.url.pathname);
 		if (
-			(activeItem && $page.url.pathname === '/events') ||
-			(activeItem && $page.url.pathname === '/collection') ||
-			(activeItem && $page.url.pathname === '/overview') ||
-			(activeItem && $page.url.pathname === '/settings') ||
-			(activeItem && $page.url.pathname === '/create-event') ||
-			(activeItem && $page.url.pathname.startsWith('/discover')) ||
-			(activeItem && $page.url.pathname === '/experience') ||
-			$page.url.pathname === '/collection/create'
+			(activeItem && currentPath === '/events') ||
+			(activeItem && currentPath === '/collection') ||
+			(activeItem && currentPath === '/overview') ||
+			(activeItem && currentPath === '/settings') ||
+			(activeItem && currentPath === '/create-event') ||
+			(activeItem && currentPath.startsWith('/discover')) ||
+			(activeItem && currentPath === '/experience') ||
+			currentPath === '/community' ||
+			currentPath === '/community/create' ||
+			currentPath === '/collection/create'
 		) {
 			showSubMenu.set(false);
 			subMenuItems.set([]);

@@ -52,11 +52,7 @@ export async function getRoomChatState(eventId: string): Promise<RoomChatState> 
 		const overview = await getEventOverview(eventId);
 		return {
 			communityEnabled: !!overview.enabled,
-			// `enabled: false` is returned both when no community exists and when
-			// it exists but is switched off. A non-empty room list only ever comes
-			// back for an enabled community, so treat "enabled" as proof of
-			// existence and fall back to the channel list otherwise.
-			communityExists: !!overview.enabled || (overview.rooms?.length ?? 0) > 0,
+			communityExists: !!overview.enabled || !!overview.community || (overview.rooms?.length ?? 0) > 0,
 			overview,
 		};
 	} catch {
@@ -69,6 +65,8 @@ export interface SyncRoomChannelInput {
 	/** The room's name — used as the channel name so both stay in step. */
 	name: string;
 	description?: string;
+	/** Visibility of the community channel (`PUBLIC` by default). */
+	visibility?: 'PUBLIC' | 'PRIVATE';
 	/** Desired state of the room's community chat. */
 	enabled: boolean;
 	/** Channel id already linked to this room, if any. */
@@ -124,7 +122,7 @@ export async function syncRoomCommunityChannel(
 			/* The community may already exist — the toggle below is what matters. */
 		}
 		await Promise.allSettled([
-			updateEvent(eventId, { communityEnabled: true } as any),
+			updateEvent(eventId, { communityEnabled: true }),
 			setCommunityEnabled(eventId, true),
 		]);
 	}
@@ -143,8 +141,13 @@ export async function syncRoomCommunityChannel(
 
 	try {
 		if (target) {
-			if (target.name !== channelName || (target.description ?? '') !== (description ?? '')) {
-				await updateCommunityRoom(target._id, { name: channelName, description });
+			const visibilityChanged = input.visibility && target.visibility !== input.visibility;
+			if (target.name !== channelName || (target.description ?? '') !== (description ?? '') || visibilityChanged) {
+				await updateCommunityRoom(target._id, {
+					name: channelName,
+					description,
+					...(input.visibility ? { visibility: input.visibility } : {})
+				});
 			}
 			return { communityChatRoomId: target._id, communityEnabled: state.communityEnabled };
 		}
@@ -154,7 +157,11 @@ export async function syncRoomCommunityChannel(
 			// channel itself still exists. Try to keep it in step; fall through to
 			// creation only if it has genuinely gone.
 			try {
-				await updateCommunityRoom(linkedId, { name: channelName, description });
+				await updateCommunityRoom(linkedId, {
+					name: channelName,
+					description,
+					...(input.visibility ? { visibility: input.visibility } : {})
+				});
 				return { communityChatRoomId: linkedId, communityEnabled: state.communityEnabled };
 			} catch {
 				/* stale link — create a fresh channel below */
@@ -165,6 +172,7 @@ export async function syncRoomCommunityChannel(
 			name: channelName,
 			description: description || `Chat for the ${channelName} room`,
 			emoji: '🚪',
+			...(input.visibility ? { visibility: input.visibility } : {})
 		});
 		return { communityChatRoomId: created._id, communityEnabled: state.communityEnabled };
 	} catch (e: any) {

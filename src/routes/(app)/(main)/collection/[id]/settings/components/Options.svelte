@@ -3,7 +3,8 @@
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import { toast } from '$lib/stores/toast.store';
-	import { deleteCollection, getMyCollections, updateCollection } from '$lib/services/event.services';
+	import { deleteCollection, enableCollectionCommunity, getMyCollections, updateCollection } from '$lib/services/event.services';
+	import { setContextCommunityEnabled } from '$lib/services/community.services';
 
 	$: collectionId = $page.params.id ?? '';
 
@@ -19,6 +20,8 @@
 	let applyVisibilityToAllEvents = false;
 	let publicAttendeeListEnabled = false;
 	let feedbackCollectionEnabled = false;
+	let communityEnabled = false;
+	let togglingCommunity = false;
 
 	let visOpen = false;
 
@@ -34,6 +37,7 @@
 				visibility = (col.eventDefaults?.visibility ?? 'PUBLIC').toUpperCase() === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
 				publicAttendeeListEnabled = !!col.publicAttendeeListEnabled;
 				feedbackCollectionEnabled = !!col.feedbackCollectionEnabled;
+				communityEnabled = !!col.communityEnabled;
 			}
 		} catch {
 			/* keep defaults */
@@ -66,6 +70,25 @@
 			toast.error(e?.message ?? 'Failed to save settings.');
 		} finally {
 			saving = false;
+		}
+	}
+
+	async function toggleCollectionCommunityQuick() {
+		if (!collectionId || togglingCommunity) return;
+		const next = !communityEnabled;
+		communityEnabled = next;
+		togglingCommunity = true;
+		try {
+			if (next) {
+				await enableCollectionCommunity(collectionId).catch(() => null);
+			}
+			await setContextCommunityEnabled('COLLECTION', collectionId, next);
+			toast.success(next ? 'Collection community enabled.' : 'Collection community disabled.');
+		} catch (e: any) {
+			communityEnabled = !next;
+			toast.error(e?.message ?? 'Failed to toggle collection community.');
+		} finally {
+			togglingCommunity = false;
 		}
 	}
 
@@ -177,7 +200,7 @@
 		</div>
 
 		<!-- Collect Feedback -->
-		<div class="flex items-start justify-between gap-4 pb-2 pt-4">
+		<div class="flex items-start justify-between gap-4 border-b border-gray-200 pb-3 pt-4">
 			<div class="flex flex-col">
 				<span class="text-[#131517]">Collect Feedback</span>
 				<span class="text-sm text-[#9a9c9c]">Email attendees after the event to collect feedback.</span>
@@ -191,6 +214,26 @@
 				on:click={() => (feedbackCollectionEnabled = !feedbackCollectionEnabled)}
 			>
 				<div class="h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-200" class:translate-x-4={feedbackCollectionEnabled}></div>
+			</button>
+		</div>
+
+		<!-- Collection Community -->
+		<div class="flex items-start justify-between gap-4 pb-2 pt-4">
+			<div class="flex flex-col">
+				<span class="text-[#131517]">Collection Community Forum</span>
+				<span class="text-sm text-[#9a9c9c]">Enable a persistent community forum and chat rooms on the public collection page.</span>
+			</div>
+			<button
+				type="button"
+				disabled={togglingCommunity || loading}
+				class="flex h-5 w-10 flex-shrink-0 items-center rounded-full p-1 transition-colors duration-200 disabled:opacity-50"
+				class:bg-gray-300={!communityEnabled}
+				class:bg-black={communityEnabled}
+				aria-label="Toggle collection community"
+				aria-pressed={communityEnabled}
+				on:click={toggleCollectionCommunityQuick}
+			>
+				<div class="h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-200" class:translate-x-4={communityEnabled}></div>
 			</button>
 		</div>
 	</div>

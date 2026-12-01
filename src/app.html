@@ -56,7 +56,9 @@
 				else if (path.startsWith('/vendor') || path.startsWith('/v/')) color = '#d1e8f5';
 				else if (path.startsWith('/exhibitor')) color = '#DBD4F1';
 				else if (path.startsWith('/speaker')) color = '#d1e8f5';
-				else if (path.startsWith('/gift/') || path.startsWith('/g/') || path.startsWith('/w/')) color = '#F4E1D2';
+				else if (path.startsWith('/w/')) color = '#F4E1D2';
+				else if (path.startsWith('/communities/')) color = '#DBD4F1';
+				else if (path.startsWith('/community')) color = '#f4f5f6';
 				else if (path.startsWith('/events/') && path.indexOf('/registration') !== -1) color = '#DDD1E1';
 				else if (path.startsWith('/events/') || path.startsWith('/event-page/') || path.startsWith('/e/') || path.startsWith('/invitation')) color = '#DBD4F1';
 				else if (path.startsWith('/collections/') || path.startsWith('/collection/') || path.startsWith('/c/')) color = '#F4E1D2';

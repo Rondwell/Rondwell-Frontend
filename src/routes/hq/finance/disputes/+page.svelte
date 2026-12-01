@@ -12,8 +12,11 @@
 	} from '$lib/services/dispute.services';
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
 	import { formatMoney } from '$lib/utils/money';
+	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
+
+	$: canResolveDisputes = hasAdminPermission($adminRbac, 'finance.disputes.resolve');
 
 	let disputes: Dispute[] = [];
 	let loading = true;
@@ -173,7 +176,7 @@
 						</div>
 					</div>
 
-					{#if d.status === 'OPEN' || d.status === 'NEEDS_RESPONSE' || d.status === 'UNDER_REVIEW'}
+					{#if canResolveDisputes && (d.status === 'OPEN' || d.status === 'NEEDS_RESPONSE' || d.status === 'UNDER_REVIEW')}
 						{#if resolvingId === d.id}
 							<div class="mt-3 rounded-md border bg-gray-50 p-3">
 								<div class="flex items-center gap-3">

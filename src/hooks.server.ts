@@ -33,7 +33,7 @@ const PROTECTED_PREFIXES = [
 	'/overview',
 	'/events',
 	'/collection',
-	'/gift',
+	'/community',
 	'/promotions',
 	'/subscription',
 	'/settings',

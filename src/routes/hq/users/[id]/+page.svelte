@@ -12,9 +12,11 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { adminAnonymiseUser } from '$lib/services/wallet.services';
+	import { adminRbac } from '$lib/stores/adminRbac.store';
 	import Icon from '@iconify/svelte';
 
 	$: userId = $page.params.id ?? '';
+	$: isSuperAdmin = $adminRbac.isSuperAdmin;
 
 	let confirming = false;
 	let typedConfirm = '';
@@ -69,7 +71,11 @@
 				scrubbed irreversibly. Financial records remain for the 7-year regulatory retention.
 			</p>
 
-			{#if success}
+			{#if !isSuperAdmin}
+				<p class="mt-3 rounded-md bg-white/80 p-2.5 text-xs text-red-800">
+					Only a Super Admin can execute irreversible PII anonymisation.
+				</p>
+			{:else if success}
 				<p class="mt-3 rounded-md bg-emerald-100 p-2 text-xs text-emerald-800">{success}</p>
 			{:else if confirming}
 				<div class="mt-3 space-y-2">

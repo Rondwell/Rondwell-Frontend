@@ -24,6 +24,7 @@
 	export let memoriesEnabled = false;
 	export let promoterEnabled = false;
 	export let budgetEnabled = false;
+	export let communityEnabled = false;
 
 	function closeModal() {
 		open = false;
@@ -114,6 +115,15 @@
 			description: 'Require guests to declare their date of birth to register',
 			key: 'ageRestrictionEnabled',
 			get enabled() { return ageRestrictionEnabled; }
+		},
+		{
+			icon: 'mdi:forum-outline',
+			iconBg: 'bg-indigo-200',
+			iconColor: 'text-indigo-600',
+			title: 'Event Community',
+			description: 'Enable discussion rooms, polls, and live chat for attendees',
+			key: 'communityEnabled',
+			get enabled() { return communityEnabled; }
 		}
 	];
 
@@ -127,6 +137,7 @@
 		else if (key === 'promoterEnabled') promoterEnabled = !promoterEnabled;
 		else if (key === 'budgetEnabled') budgetEnabled = !budgetEnabled;
 		else if (key === 'ageRestrictionEnabled') ageRestrictionEnabled = !ageRestrictionEnabled;
+		else if (key === 'communityEnabled') communityEnabled = !communityEnabled;
 	}
 
 	// Clamp mirrors the server (13..99). Anything outside is meaningless as a

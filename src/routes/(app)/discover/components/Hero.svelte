@@ -98,10 +98,10 @@
 			placeholder: 'Search speakers, topics, or cities'
 		},
 		Community: {
-			eyebrow: 'Recurring Series',
-			title: 'Browse community calendars & collections',
-			subtitle: 'Follow curators hosting multi-city gatherings and seasonal programs.',
-			placeholder: 'Search curated collections or organizers'
+			eyebrow: 'Community Ecosystem',
+			title: 'Browse communities, forums & #hashtags',
+			subtitle: 'Join thriving member hubs, event series, and curated discussions across Rondwell.',
+			placeholder: 'Search communities or #hashtags'
 		}
 	};
 
@@ -115,9 +115,11 @@
 
 	$: currentCopy = heroCopy[$discoverTab] ?? heroCopy.Events;
 
-	function fmt(n: number): string {
-		if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k+`;
-		return n.toLocaleString();
+	function fmt(n?: number): string {
+		const num = Number(n ?? 0);
+		if (!Number.isFinite(num)) return '0';
+		if (num >= 1000) return `${(num / 1000).toFixed(1).replace(/\.0$/, '')}k+`;
+		return num.toLocaleString();
 	}
 
 	$: primaryMetric = (() => {

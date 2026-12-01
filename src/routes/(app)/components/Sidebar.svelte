@@ -28,7 +28,7 @@
 	$: if (avatarUrl) avatarBroken = false;
 
 	// Nav items that require authentication
-	const authRequiredIds = new Set(['event', 'collections', 'experience']);
+	const authRequiredIds = new Set(['event', 'collections', 'experience', 'community']);
 
 	// Organizer-only pages — if user is on a non-organizer profile, switch back first
 	const organizerPageIds = new Set(['event', 'collections', 'experience', 'create']);
@@ -105,15 +105,16 @@
 			nav: '/discover?show=true'
 		},
 		{
-			// GAP 4 — the viral acquisition loop. Top-level on purpose: someone
-			// who received a gift link comes back to make their own, and burying
-			// that four levels inside an event is how the loop dies.
-			id: 'gift',
-			label: 'Gift',
+			id: 'community',
+			label: 'Community',
 			icon: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-			<path d="M20 12v9H4v-9M12 21V8M22 8H2v4h20V8zM12 8H7.5a2.5 2.5 0 010-5C11 3 12 8 12 8zM12 8h4.5a2.5 2.5 0 000-5C13 3 12 8 12 8z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+			<path d="M17 20.5H7C4 20.5 2 19 2 15.5V8.5C2 5 4 3.5 7 3.5H17C20 3.5 22 5 22 8.5V15.5C22 19 20 20.5 17 20.5Z" stroke="currentColor" stroke-width="1.5" stroke-miterlimit="10" stroke-linecap="round" stroke-linejoin="round"/>
+			<circle cx="8.5" cy="9" r="2" stroke="currentColor" stroke-width="1.5"/>
+			<circle cx="15.5" cy="10" r="1.5" stroke="currentColor" stroke-width="1.5"/>
+			<path d="M5 16.5C5 14.843 6.567 13.5 8.5 13.5C10.433 13.5 12 14.843 12 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+			<path d="M13.5 16.5C13.5 15.119 14.619 14 16 14C17.381 14 18.5 15.119 18.5 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
 			</svg>`,
-			nav: '/gift'
+			nav: '/community'
 		}
 	];
 
@@ -129,6 +130,8 @@
 		'/events',
 		'/collection',
 		'/collection/create',
+		'/community',
+		'/community/create',
 		'experience'
 	];
 
@@ -191,6 +194,8 @@
 			(activeItem && $page.url.pathname === '/create-event') ||
 			(activeItem && $page.url.pathname.startsWith('/discover')) ||
 			(activeItem && $page.url.pathname === '/experience') ||
+			String($page.url.pathname) === '/community' ||
+			String($page.url.pathname) === '/community/create' ||
 			$page.url.pathname === '/collection/create'
 		) {
 			showSubMenu.set(false);

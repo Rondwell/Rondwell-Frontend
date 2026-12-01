@@ -12,6 +12,7 @@
 	import VendorList from './components/VendorList.svelte';
 	import SpeakerList from './components/SpeakerList.svelte';
 	import ExhibitorList from './components/ExhibitorList.svelte';
+	import CommunityList from './components/CommunityList.svelte';
 	import {
 		DISCOVER_TABS,
 		discoverTab,
@@ -33,6 +34,17 @@
 
 	/** `?show=true` renders the page inside the app shell (with the app sidebar). */
 	$: show = $page.url.searchParams.get('show') === 'true';
+
+	function scrollActiveIntoView(node: HTMLElement, isActive: boolean) {
+		if (isActive) {
+			node.scrollIntoView({ inline: 'center', block: 'nearest' });
+		}
+		return {
+			update(next: boolean) {
+				if (next) node.scrollIntoView({ inline: 'center', block: 'nearest' });
+			}
+		};
+	}
 
 	let disableUrlSync: (() => void) | null = null;
 
@@ -139,6 +151,7 @@
 							{@const active = $discoverTab === tab}
 							<button
 								type="button"
+								use:scrollActiveIntoView={active}
 								aria-current={active ? 'page' : undefined}
 								on:click={() => setTab(tab as DiscoverTab)}
 								class={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition-all active:scale-95 ${
@@ -165,13 +178,7 @@
 				{:else if $discoverTab === 'Exhibitors'}
 					<ExhibitorList />
 				{:else if $discoverTab === 'Community'}
-					<div class="flex flex-col items-center justify-center gap-3 rounded-3xl border border-black/8 bg-white/80 px-6 py-16 text-center shadow-[0_1px_3px_rgba(19,21,23,0.04)] backdrop-blur-md sm:py-20">
-						<div class="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#059669]/10 text-[#059669] ring-1 ring-[#059669]/15">
-							<Icon icon="solar:users-group-rounded-bold-duotone" class="h-7 w-7" />
-						</div>
-						<h3 class="text-lg font-bold tracking-tight text-[#17161E]">Community</h3>
-						<p class="max-w-sm text-sm text-[#5F5C6D]">Community spaces and curated event threads are coming soon. Stay tuned!</p>
-					</div>
+					<CommunityList />
 				{:else}
 					<EventList />
 				{/if}

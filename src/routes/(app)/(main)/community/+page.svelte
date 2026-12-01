@@ -1,0 +1,438 @@
+<script lang="ts">
+	import { browser } from '$app/environment';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/stores';
+	import { StandaloneCommunityCard } from '$lib/components/community';
+	import {
+		acceptCommunityInvite,
+		declineCommunityInvite,
+		followStandaloneCommunity,
+		getTrendingHashtags,
+		joinStandaloneCommunity,
+		listJoinedCommunities,
+		listMyCommunities,
+		listMyCommunityInvites,
+		listPublicCommunities,
+		unfollowStandaloneCommunity,
+		type StandaloneCommunity,
+		type StandaloneCommunityInvite,
+		type TrendingHashtag
+	} from '$lib/services/community.services';
+	import { isAuthenticated } from '$lib/stores/auth.store';
+	import { toast } from '$lib/stores/toast.store';
+	import Icon from '@iconify/svelte';
+	import { onMount } from 'svelte';
+
+	let activeTab: 'discover' | 'joined' | 'managed' | 'invites' = 'discover';
+	let searchQuery = '';
+	let selectedCategory = 'All';
+	let selectedHashtag = '';
+
+	let loading = true;
+	let discoverCommunities: StandaloneCommunity[] = [];
+	let joinedCommunities: StandaloneCommunity[] = [];
+	let managedCommunities: StandaloneCommunity[] = [];
+	let invites: StandaloneCommunityInvite[] = [];
+	let trendingHashtags: TrendingHashtag[] = [];
+	let inviteBusyId = '';
+
+	const categories = ['All', 'Technology', 'Design', 'Business', 'Creator', 'Culture', 'Education', 'General'];
+
+	$: if (browser && !$isAuthenticated) goto('/discover?tab=community');
+
+	async function loadAll() {
+		loading = true;
+		try {
+			const [pubRes, joinedRes, mineRes, invRes, tagsRes] = await Promise.all([
+				listPublicCommunities({
+					search: searchQuery || undefined,
+					hashtag: selectedHashtag || undefined,
+					category: selectedCategory !== 'All' ? selectedCategory : undefined
+				}),
+				listJoinedCommunities().catch(() => []),
+				listMyCommunities().catch(() => []),
+				listMyCommunityInvites().catch(() => []),
+				getTrendingHashtags().catch(() => [])
+			]);
+			discoverCommunities = pubRes.communities ?? [];
+			joinedCommunities = joinedRes ?? [];
+			managedCommunities = mineRes ?? [];
+			invites = invRes ?? [];
+			trendingHashtags = tagsRes ?? [];
+		} catch (e: any) {
+			toast.error(e?.message || 'Failed to load communities');
+		} finally {
+			loading = false;
+		}
+	}
+
+	async function loadDiscoverOnly() {
+		loading = true;
+		try {
+			const pubRes = await listPublicCommunities({
+				search: searchQuery || undefined,
+				hashtag: selectedHashtag || undefined,
+				category: selectedCategory !== 'All' ? selectedCategory : undefined
+			});
+			discoverCommunities = pubRes.communities ?? [];
+		} catch (e: any) {
+			toast.error(e?.message || 'Failed to filter communities');
+		} finally {
+			loading = false;
+		}
+	}
+
+	onMount(async () => {
+		const inviteToken = $page.url.searchParams.get('invite');
+		if (inviteToken && $isAuthenticated) {
+			try {
+				const res = await acceptCommunityInvite(inviteToken);
+				toast.success('Invitation accepted! Welcome to the community.');
+				if (res?.communityId) {
+					goto(`/community/${res.communityId}`);
+					return;
+				}
+			} catch (e: any) {
+				toast.error(e?.message || 'Could not process invite token');
+			}
+		}
+		const tabParam = $page.url.searchParams.get('tab');
+		if (tabParam === 'joined' || tabParam === 'managed' || tabParam === 'invites') {
+			activeTab = tabParam;
+		}
+		await loadAll();
+	});
+
+	async function handleFollowToggle(c: StandaloneCommunity) {
+		try {
+			if (c.viewerFollowing) {
+				await unfollowStandaloneCommunity(c._id);
+				c.viewerFollowing = false;
+				c.stats.followerCount = Math.max(0, (c.stats?.followerCount ?? 1) - 1);
+				toast.info(`Unfollowed ${c.name}`);
+			} else {
+				await followStandaloneCommunity(c._id);
+				c.viewerFollowing = true;
+				c.stats.followerCount = (c.stats?.followerCount ?? 0) + 1;
+				toast.success(`Following ${c.name}`);
+			}
+			discoverCommunities = [...discoverCommunities];
+			joinedCommunities = await listJoinedCommunities().catch(() => joinedCommunities);
+		} catch (e: any) {
+			toast.error(e?.message || 'Failed to update follow status');
+		}
+	}
+
+	async function handleJoin(c: StandaloneCommunity) {
+		if (c.visibility === 'PAID') {
+			goto(`/communities/${c.slug || c._id}`);
+			return;
+		}
+		try {
+			const res = await joinStandaloneCommunity(c._id);
+			c.viewerMemberStatus = res.status || 'ACTIVE';
+			if (res.status === 'ACTIVE' && !res.alreadyMember) {
+				c.stats.memberCount = (c.stats?.memberCount ?? 0) + 1;
+			}
+			toast.success(
+				res.status === 'PENDING' ? 'Join request sent for approval' : `Joined ${c.name}`
+			);
+			discoverCommunities = [...discoverCommunities];
+			joinedCommunities = await listJoinedCommunities().catch(() => joinedCommunities);
+		} catch (e: any) {
+			if (e?.code === 'PAYMENT_REQUIRED') {
+				goto(`/communities/${c.slug || c._id}`);
+				return;
+			}
+			toast.error(e?.message || 'Could not join community');
+		}
+	}
+
+	async function handleAcceptInvite(inv: StandaloneCommunityInvite) {
+		inviteBusyId = inv._id;
+		try {
+			const res = await acceptCommunityInvite(inv.token || inv._id);
+			toast.success('Joined community!');
+			invites = invites.filter((i) => i._id !== inv._id);
+			if (res?.communityId) goto(`/community/${res.communityId}`);
+			else await loadAll();
+		} catch (e: any) {
+			toast.error(e?.message || 'Failed to accept invite');
+		} finally {
+			inviteBusyId = '';
+		}
+	}
+
+	async function handleDeclineInvite(inv: StandaloneCommunityInvite) {
+		inviteBusyId = inv._id;
+		try {
+			await declineCommunityInvite(inv.token || inv._id);
+			invites = invites.filter((i) => i._id !== inv._id);
+			toast.info('Invite declined');
+		} catch (e: any) {
+			toast.error(e?.message || 'Failed to decline invite');
+		} finally {
+			inviteBusyId = '';
+		}
+	}
+
+	function selectHashtag(tag: string) {
+		selectedHashtag = selectedHashtag === tag ? '' : tag;
+		activeTab = 'discover';
+		loadDiscoverOnly();
+	}
+
+	$: filteredJoined = joinedCommunities.filter(
+		(c) =>
+			!searchQuery ||
+			c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+			(c.hashtags ?? []).some((t) => t.includes(searchQuery.toLowerCase().replace(/^#/, '')))
+	);
+
+	$: filteredManaged = managedCommunities.filter(
+		(c) =>
+			!searchQuery ||
+			c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+			(c.hashtags ?? []).some((t) => t.includes(searchQuery.toLowerCase().replace(/^#/, '')))
+	);
+</script>
+
+<svelte:head>
+	<title>Community | Rondwell</title>
+</svelte:head>
+
+<div class="w-full pb-16">
+	<!-- Header -->
+	<div class="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+		<div>
+			<h1 class="text-2xl font-bold tracking-tight text-[#17161E] sm:text-3xl">Community</h1>
+			<p class="mt-1 text-sm text-[#6B6878]">
+				Discover forums, follow creators, connect events & collections, and build thriving member hubs.
+			</p>
+		</div>
+		<a
+			href="/community/create"
+			class="inline-flex w-fit items-center gap-2 rounded-full bg-gradient-to-r from-[#513BE2] via-[#963DD4] to-[#DB3EC6] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95"
+		>
+			<Icon icon="mdi:plus" class="h-4 w-4" />
+			Create Community
+		</a>
+	</div>
+
+	<!-- Tabs & Search -->
+	<div class="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+		<div class="flex flex-wrap items-center gap-1.5 rounded-2xl border border-black/8 bg-white/80 p-1.5 backdrop-blur-md">
+			{#each [
+				{ id: 'discover', label: 'Discover', count: null },
+				{ id: 'joined', label: 'Joined', count: joinedCommunities.length },
+				{ id: 'managed', label: 'My Communities', count: managedCommunities.length },
+				{ id: 'invites', label: 'Invites', count: invites.length }
+			] as tab}
+				<button
+					type="button"
+					on:click={() => (activeTab = tab.id as typeof activeTab)}
+					class="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition sm:text-sm {activeTab === tab.id
+						? 'bg-[#17161E] text-white shadow-sm'
+						: 'text-[#6B6878] hover:bg-black/5 hover:text-[#17161E]'}"
+				>
+					{tab.label}
+					{#if tab.count !== null && tab.count > 0}
+						<span class="rounded-full px-1.5 py-0.5 text-[10px] font-bold {activeTab === tab.id ? 'bg-white/20 text-white' : 'bg-[#513BE2]/10 text-[#513BE2]'}">
+							{tab.count}
+						</span>
+					{/if}
+				</button>
+			{/each}
+		</div>
+
+		<form
+			class="relative w-full lg:max-w-xs"
+			on:submit|preventDefault={() => activeTab === 'discover' && loadDiscoverOnly()}
+		>
+			<Icon icon="mdi:magnify" class="absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#6B6878]" />
+			<input
+				type="text"
+				bind:value={searchQuery}
+				on:input={() => activeTab === 'discover' && loadDiscoverOnly()}
+				placeholder="Search communities or #hashtags"
+				class="w-full rounded-2xl border border-black/8 bg-white/85 py-2.5 pr-4 pl-10 text-sm text-[#17161E] placeholder:text-[#6B6878] focus:border-[#513BE2] focus:outline-none"
+			/>
+		</form>
+	</div>
+
+	{#if activeTab === 'discover'}
+		<!-- Categories & Trending Hashtags -->
+		<div class="mb-5 space-y-2.5">
+			<div class="flex flex-wrap items-center gap-1.5">
+				{#each categories as cat}
+					<button
+						type="button"
+						on:click={() => {
+							selectedCategory = cat;
+							loadDiscoverOnly();
+						}}
+						class="rounded-full border px-3.5 py-1.5 text-xs font-semibold transition {selectedCategory === cat
+							? 'border-[#17161E] bg-[#17161E] text-white'
+							: 'border-black/8 bg-white/80 text-[#6B6878] hover:bg-white'}"
+					>
+						{cat}
+					</button>
+				{/each}
+			</div>
+
+			{#if trendingHashtags.length > 0}
+				<div class="flex flex-wrap items-center gap-1.5">
+					<span class="mr-1 text-xs font-semibold text-[#6B6878]">Trending:</span>
+					{#each trendingHashtags as ht (ht.tag)}
+						<button
+							type="button"
+							on:click={() => selectHashtag(ht.tag)}
+							class="rounded-full border px-2.5 py-1 text-xs font-medium transition {selectedHashtag === ht.tag
+								? 'border-[#513BE2] bg-[#513BE2] text-white'
+								: 'border-[#513BE2]/20 bg-[#F4F3FF] text-[#513BE2] hover:bg-[#EAE7FF]'}"
+						>
+							#{ht.tag}
+						</button>
+					{/each}
+					{#if selectedHashtag}
+						<button
+							type="button"
+							on:click={() => selectHashtag(selectedHashtag)}
+							class="text-xs font-medium text-[#6B6878] underline"
+						>
+							Clear #{selectedHashtag}
+						</button>
+					{/if}
+				</div>
+			{/if}
+		</div>
+	{/if}
+
+	{#if loading}
+		<div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+			{#each [1, 2, 3, 4, 5, 6] as _}
+				<div class="h-72 animate-pulse rounded-[22px] bg-white/70"></div>
+			{/each}
+		</div>
+	{:else if activeTab === 'discover'}
+		{#if discoverCommunities.length === 0}
+			<div class="rounded-[22px] border border-black/8 bg-white/80 p-10 text-center shadow-sm backdrop-blur-md">
+				<Icon icon="solar:users-group-rounded-bold-duotone" class="mx-auto mb-3 h-12 w-12 text-[#513BE2]/60" />
+				<h2 class="text-lg font-semibold text-[#17161E]">No matching communities yet</h2>
+				<p class="mx-auto mt-1 max-w-md text-sm text-[#6B6878]">
+					Launch the first community for this topic and invite members to join your forum.
+				</p>
+				<a
+					href="/community/create"
+					class="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white"
+				>
+					<Icon icon="mdi:plus" width="16" /> Create Community
+				</a>
+			</div>
+		{:else}
+			<div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+				{#each discoverCommunities as community (community._id)}
+					<StandaloneCommunityCard
+						{community}
+						onFollowToggle={handleFollowToggle}
+						onJoin={handleJoin}
+						onHashtagClick={selectHashtag}
+					/>
+				{/each}
+			</div>
+		{/if}
+	{:else if activeTab === 'joined'}
+		{#if filteredJoined.length === 0}
+			<div class="rounded-[22px] border border-black/8 bg-white/80 p-10 text-center">
+				<p class="text-base font-semibold text-[#17161E]">You haven't joined or followed any communities yet</p>
+				<p class="mt-1 text-sm text-[#6B6878]">Switch to Discover to explore public forums and discussions.</p>
+				<button
+					type="button"
+					on:click={() => (activeTab = 'discover')}
+					class="mt-4 rounded-full bg-[#17161E] px-5 py-2 text-xs font-semibold text-white"
+				>
+					Explore Communities
+				</button>
+			</div>
+		{:else}
+			<div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+				{#each filteredJoined as community (community._id)}
+					<StandaloneCommunityCard
+						{community}
+						onFollowToggle={handleFollowToggle}
+						onHashtagClick={selectHashtag}
+					/>
+				{/each}
+			</div>
+		{/if}
+	{:else if activeTab === 'managed'}
+		{#if filteredManaged.length === 0}
+			<div class="rounded-[22px] border border-black/8 bg-white/80 p-10 text-center">
+				<p class="text-base font-semibold text-[#17161E]">No communities managed yet</p>
+				<p class="mt-1 text-sm text-[#6B6878]">
+					Create your own standalone community hub, link events & collections, and optionally monetize access.
+				</p>
+				<a
+					href="/community/create"
+					class="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white"
+				>
+					<Icon icon="mdi:plus" width="16" /> Create Community
+				</a>
+			</div>
+		{:else}
+			<div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+				{#each filteredManaged as community (community._id)}
+					<StandaloneCommunityCard {community} showManage={true} />
+				{/each}
+			</div>
+		{/if}
+	{:else}
+		{#if invites.length === 0}
+			<div class="rounded-[22px] border border-black/8 bg-white/80 p-10 text-center">
+				<Icon icon="mdi:email-open-outline" class="mx-auto mb-2 h-10 w-10 text-[#6B6878]" />
+				<p class="text-base font-semibold text-[#17161E]">No pending invites</p>
+				<p class="mt-1 text-sm text-[#6B6878]">Community invitations sent to your account or email will appear here.</p>
+			</div>
+		{:else}
+			<div class="space-y-3">
+				{#each invites as inv (inv._id)}
+					<div class="flex flex-col justify-between gap-4 rounded-2xl border border-black/8 bg-white/85 p-4 shadow-sm sm:flex-row sm:items-center">
+						<div class="flex items-center gap-3">
+							<div class="flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-[#513BE2] to-[#DB3EC6] text-base font-bold text-white">
+								{#if inv.community?.avatarUrl}
+									<img src={inv.community.avatarUrl} alt={inv.community.name} class="h-full w-full object-cover" />
+								{:else}
+									{(inv.community?.name || 'C').charAt(0).toUpperCase()}
+								{/if}
+							</div>
+							<div>
+								<p class="text-sm font-bold text-[#17161E]">{inv.community?.name || 'Community Invite'}</p>
+								<p class="text-xs text-[#6B6878]">
+									Invited as <span class="font-semibold text-[#513BE2]">{inv.role}</span> · {inv.community?.category || 'General'}
+								</p>
+							</div>
+						</div>
+						<div class="flex items-center gap-2">
+							<button
+								type="button"
+								disabled={inviteBusyId === inv._id}
+								on:click={() => handleDeclineInvite(inv)}
+								class="min-h-[38px] rounded-xl border border-black/10 px-4 py-2 text-xs font-semibold text-[#6B6878] hover:bg-black/5 disabled:opacity-50"
+							>
+								Decline
+							</button>
+							<button
+								type="button"
+								disabled={inviteBusyId === inv._id}
+								on:click={() => handleAcceptInvite(inv)}
+								class="min-h-[38px] rounded-xl bg-[#513BE2] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+							>
+								{inviteBusyId === inv._id ? 'Joining...' : 'Accept Invite'}
+							</button>
+						</div>
+					</div>
+				{/each}
+			</div>
+		{/if}
+	{/if}
+</div>

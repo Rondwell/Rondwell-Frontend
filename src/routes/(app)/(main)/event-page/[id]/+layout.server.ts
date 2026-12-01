@@ -28,9 +28,16 @@ export const load: LayoutServerLoad = async ({ params }) => {
 			 * is exactly the kind of flicker that makes a public page feel
 			 * broken.
 			 */
-			features: data.features ?? null
+			features: data.features ?? null,
+			communityEnabled: data.event?.communityEnabled ?? null
 		};
 	} catch {
-		return { serverThemeColor: null, serverThemeFont: null, slug: null, features: null };
+		return {
+			serverThemeColor: null,
+			serverThemeFont: null,
+			slug: null,
+			features: null,
+			communityEnabled: null
+		};
 	}
 };

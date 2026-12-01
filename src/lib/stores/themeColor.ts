@@ -40,7 +40,9 @@ export function resolveRouteDefaultChrome(pathname: string): string {
 	if (path.startsWith('/vendor') || path.startsWith('/v/')) return '#d1e8f5';
 	if (path.startsWith('/exhibitor')) return '#DBD4F1';
 	if (path.startsWith('/speaker')) return '#d1e8f5';
-	if (path.startsWith('/gift/') || path.startsWith('/g/') || path.startsWith('/w/')) return '#F4E1D2';
+	if (path.startsWith('/w/')) return '#F4E1D2';
+	if (path.startsWith('/communities/')) return '#DBD4F1';
+	if (path.startsWith('/community')) return '#f4f5f6';
 	if (path.startsWith('/events/') && path.indexOf('/registration') !== -1) return '#DDD1E1';
 	if (
 		path.startsWith('/events/') ||

@@ -21,6 +21,7 @@ import type {
 	AttendeePaymentInitiateResponse,
 	VerifyAndSettleResponse,
 } from '$lib/types/payment';
+import { authFetch } from '$lib/services/api.client';
 
 const PAYMENT_URL =
 	import.meta.env.VITE_PAYMENT_API_URL ||
@@ -124,6 +125,68 @@ export async function verifyAndSettleTicketPayment(
 	);
 	// Settlement may legitimately fail if the webhook beat us to it — the
 	// caller treats that as success. We surface the parsed body either way.
+	const data = await res.json().catch(() => ({}));
+	return {
+		status: res.ok,
+		message: data?.message,
+		settled: data?.settled ?? res.ok,
+		transactionId: data?.transactionId,
+	};
+}
+
+export interface InitiateCommunityMembershipResponse {
+	status: string;
+	checkoutUrl: string;
+	reference: string;
+	totalAmount: number;
+	currency: 'NGN' | 'USD';
+	paystackPublicKey?: string;
+	verificationToken: string;
+	verificationTokenExpiresAt: number;
+}
+
+export async function initiateCommunityMembership(body: {
+	communityId: string;
+	tierId: string;
+	paymentGateway?: 'PAYSTACK' | 'STRIPE';
+	successCallbackUrl: string;
+	failureCallbackUrl: string;
+	idempotencyKey?: string;
+}): Promise<InitiateCommunityMembershipResponse> {
+	const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+	if (body.idempotencyKey) headers['x-idempotency-key'] = body.idempotencyKey;
+	const res = await authFetch(`${PAYMENT_URL}/api/v1/payment/community/initiate`, {
+		method: 'POST',
+		headers,
+		body: JSON.stringify({
+			communityId: body.communityId,
+			tierId: body.tierId,
+			paymentGateway: body.paymentGateway,
+			successCallbackUrl: body.successCallbackUrl,
+			failureCallbackUrl: body.failureCallbackUrl,
+		}),
+	});
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		throw new Error(data?.message ?? data?.error ?? 'Failed to start membership checkout');
+	}
+	return data as InitiateCommunityMembershipResponse;
+}
+
+export async function verifyAndSettleCommunityMembership(
+	reference: string,
+	verificationToken: string,
+): Promise<VerifyAndSettleResponse> {
+	const res = await authFetch(
+		`${PAYMENT_URL}/api/v1/payment/community/verify-and-settle/${encodeURIComponent(reference)}`,
+		{
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				...(verificationToken ? { 'x-verification-token': verificationToken } : {}),
+			},
+		},
+	);
 	const data = await res.json().catch(() => ({}));
 	return {
 		status: res.ok,

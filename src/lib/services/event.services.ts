@@ -157,6 +157,8 @@ export interface CreateEventPayload {
 		estimatedTotalKobo?: number;
 		currency?: 'NGN' | 'USD';
 	};
+	/** Event-wide community toggle. */
+	communityEnabled?: boolean;
 	/** Affiliate / promoter mode. `defaultCommissionPercent` is basis points. */
 	promoter?: {
 		enabled?: boolean;
@@ -300,6 +302,7 @@ export interface PublicEventFeatures {
 		closesAt: string | null;
 	};
 	promoter: { enabled: boolean; defaultCommissionPercent: number; terms: string };
+	community?: { enabled: boolean };
 }
 
 /** Public event page data — no auth required */
@@ -1716,6 +1719,23 @@ export async function enableEventCommunity(eventId: string, settings?: any): Pro
 export async function getEventCommunity(eventId: string): Promise<any> {
 	const res = await authFetch(`${EVENT_URL}/api/v1/events/${eventId}/community`);
 	const data = await res.json();
+	if (!res.ok) return null;
+	return data.community ?? data ?? null;
+}
+
+export async function enableCollectionCommunity(collectionId: string, settings?: any): Promise<any> {
+	const res = await authFetch(`${EVENT_URL}/api/v1/collections/${collectionId}/enable-community`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(settings || {})
+	});
+	if (!res.ok) await throwApiError(res, 'Failed to enable collection community');
+	return res.json();
+}
+
+export async function getCollectionCommunity(collectionId: string): Promise<any> {
+	const res = await authFetch(`${EVENT_URL}/api/v1/collections/${collectionId}/community`);
+	const data = await res.json().catch(() => ({}));
 	if (!res.ok) return null;
 	return data.community ?? data ?? null;
 }

@@ -21,8 +21,10 @@
 		type SubscriptionPlan,
 	} from '$lib/services/admin.services';
 	import { toast } from '$lib/stores/toast.store';
+	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import Icon from '@iconify/svelte';
 
+	$: canManagePlans = hasAdminPermission($adminRbac, 'subscriptions.manage');
 	let plans: SubscriptionPlan[] = [];
 	let loading = true;
 	let error = '';
@@ -369,12 +371,14 @@
 			<div class="sticky bottom-0 flex items-center justify-end gap-3 border-t border-gray-100 bg-white px-6 py-4">
 				<button on:click={closeDetail} disabled={saving}
 					class="rounded-lg border border-gray-200 bg-white px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
-					Cancel
+					{canManagePlans ? 'Cancel' : 'Close'}
 				</button>
-				<button on:click={save} disabled={saving}
-					class="rounded-lg bg-[#F31A7C] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#d1176b] disabled:opacity-50">
-					{saving ? 'Saving…' : 'Save changes'}
-				</button>
+				{#if canManagePlans}
+					<button on:click={save} disabled={saving}
+						class="rounded-lg bg-[#F31A7C] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#d1176b] disabled:opacity-50">
+						{saving ? 'Saving…' : 'Save changes'}
+					</button>
+				{/if}
 			</div>
 		</div>
 	</div>

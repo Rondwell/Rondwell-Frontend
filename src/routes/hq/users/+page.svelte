@@ -11,17 +11,20 @@
 		releaseUserPayoutHolds,
 		type PayoutPanel,
 		type PayoutPolicyMode,
-		type PayoutRiskTier,
-		getAdminUser
+		type PayoutRiskTier
 	} from '$lib/services/admin.services';
+	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import PlanSelect from '$lib/components/hq/PlanSelect.svelte';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 
-	// Moving another user's money is super-admin only (enforced server-side);
-	// hiding the entry point keeps a read-only admin from hitting a 403.
-	const adminUser = getAdminUser();
-	const isSuperAdmin = adminUser?.role === 'super_admin';
+	$: canViewWallet = hasAdminPermission($adminRbac, 'users.wallet.view');
+	$: canManageStatus = hasAdminPermission($adminRbac, 'users.manage_status');
+	$: canManagePlan = hasAdminPermission($adminRbac, 'users.manage_plan');
+	$: canViewPayout = hasAdminPermission($adminRbac, 'users.payout.view');
+	$: canManagePayout = hasAdminPermission($adminRbac, 'users.payout.manage');
+	$: canReleasePayout = hasAdminPermission($adminRbac, 'users.payout.release');
+	$: canExecuteTransfers = hasAdminPermission($adminRbac, 'finance.transfers.execute');
 
 	let users: any[] = [];
 	let total = 0;
@@ -353,8 +356,8 @@
 		} catch { /* use basic data */ }
 		finally { modalLoading = false; }
 		loadUserPlan(user._id);
-		loadUserWallet(user._id);
-		loadUserPayout(user._id);
+		if (canViewWallet) loadUserWallet(user._id);
+		if (canViewPayout) loadUserPayout(user._id);
 	}
 
 	async function loadUserWallet(userId: string) {
@@ -692,7 +695,7 @@
 							support transfer against the wrong wallet, so the common path
 							skips it entirely.
 						-->
-						{#if isSuperAdmin}
+						{#if canExecuteTransfers}
 							<button
 								on:click={() => goto(`/hq/finance/transfers?userId=${encodeURIComponent(selectedUser._id)}`)}
 								class="mt-2.5 flex w-full items-center justify-center gap-2 rounded-md border border-gray-200 bg-white py-2 text-xs font-medium text-gray-700 transition hover:bg-gray-50"
@@ -736,6 +739,7 @@
 					</div>
 
 					<!-- Wallet Balance -->
+					{#if canViewWallet}
 					<div class="mt-6 border-t border-gray-200 pt-6">
 						<div class="mb-3 flex items-center justify-between">
 							<h3 class="text-sm font-semibold text-gray-700">Wallet Balance</h3>
@@ -796,6 +800,7 @@
 							<p class="text-sm text-gray-400">No wallet provisioned for this user yet.</p>
 						{/if}
 					</div>
+					{/if}
 
 					<!-- Subscription Plan -->
 					<div class="mt-6 border-t border-gray-200 pt-6">
@@ -836,6 +841,7 @@
 							{/if}
 
 							<!-- Change plan controls -->
+							{#if canManagePlan}
 							<div class="mt-5 rounded-xl border border-gray-200 bg-white p-4">
 								{#if userPlan.effectiveTier !== 'PLUS'}
 									<p class="mb-3 text-xs font-medium text-gray-600">Grant Rondwell PLUS (admin comp — no charge)</p>
@@ -856,6 +862,7 @@
 									</button>
 								{/if}
 							</div>
+							{/if}
 						{:else}
 							<p class="text-sm text-gray-400">No subscription data.</p>
 						{/if}
@@ -876,6 +883,7 @@
 
 						This panel is where an admin eases that for a proven organizer.
 					-->
+					{#if canViewPayout}
 					<div class="mt-6 border-t border-gray-200 pt-6">
 						<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
 							<h3 class="text-sm font-semibold text-gray-700">Payout Reserve</h3>
@@ -995,6 +1003,7 @@
 							{/if}
 
 							<!-- Controls -->
+							{#if canManagePayout || canReleasePayout}
 							<div class="mt-5 rounded-xl border border-gray-200 bg-white p-4">
 								<p class="mb-3 text-xs font-medium text-gray-600">
 									Adjust payout policy (applies to future ticket sales)
@@ -1083,11 +1092,13 @@
 								</label>
 
 								<div class="flex flex-wrap gap-2">
-									<button on:click={openPayoutConfirm} disabled={payoutUpdating}
-										class="rounded-lg bg-[#513BE2] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#4230bd] disabled:opacity-50">
-										Save payout policy
-									</button>
-									{#if userPayout.outstanding.some((c) => c.heldKobo > 0)}
+									{#if canManagePayout}
+										<button on:click={openPayoutConfirm} disabled={payoutUpdating}
+											class="rounded-lg bg-[#513BE2] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#4230bd] disabled:opacity-50">
+											Save payout policy
+										</button>
+									{/if}
+									{#if canReleasePayout && userPayout.outstanding.some((c) => c.heldKobo > 0)}
 										<!-- Deliberately a SEPARATE action from the policy change: this moves
 										     real money now, against exposure that has not yet expired. -->
 										<button on:click={() => { payoutError = ''; showReleaseConfirm = true; }} disabled={payoutUpdating}
@@ -1101,6 +1112,7 @@
 									until its release date, or until you release it explicitly.
 								</p>
 							</div>
+							{/if}
 
 							<!-- Audit trail -->
 							{#if userPayout.history.length > 0}
@@ -1130,8 +1142,10 @@
 							<p class="text-sm text-gray-400">No payout data for this user yet.</p>
 						{/if}
 					</div>
+					{/if}
 
 					<!-- Actions -->
+					{#if canManageStatus}
 					<div class="mt-6 border-t border-gray-200 pt-6">
 						<h3 class="mb-3 text-sm font-semibold text-gray-700">Actions</h3>
 						<div class="flex flex-wrap gap-2">
@@ -1155,6 +1169,7 @@
 							{/if}
 						</div>
 					</div>
+					{/if}
 				{/if}
 			</div>
 		</div>

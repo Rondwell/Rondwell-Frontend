@@ -13,6 +13,10 @@
 	import AddToCalendarMenu from '$lib/components/AddToCalendarMenu.svelte';
 	import { publicSubscribeToCollection } from '$lib/services/collection.services';
 	import { getEventDays, getPublicEventPage } from '$lib/services/event.services';
+	import {
+		getCommunitiesByLinkTarget,
+		type StandaloneCommunity
+	} from '$lib/services/community.services';
 	import { authState, isAuthenticated } from '$lib/stores/auth.store';
 	import { setEventSlug } from '$lib/stores/eventSlug';
 	import { activeEventPageFont, activeEventPageTheme, getEventTheme, setEventTheme } from '$lib/stores/eventTheme';
@@ -66,6 +70,7 @@
 	/** Public contributor wall — names + notes only; per-person amounts never leave the server. */
 	let contributorWall: { name: string; message: string | null; at: string }[] = [];
 	let contributorSummary = { contributorCount: 0, raisedKobo: 0 };
+	let linkedCommunities: StandaloneCommunity[] = [];
 
 	let themeColor: Color = DEFAULT_THEME;
 	$: if (eventId) themeColor = getEventTheme(eventId);
@@ -109,6 +114,12 @@
 			registrationFields = data.registrationFields ?? [];
 			organizerProfile = data.organizerProfile ?? null;
 			features = data.features ?? null;
+
+			getCommunitiesByLinkTarget('EVENT', eventId)
+				.then((comms) => {
+					linkedCommunities = comms;
+				})
+				.catch(() => {});
 
 			// The contributor wall is decoration on an otherwise-working page —
 			// loaded separately and never allowed to break the render.
@@ -611,6 +622,35 @@
 					</p>
 					{/if}
 				</div>
+				{/if}
+
+				{#if linkedCommunities.length > 0}
+					<div class="mt-3 space-y-2">
+						{#each linkedCommunities as comm (comm._id)}
+							<a
+								href={`/communities/${comm.slug || comm._id}`}
+								class="flex items-center justify-between gap-3 rounded-2xl p-3.5 no-underline transition hover:opacity-95"
+								style="background-color: {themeColor.cover}; border: 1px solid {themeColor.toggle};"
+							>
+								<div class="flex min-w-0 items-center gap-3">
+									{#if comm.avatarUrl}
+										<img src={comm.avatarUrl} alt={comm.name} class="size-9 shrink-0 rounded-xl object-cover" />
+									{:else}
+										<div class="flex size-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold" style="background-color: {themeColor.button}; color: {themeColor.buttonText};">
+											{comm.name.charAt(0).toUpperCase()}
+										</div>
+									{/if}
+									<div class="min-w-0">
+										<p class="text-[11px]" style="color: {themeColor.lightText};">Part of Community</p>
+										<p class="truncate text-sm font-semibold" style="color: {themeColor.text};">{comm.name}</p>
+									</div>
+								</div>
+								<span class="shrink-0 rounded-full px-3 py-1 text-xs font-medium" style="background-color: {themeColor.smallCover}; color: {themeColor.text};">
+									Explore →
+								</span>
+							</a>
+						{/each}
+					</div>
 				{/if}
 
 				<!-- GAP 9 — promoter CTA. Renders nothing at all when the organizer

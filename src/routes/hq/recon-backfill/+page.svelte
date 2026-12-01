@@ -14,8 +14,11 @@
 		type ReconBackfillRun,
 	} from '$lib/services/reconciliation.services';
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
+	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
+
+	$: canApproveReconBackfill = hasAdminPermission($adminRbac, 'finance.reconciliation.approve');
 
 	let runs: ReconBackfillRun[] = [];
 	let loading = true;
@@ -190,7 +193,7 @@
 							>
 								View JSON
 							</button>
-							{#if r.status === 'AWAITING_SIGNOFF'}
+							{#if canApproveReconBackfill && r.status === 'AWAITING_SIGNOFF'}
 								<button
 									on:click={() => {
 										confirmingApproveId = r.id;

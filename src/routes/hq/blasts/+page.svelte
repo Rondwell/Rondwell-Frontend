@@ -28,7 +28,7 @@
 		type BlastPayload,
 		type EmailBlast
 	} from '$lib/services/adminBlast.services';
-	import { getAdminUser } from '$lib/services/admin.services';
+	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import Select from '$lib/components/hq/PlanSelect.svelte';
 	// The same date/time pickers the organizer-facing platform uses, so a
 	// scheduled broadcast is picked exactly the way a scheduled event is.
@@ -134,8 +134,10 @@
 	let showLinkInput = false;
 	let linkUrl = '';
 
-	$: adminUser = getAdminUser();
-	$: isSuperAdmin = adminUser?.role === 'super_admin';
+	$: canCreate = hasAdminPermission($adminRbac, 'blasts.create');
+	$: canSend = hasAdminPermission($adminRbac, 'blasts.send');
+	$: canDelete = hasAdminPermission($adminRbac, 'blasts.delete');
+	$: isReadOnly = !canCreate && !canSend && !canDelete;
 
 	$: customEmails = customEmailsRaw
 		.split(/[\s,;]+/)
@@ -224,7 +226,7 @@
 		channelInApp = false;
 		inAppTitle = '';
 		inAppBody = '';
-		mode = 'now';
+		mode = canSend ? 'now' : 'draft';
 		scheduledDate = null;
 		scheduledTime = '';
 		showDatePicker = false;
@@ -484,7 +486,7 @@
 				audience, compose with images and a call-to-action button, and send now or schedule it.
 			</p>
 		</div>
-		{#if isSuperAdmin}
+		{#if canCreate}
 			<button
 				on:click={openComposer}
 				class="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-4 py-2 text-xs font-medium text-white hover:bg-gray-800"
@@ -494,14 +496,14 @@
 		{/if}
 	</div>
 
-	{#if !isSuperAdmin}
+	{#if isReadOnly}
 		<div class="mt-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
 			<Icon icon="mdi:shield-lock-outline" class="mt-0.5 shrink-0 text-lg text-amber-600" />
 			<div>
 				<p class="text-sm font-semibold text-amber-900">Read-only access</p>
 				<p class="mt-0.5 text-xs text-amber-800">
-					You can review what has been sent, but composing a broadcast requires a super admin
-					account.
+					You can review what has been sent, but composing or sending broadcasts requires
+					broadcast permissions (<code class="font-mono">blasts.create</code> / <code class="font-mono">blasts.send</code>).
 				</p>
 			</div>
 		</div>
@@ -588,37 +590,43 @@
 							{/if}
 						</div>
 
-						{#if isSuperAdmin}
+						{#if canCreate || canSend || canDelete}
 							<div class="flex shrink-0 items-center gap-1">
 								{#if ['DRAFT', 'SCHEDULED'].includes(b.status)}
-									<button
-										on:click={() => openForEdit(b._id)}
-										class="rounded-lg p-2 text-gray-400 hover:bg-gray-50 hover:text-gray-700"
-										aria-label="Edit"
-									>
-										<Icon icon="mdi:pencil-outline" class="text-base" />
-									</button>
-									<button
-										on:click={() => handleSendExisting(b)}
-										class="rounded-lg p-2 text-gray-400 hover:bg-gray-50 hover:text-green-600"
-										aria-label="Send now"
-									>
-										<Icon icon="mdi:send-outline" class="text-base" />
-									</button>
-									<button
-										on:click={() => handleCancel(b)}
-										class="rounded-lg p-2 text-gray-400 hover:bg-gray-50 hover:text-amber-600"
-										aria-label="Cancel"
-									>
-										<Icon icon="mdi:cancel" class="text-base" />
-									</button>
-									<button
-										on:click={() => handleDelete(b)}
-										class="rounded-lg p-2 text-gray-400 hover:bg-gray-50 hover:text-red-600"
-										aria-label="Delete"
-									>
-										<Icon icon="mdi:trash-can-outline" class="text-base" />
-									</button>
+									{#if canCreate}
+										<button
+											on:click={() => openForEdit(b._id)}
+											class="rounded-lg p-2 text-gray-400 hover:bg-gray-50 hover:text-gray-700"
+											aria-label="Edit"
+										>
+											<Icon icon="mdi:pencil-outline" class="text-base" />
+										</button>
+									{/if}
+									{#if canSend}
+										<button
+											on:click={() => handleSendExisting(b)}
+											class="rounded-lg p-2 text-gray-400 hover:bg-gray-50 hover:text-green-600"
+											aria-label="Send now"
+										>
+											<Icon icon="mdi:send-outline" class="text-base" />
+										</button>
+										<button
+											on:click={() => handleCancel(b)}
+											class="rounded-lg p-2 text-gray-400 hover:bg-gray-50 hover:text-amber-600"
+											aria-label="Cancel"
+										>
+											<Icon icon="mdi:cancel" class="text-base" />
+										</button>
+									{/if}
+									{#if canDelete}
+										<button
+											on:click={() => handleDelete(b)}
+											class="rounded-lg p-2 text-gray-400 hover:bg-gray-50 hover:text-red-600"
+											aria-label="Delete"
+										>
+											<Icon icon="mdi:trash-can-outline" class="text-base" />
+										</button>
+									{/if}
 								{/if}
 							</div>
 						{/if}
@@ -1131,7 +1139,11 @@
 						: ''}"
 				>
 					<div class="flex flex-wrap items-center gap-2">
-						{#each [{ v: 'now', icon: 'mdi:send', label: 'Send now' }, { v: 'schedule', icon: 'mdi:clock-outline', label: 'Schedule' }, { v: 'draft', icon: 'mdi:content-save-outline', label: 'Save as draft' }] as opt}
+						{#each [
+							...(canSend ? [{ v: 'now', icon: 'mdi:send', label: 'Send now' }] : []),
+							{ v: 'schedule', icon: 'mdi:clock-outline', label: 'Schedule' },
+							{ v: 'draft', icon: 'mdi:content-save-outline', label: 'Save as draft' }
+						] as opt}
 							<button
 								on:click={() => {
 									mode = opt.v as typeof mode;
@@ -1260,18 +1272,20 @@
 							Audience not sized yet
 						{/if}
 					</span>
-					<button
-						on:click={handleTest}
-						disabled={testing || !canSubmit}
-						class="flex shrink-0 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs text-[#626365] transition hover:bg-gray-50 disabled:opacity-40"
-					>
-						{#if testing}
-							<Icon icon="mdi:loading" class="animate-spin text-sm" /> Sending…
-						{:else}
-							<!-- Goes to every Rondwell inbox, not just the acting admin. -->
-							<Icon icon="mdi:email-fast-outline" class="text-sm" /> Send test to the team
-						{/if}
-					</button>
+					{#if canSend}
+						<button
+							on:click={handleTest}
+							disabled={testing || !canSubmit}
+							class="flex shrink-0 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs text-[#626365] transition hover:bg-gray-50 disabled:opacity-40"
+						>
+							{#if testing}
+								<Icon icon="mdi:loading" class="animate-spin text-sm" /> Sending…
+							{:else}
+								<!-- Goes to every Rondwell inbox, not just the acting admin. -->
+								<Icon icon="mdi:email-fast-outline" class="text-sm" /> Send test to the team
+							{/if}
+						</button>
+					{/if}
 				</div>
 
 				<div class="flex items-center gap-2">

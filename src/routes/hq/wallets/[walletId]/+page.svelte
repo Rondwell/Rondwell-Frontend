@@ -14,8 +14,11 @@
 	} from '$lib/services/reconciliation.services';
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
 	import { formatMoney } from '$lib/utils/money';
+	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
+
+	$: canUnfreezeWallet = hasAdminPermission($adminRbac, 'finance.wallet_unfreeze');
 
 	$: walletId = $page.params.walletId;
 
@@ -117,44 +120,46 @@
 						The user sees a neutral banner: "Your wallet is temporarily on hold while we verify activity. Contact support."
 					</p>
 
-					{#if !showUnfreezeConfirm}
-						<button
-							on:click={() => (showUnfreezeConfirm = true)}
-							class="mt-3 rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
-						>
-							Unfreeze wallet
-						</button>
-					{:else}
-						<div class="mt-3 rounded-md border border-red-200 bg-white p-3">
-							<label for="unfreeze-note" class="text-xs font-medium text-red-900">
-								Reason for unfreezing (audit log)
-							</label>
-							<textarea
-								id="unfreeze-note"
-								rows="2"
-								bind:value={unfreezeNote}
-								placeholder="Drift reconciled via compensating entry #..."
-								class="mt-1 w-full rounded-md border border-red-200 px-2 py-1 text-xs"
-							></textarea>
-							<div class="mt-2 flex justify-end gap-2">
-								<button
-									on:click={() => {
-										showUnfreezeConfirm = false;
-										unfreezeNote = '';
-									}}
-									class="rounded-md border border-gray-200 bg-white px-3 py-1 text-xs"
-								>
-									Cancel
-								</button>
-								<button
-									on:click={handleUnfreeze}
-									disabled={unfreezing || !unfreezeNote.trim()}
-									class="rounded-md bg-red-600 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
-								>
-									{unfreezing ? 'Unfreezing…' : 'Confirm unfreeze'}
-								</button>
+					{#if canUnfreezeWallet}
+						{#if !showUnfreezeConfirm}
+							<button
+								on:click={() => (showUnfreezeConfirm = true)}
+								class="mt-3 rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+							>
+								Unfreeze wallet
+							</button>
+						{:else}
+							<div class="mt-3 rounded-md border border-red-200 bg-white p-3">
+								<label for="unfreeze-note" class="text-xs font-medium text-red-900">
+									Reason for unfreezing (audit log)
+								</label>
+								<textarea
+									id="unfreeze-note"
+									rows="2"
+									bind:value={unfreezeNote}
+									placeholder="Drift reconciled via compensating entry #..."
+									class="mt-1 w-full rounded-md border border-red-200 px-2 py-1 text-xs"
+								></textarea>
+								<div class="mt-2 flex justify-end gap-2">
+									<button
+										on:click={() => {
+											showUnfreezeConfirm = false;
+											unfreezeNote = '';
+										}}
+										class="rounded-md border border-gray-200 bg-white px-3 py-1 text-xs"
+									>
+										Cancel
+									</button>
+									<button
+										on:click={handleUnfreeze}
+										disabled={unfreezing || !unfreezeNote.trim()}
+										class="rounded-md bg-red-600 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+									>
+										{unfreezing ? 'Unfreezing…' : 'Confirm unfreeze'}
+									</button>
+								</div>
 							</div>
-						</div>
+						{/if}
 					{/if}
 				</div>
 			{/if}

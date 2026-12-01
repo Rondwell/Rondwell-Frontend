@@ -26,6 +26,7 @@
 		type AmlReview,
 	} from '$lib/services/aml.services';
 	import { adminFetch } from '$lib/services/admin.fetch';
+	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
 	import { throwApiError } from '$lib/utils/errorMessage';
 	import { formatMoney } from '$lib/utils/money';
@@ -33,16 +34,29 @@
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
+	$: canFinanceView = hasAdminPermission($adminRbac, 'finance.view');
+	$: canFinanceExport = hasAdminPermission($adminRbac, 'finance.export');
+	$: canBeneficiariesView = hasAdminPermission($adminRbac, 'finance.beneficiaries.view');
+	$: canBeneficiariesManage = hasAdminPermission($adminRbac, 'finance.beneficiaries.manage');
+	$: canAmlView = hasAdminPermission($adminRbac, 'finance.aml.view');
+	$: canAmlManage = hasAdminPermission($adminRbac, 'finance.aml.manage');
+	$: canWalletAuditView = hasAdminPermission($adminRbac, 'finance.wallet_audit.view');
+	$: canDisputesView = hasAdminPermission($adminRbac, 'finance.disputes.view');
+	$: canRefundsView = hasAdminPermission($adminRbac, 'finance.refunds.view');
+	$: canTransfersView = hasAdminPermission($adminRbac, 'finance.transfers.view');
+	$: canReconView = hasAdminPermission($adminRbac, 'finance.reconciliation.view');
+	$: canSloView = hasAdminPermission($adminRbac, 'finance.slo.view');
+
 	// ─── Tab state ────────────────────────────────────────────────────────
 	type Tab = 'analytics' | 'beneficiaries' | 'aml' | 'wallet-audit';
 	let activeTab: Tab = 'analytics';
 
-	const tabs: { id: Tab; label: string }[] = [
-		{ id: 'analytics', label: 'Analytics' },
-		{ id: 'beneficiaries', label: 'Beneficiaries' },
-		{ id: 'aml', label: 'AML' },
-		{ id: 'wallet-audit', label: 'Wallet Audit' },
-	];
+	$: tabs = ([
+		...(canFinanceView ? [{ id: 'analytics' as Tab, label: 'Analytics' }] : []),
+		...(canBeneficiariesView ? [{ id: 'beneficiaries' as Tab, label: 'Beneficiaries' }] : []),
+		...(canAmlView ? [{ id: 'aml' as Tab, label: 'AML' }] : []),
+		...(canWalletAuditView ? [{ id: 'wallet-audit' as Tab, label: 'Wallet Audit' }] : []),
+	]);
 
 	// ─── Analytics state ───────────────────────────────────────────────────
 	const API_URL = import.meta.env.VITE_API_URL;
@@ -86,7 +100,28 @@
 	let walletAuditError = '';
 
 	// ─── Analytics functions ───────────────────────────────────────────────
-	onMount(loadAnalytics);
+	let initialLoaded = false;
+	onMount(() => {
+		if (canFinanceView) {
+			initialLoaded = true;
+			loadAnalytics();
+		} else if (tabs.length > 0) {
+			initialLoaded = true;
+			switchTab(tabs[0].id);
+		} else {
+			analyticsLoading = false;
+		}
+	});
+
+	$: if (!initialLoaded && $adminRbac.loaded && tabs.length > 0) {
+		initialLoaded = true;
+		if (tabs.some((t) => t.id === activeTab)) {
+			if (activeTab === 'analytics') loadAnalytics();
+			else switchTab(activeTab);
+		} else {
+			switchTab(tabs[0].id);
+		}
+	}
 
 	async function loadAnalytics() {
 		analyticsLoading = true;
@@ -234,6 +269,32 @@
 		<p class="mt-1 text-sm text-gray-500">Revenue analytics, beneficiary reviews, AML compliance, and wallet audit.</p>
 	</div>
 
+	<!-- Sub-module navigation filtered by RBAC permissions -->
+	<div class="mb-5 flex flex-wrap items-center gap-2">
+		{#if canFinanceView}
+			<a href="/hq/finance/events" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Top events</a>
+			<a href="/hq/finance/vendors" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Top vendors</a>
+			<a href="/hq/finance/organizers" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Top organizers</a>
+		{/if}
+		{#if canDisputesView}
+			<a href="/hq/finance/disputes" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Disputes</a>
+		{/if}
+		{#if canRefundsView}
+			<a href="/hq/finance/refunds" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Refunds</a>
+		{/if}
+		{#if canTransfersView}
+			<a href="/hq/finance/transfers" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Transfers</a>
+		{/if}
+		{#if canReconView}
+			<a href="/hq/reconciliation" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Reconciliation</a>
+			<a href="/hq/recon-backfill" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Recon Backfill</a>
+		{/if}
+		{#if canSloView}
+			<a href="/hq/slo" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">SLO</a>
+			<a href="/hq/alerts" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Ops Alerts</a>
+		{/if}
+	</div>
+
 	<!-- Tabs -->
 	<div class="mb-6">
 		<nav class="flex gap-1 border-b border-gray-200">
@@ -247,20 +308,7 @@
 	</div>
 
 	<!-- ═══ ANALYTICS TAB ═══ -->
-	{#if activeTab === 'analytics'}
-		<div class="flex flex-wrap items-center justify-end gap-2 mb-4">
-			<a href="/hq/finance/events" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Top events</a>
-			<a href="/hq/finance/vendors" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Top vendors</a>
-			<a href="/hq/finance/organizers" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Top organizers</a>
-			<a href="/hq/finance/disputes" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Disputes</a>
-			<!-- FE-P5-07 — refunds were previously visible only as the aggregate
-			     `refundRate` figure above, with no way to inspect individual refunds
-			     or spot ones that FAILED at the gateway. -->
-			<a href="/hq/finance/refunds" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Refunds</a>
-			<!-- Admin-assisted wallet → bank transfers, for users who cannot
-			     complete a withdrawal themselves. OTP-gated and super-admin only. -->
-			<a href="/hq/finance/transfers" class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">Transfers</a>
-		</div>
+	{#if activeTab === 'analytics' && canFinanceView}
 
 		<!-- Filters -->
 		<div class="flex flex-wrap items-end gap-3 rounded-xl border bg-white p-4 text-xs">
@@ -274,9 +322,11 @@
 			</label>
 			<label class="ml-2 flex items-center gap-2"><input type="checkbox" bind:checked={comparePrevYear} /><span class="text-gray-600">Compare previous year</span></label>
 			<button on:click={loadAnalytics} class="ml-auto rounded-md bg-gray-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-gray-800">Apply</button>
-			<button on:click={handleExport} disabled={exporting} class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
-				<Icon icon="mdi:download" class="inline" /> {exporting ? 'Exporting…' : 'Export CSV'}
-			</button>
+			{#if canFinanceExport}
+				<button on:click={handleExport} disabled={exporting} class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+					<Icon icon="mdi:download" class="inline" /> {exporting ? 'Exporting…' : 'Export CSV'}
+				</button>
+			{/if}
 		</div>
 
 		{#if analyticsError}<p class="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-600">{analyticsError}</p>{/if}
@@ -368,10 +418,12 @@
 								</dl>
 								{#if i.flagReason}<p class="mt-2 rounded-md bg-amber-50 p-2 text-xs text-amber-700">Flag: {i.flagReason}</p>{/if}
 							</div>
-							<div class="flex items-center gap-2">
-								<button on:click={() => approveBeneficiary(i.id)} disabled={beneficiaryProcessing === i.id} class="rounded-md bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50">Approve</button>
-								<button on:click={() => rejectBeneficiary(i.id)} disabled={beneficiaryProcessing === i.id} class="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50">Reject</button>
-							</div>
+							{#if canBeneficiariesManage}
+								<div class="flex items-center gap-2">
+									<button on:click={() => approveBeneficiary(i.id)} disabled={beneficiaryProcessing === i.id} class="rounded-md bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50">Approve</button>
+									<button on:click={() => rejectBeneficiary(i.id)} disabled={beneficiaryProcessing === i.id} class="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50">Reject</button>
+								</div>
+							{/if}
 						</div>
 					</div>
 				{/each}
@@ -401,10 +453,12 @@
 									<p class="text-xs text-gray-500">{r.threshold.replace(/_/g, ' ').toLowerCase()} — {formatMoney(r.amountKobo, r.currency)}</p>
 									<p class="mt-1 text-xs text-gray-400">Opened {new Date(r.openedAt).toLocaleString()}</p>
 								</div>
-								<div class="flex items-center gap-2">
-									<button on:click={() => approveReview(r.id)} disabled={amlProcessing === r.id} class="rounded-md bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50">Approve</button>
-									<button on:click={() => rejectReview(r.id)} disabled={amlProcessing === r.id} class="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50">Reject</button>
-								</div>
+								{#if canAmlManage}
+									<div class="flex items-center gap-2">
+										<button on:click={() => approveReview(r.id)} disabled={amlProcessing === r.id} class="rounded-md bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50">Approve</button>
+										<button on:click={() => rejectReview(r.id)} disabled={amlProcessing === r.id} class="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50">Reject</button>
+									</div>
+								{/if}
 							</div>
 						</div>
 					{/each}
@@ -425,7 +479,9 @@
 								</div>
 								<div class="flex items-center gap-2">
 									<span class="rounded-full px-2 py-0.5 text-[10px] font-medium {severityColor(a.severity)}">{a.severity}</span>
-									<button on:click={() => clearAmlAlert(a.id)} disabled={amlProcessing === a.id} class="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50">Clear</button>
+									{#if canAmlManage}
+										<button on:click={() => clearAmlAlert(a.id)} disabled={amlProcessing === a.id} class="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50">Clear</button>
+									{/if}
 								</div>
 							</div>
 						</div>

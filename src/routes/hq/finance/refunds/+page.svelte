@@ -22,8 +22,11 @@
 	} from '$lib/services/adminRefund.services';
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
 	import { formatMoney } from '$lib/utils/money';
+	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
+
+	$: canExportRefunds = hasAdminPermission($adminRbac, 'finance.refunds.export');
 
 	let refunds: AdminRefund[] = [];
 	let totals: AdminRefundTotals = {
@@ -175,14 +178,16 @@
 				Rondwell is the merchant of record, so each of these is money leaving our balance.
 			</p>
 		</div>
-		<button
-			on:click={handleExport}
-			disabled={exporting}
-			class="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-		>
-			<Icon icon="mdi:download-outline" />
-			{exporting ? 'Exporting…' : 'Export CSV'}
-		</button>
+		{#if canExportRefunds}
+			<button
+				on:click={handleExport}
+				disabled={exporting}
+				class="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+			>
+				<Icon icon="mdi:download-outline" />
+				{exporting ? 'Exporting…' : 'Export CSV'}
+			</button>
+		{/if}
 	</div>
 
 	<!--

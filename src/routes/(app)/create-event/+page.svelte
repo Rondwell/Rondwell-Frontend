@@ -164,6 +164,7 @@
 	let memoriesEnabled = false;
 	let promoterEnabled = false;
 	let budgetEnabled = false;
+	let communityEnabled = false;
 	// The custom event link is set after creation from the event's Settings page
 	// (see events/[id]/settings). New events get an auto-generated slug.
 
@@ -664,10 +665,20 @@
 					estimatedTotalKobo: roughBudget !== null ? majorToKobo(roughBudget) : undefined,
 				},
 				promoter: { enabled: promoterEnabled },
+				communityEnabled,
 			};
 
 			const result = await createEvent(payload);
 			const eventId = result.eventId;
+
+			if (communityEnabled) {
+				try {
+					const { enableEventCommunity } = await import('$lib/services/event.services');
+					await enableEventCommunity(eventId);
+				} catch (e) {
+					console.warn('Failed to enable event community:', e);
+				}
+			}
 
 			// Upload the chosen event image (display picture) now that we have an
 			// eventId. Preset gallery picks (string paths) are skipped.
@@ -1008,6 +1019,7 @@
 						bind:memoriesEnabled
 						bind:promoterEnabled
 						bind:budgetEnabled
+						bind:communityEnabled
 					/>
 				</div>
 			</div>
@@ -1897,6 +1909,7 @@
 						bind:memoriesEnabled
 						bind:promoterEnabled
 						bind:budgetEnabled
+						bind:communityEnabled
 					/>
 				</div>
 			</div>

@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { getAdminCollections, verifyCollection } from '$lib/services/admin.services';
+	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import { onMount } from 'svelte';
 
+	$: canVerifyCollection = hasAdminPermission($adminRbac, 'collections.verify');
 	let activeTab: 'list' | 'approvals' = 'list';
 
 	// Collections List
@@ -305,7 +307,7 @@
 				</div>
 			</div>
 
-			{#if selectedRequest.approvalStatus === 'PENDING'}
+			{#if selectedRequest.approvalStatus === 'PENDING' && canVerifyCollection}
 				<div class="mt-6 flex gap-3">
 					<button on:click={() => handleVerify(selectedRequest._id, 'REJECTED')} disabled={reviewUpdating}
 						class="flex-1 rounded-lg border border-gray-200 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50">

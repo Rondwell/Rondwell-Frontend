@@ -328,6 +328,8 @@
 	let promoterAutoApprove = false;
 	let promoterTerms = '';
 
+	let communityEnabled = false;
+
 	let celebrationSeeded = false;
 	let celebrationSaving = false;
 
@@ -360,14 +362,19 @@
 		promoterAutoApprove = pr.autoApprove === true;
 		promoterTerms = pr.terms ?? '';
 
+		communityEnabled = rawEvent.communityEnabled === true;
+
 		celebrationSeeded = true;
 	}
 
 	async function saveCelebrationSettings() {
 		celebrationSaving = true;
 		try {
-			const { updateEvent } = await import('$lib/services/event.services');
+			const previousCommunity = rawEvent?.communityEnabled === true;
+			const { updateEvent, enableEventCommunity } = await import('$lib/services/event.services');
+			const { setCommunityEnabled } = await import('$lib/services/community.services');
 			await updateEvent(eventId!, {
+				communityEnabled,
 				ageRestriction: {
 					enabled: ageEnabled,
 					minimumAge: Math.max(13, Math.min(99, Math.round(ageMinimum || 18))),
@@ -398,7 +405,13 @@
 					autoApprove: promoterAutoApprove,
 					terms: promoterTerms.slice(0, 1000),
 				},
-			} as any);
+			});
+			if (communityEnabled) {
+				await enableEventCommunity(eventId!).catch(() => {});
+				await setCommunityEnabled(eventId!, true);
+			} else if (previousCommunity) {
+				await setCommunityEnabled(eventId!, false);
+			}
 			// `updateEvent` already calls invalidateEventCache; re-seed so the
 			// next render reflects whatever the server normalised.
 			celebrationSeeded = false;
@@ -987,6 +1000,28 @@
 						</div>
 					</div>
 				{/if}
+			</div>
+
+			<!-- Event community -->
+			<div class="rounded-xl border border-gray-200 bg-white p-4">
+				<div class="flex items-start justify-between gap-4">
+					<div>
+						<p class="text-sm font-medium text-gray-900">Event community</p>
+						<p class="mt-0.5 text-xs text-gray-500">
+							Give attendees discussion rooms, polls, and live chat on the event page. Configure rooms and permissions in the
+							<a href="/events/{eventId}/planning?tab=community" class="font-medium text-pink-600 hover:underline">Planning → Community</a> tab.
+						</p>
+					</div>
+					<button
+						type="button"
+						on:click={() => (communityEnabled = !communityEnabled)}
+						aria-pressed={communityEnabled}
+						aria-label="Toggle event community"
+						class="relative mt-0.5 h-6 w-11 flex-shrink-0 rounded-full transition-colors {communityEnabled ? 'bg-pink-600' : 'bg-gray-300'}"
+					>
+						<span class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform {communityEnabled ? 'translate-x-5' : ''}"></span>
+					</button>
+				</div>
 			</div>
 		</div>
 

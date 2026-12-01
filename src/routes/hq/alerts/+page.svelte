@@ -4,8 +4,11 @@
 <script lang="ts">
 	import { acknowledgeAlert, listOpsAlerts, type OpsAlert } from '$lib/services/slo.services';
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
+	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
+
+	$: canManageAlerts = hasAdminPermission($adminRbac, 'finance.alerts.manage');
 
 	let alerts: OpsAlert[] = [];
 	let loading = true;
@@ -154,7 +157,7 @@
 								<span class="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-medium text-blue-700">
 									Acked {fmtDate(a.acknowledgedAt)}
 								</span>
-							{:else}
+							{:else if canManageAlerts}
 								<button
 									on:click={() => ack(a)}
 									disabled={acking === a.id}

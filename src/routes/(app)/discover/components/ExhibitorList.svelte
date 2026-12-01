@@ -120,13 +120,13 @@
 			{/if}
 		</div>
 	{:else}
-		<div class="mb-8 grid grid-cols-1 gap-5 py-5 lg:grid-cols-2">
+		<div class="mb-8 grid grid-cols-1 gap-3.5 py-4 sm:gap-5 sm:py-5 lg:grid-cols-2">
 			{#each displayExhibitors as exhibitor (exhibitor._id)}
 				<!-- Opens in a new tab, matching the behaviour of the event cards. -->
 				<a href={exhibitor.href} target="_blank" rel="noopener noreferrer"
-					class="group flex gap-4 overflow-hidden rounded-[22px] border border-black/8 bg-white/88 p-4 sm:p-5 no-underline shadow-[0_1px_3px_rgba(19,21,23,0.04)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-black/15 hover:shadow-[0_12px_30px_-10px_rgba(19,21,23,0.12)]">
+					class="group flex items-center gap-3.5 overflow-hidden rounded-[22px] border border-black/8 bg-white/88 p-4 no-underline shadow-[0_1px_3px_rgba(19,21,23,0.04)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-black/15 hover:shadow-[0_12px_30px_-10px_rgba(19,21,23,0.12)] active:scale-[0.99] sm:items-start sm:gap-4 sm:p-5">
 					<!-- Logo -->
-					<div class="h-16 w-16 flex-shrink-0 overflow-hidden rounded-2xl bg-black/5 ring-1 ring-black/6">
+					<div class="h-14 w-14 flex-shrink-0 overflow-hidden rounded-2xl bg-black/5 ring-1 ring-black/6 sm:h-16 sm:w-16">
 						{#if exhibitor.logoUrl || exhibitor.profilePictureUrl}
 							<img src={exhibitor.logoUrl || exhibitor.profilePictureUrl} alt={exhibitor.companyName || exhibitor.name}
 								class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]" />
@@ -139,7 +139,7 @@
 					<!-- Info -->
 					<div class="min-w-0 flex-1">
 						<div class="flex items-start justify-between gap-2">
-							<h3 class="text-sm font-bold tracking-tight text-[#17161E] transition-colors group-hover:text-[#0284C7] sm:text-base">{exhibitor.companyName || exhibitor.name}</h3>
+							<h3 class="truncate text-sm font-bold tracking-tight text-[#17161E] transition-colors group-hover:text-[#0284C7] sm:text-base">{exhibitor.companyName || exhibitor.name}</h3>
 						</div>
 						<div class="mt-1 flex flex-wrap items-center gap-1.5">
 							<span class="rounded-full bg-[#0EA5E9]/10 px-2 py-0.5 text-[10px] font-semibold text-[#0284C7]">Exhibitor</span>
@@ -157,6 +157,7 @@
 							</p>
 						{/if}
 					</div>
+					<Icon icon="solar:alt-arrow-right-linear" class="h-4 w-4 shrink-0 text-[#9A99A4] sm:hidden" />
 				</a>
 			{/each}
 		</div>
@@ -165,17 +166,23 @@
 			<div class="flex items-center justify-center gap-3 pb-8">
 				<button
 					type="button"
-					class="rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] transition {currentPage <= 1 ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'}"
+					class="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] shadow-xs transition active:scale-95 {currentPage <= 1 ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'}"
 					disabled={currentPage <= 1}
 					on:click={() => goToPage(currentPage - 1)}
-				>Previous</button>
-				<span class="text-xs font-semibold text-[#6B6878]">Page {pagination.currentPage} of {pagination.totalPages}</span>
+				>
+					<Icon icon="solar:alt-arrow-left-linear" class="h-3.5 w-3.5" />
+					<span>Previous</span>
+				</button>
+				<span class="text-xs font-semibold text-[#6B6878] tabular-nums">Page {pagination.currentPage} of {pagination.totalPages}</span>
 				<button
 					type="button"
-					class="rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] transition {currentPage >= pagination.totalPages ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'}"
+					class="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] shadow-xs transition active:scale-95 {currentPage >= pagination.totalPages ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'}"
 					disabled={currentPage >= pagination.totalPages}
 					on:click={() => goToPage(currentPage + 1)}
-				>Next</button>
+				>
+					<span>Next</span>
+					<Icon icon="solar:alt-arrow-right-linear" class="h-3.5 w-3.5" />
+				</button>
 			</div>
 		{/if}
 	{/if}

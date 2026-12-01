@@ -115,4 +115,11 @@
 		font-weight: 700;
 		color: #fff;
 	}
+
+	@media (max-width: 639px) {
+		.filter-chip {
+			min-height: 38px;
+			padding: 0.48rem 0.78rem;
+		}
+	}
 </style>

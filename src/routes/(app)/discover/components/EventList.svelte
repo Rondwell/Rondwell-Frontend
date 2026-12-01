@@ -140,23 +140,23 @@
 
 <section class="relative w-full max-w-6xl">
 	<!-- Controls Header: Heading + Count + Sort + View Mode Switcher -->
-	<div class="flex flex-wrap items-center justify-between gap-3">
-		<div class="flex items-baseline gap-2.5">
-			<h2 class="text-xl font-bold tracking-tight text-[#17161E] sm:text-2xl">{heading}</h2>
+	<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+		<div class="flex flex-wrap items-center gap-2">
+			<h2 class="text-lg font-bold tracking-tight text-[#17161E] sm:text-2xl">{heading}</h2>
 			{#if !loading && !failed}
-				<span class="rounded-full bg-black/5 px-2.5 py-0.5 text-xs font-semibold text-[#6B6878]">
+				<span class="shrink-0 rounded-full bg-black/5 px-2.5 py-0.5 text-xs font-semibold text-[#6B6878]">
 					{totalLabel}
 				</span>
 			{/if}
 		</div>
 
-		<div class="flex items-center gap-2">
+		<div class="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
 			<!-- Sort Pills -->
 			<div class="inline-flex items-center rounded-full border border-black/10 bg-white/90 p-0.5 text-xs shadow-xs">
 				<button
 					type="button"
 					on:click={() => (sortOrder = 'upcoming')}
-					class={`rounded-full px-3 py-1 font-semibold transition ${
+					class={`min-h-[34px] rounded-full px-3.5 py-1.5 font-semibold transition sm:min-h-0 sm:px-3 sm:py-1 ${
 						sortOrder === 'upcoming' ? 'bg-[#17161E] text-white' : 'text-[#555362] hover:text-[#17161E]'
 					}`}
 				>
@@ -165,7 +165,7 @@
 				<button
 					type="button"
 					on:click={() => (sortOrder = 'newest')}
-					class={`rounded-full px-3 py-1 font-semibold transition ${
+					class={`min-h-[34px] rounded-full px-3.5 py-1.5 font-semibold transition sm:min-h-0 sm:px-3 sm:py-1 ${
 						sortOrder === 'newest' ? 'bg-[#17161E] text-white' : 'text-[#555362] hover:text-[#17161E]'
 					}`}
 				>
@@ -180,7 +180,7 @@
 					aria-label="Ticket gallery view"
 					title="Ticket Gallery"
 					on:click={() => (viewMode = 'ticket')}
-					class={`flex h-7 w-8 items-center justify-center rounded-full transition ${
+					class={`flex h-[34px] w-9 items-center justify-center rounded-full transition sm:h-7 sm:w-8 ${
 						viewMode === 'ticket' ? 'bg-[#AB46DD] text-white' : 'text-[#6B6878] hover:text-[#17161E]'
 					}`}
 				>
@@ -191,7 +191,7 @@
 					aria-label="Compact horizontal stub view"
 					title="Compact Stubs"
 					on:click={() => (viewMode = 'landscape')}
-					class={`flex h-7 w-8 items-center justify-center rounded-full transition ${
+					class={`flex h-[34px] w-9 items-center justify-center rounded-full transition sm:h-7 sm:w-8 ${
 						viewMode === 'landscape' ? 'bg-[#AB46DD] text-white' : 'text-[#6B6878] hover:text-[#17161E]'
 					}`}
 				>
@@ -275,26 +275,28 @@
 				<div class="flex items-center justify-center gap-3 pb-8">
 					<button
 						type="button"
-						class={`rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] transition ${
+						class={`inline-flex min-h-[40px] items-center gap-1 rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] shadow-xs transition active:scale-95 ${
 							currentPage <= 1 ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'
 						}`}
 						disabled={currentPage <= 1}
 						on:click={() => goToPage(currentPage - 1)}
 					>
-						Previous
+						<Icon icon="solar:alt-arrow-left-linear" class="h-3.5 w-3.5" />
+						<span>Previous</span>
 					</button>
-					<span class="text-xs font-semibold text-[#6B6878]">
+					<span class="text-xs font-semibold text-[#6B6878] tabular-nums">
 						Page {pagination.page} of {pagination.totalPages}
 					</span>
 					<button
 						type="button"
-						class={`rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] transition ${
+						class={`inline-flex min-h-[40px] items-center gap-1 rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] shadow-xs transition active:scale-95 ${
 							currentPage >= pagination.totalPages ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'
 						}`}
 						disabled={currentPage >= pagination.totalPages}
 						on:click={() => goToPage(currentPage + 1)}
 					>
-						Next
+						<span>Next</span>
+						<Icon icon="solar:alt-arrow-right-linear" class="h-3.5 w-3.5" />
 					</button>
 				</div>
 			{/if}

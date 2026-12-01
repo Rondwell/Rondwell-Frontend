@@ -122,16 +122,16 @@
 		</div>
 	</div>
 
-	<!-- GAP 8 — category chips. "Planning & Coordination" leads. -->
-	<div class="mb-4 flex flex-wrap gap-2">
+	<!-- GAP 8 — category chips. "Planning & Coordination" leads; horizontal rail on mobile. -->
+	<div class="no-scrollbar -mx-3.5 mb-4 flex items-center gap-2 overflow-x-auto px-3.5 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
 		{#each QUICK_CATEGORIES as cat}
 			<button
 				type="button"
 				aria-pressed={businessType === cat.value}
 				on:click={() => toggleCategory(cat.value)}
-				class="rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all {businessType === cat.value
+				class="min-h-[36px] shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all active:scale-95 {businessType === cat.value
 					? 'bg-[#17161E] text-white shadow-xs'
-					: 'border border-black/8 bg-white/80 text-[#555362] backdrop-blur-sm hover:bg-white hover:text-[#17161E]'}"
+					: 'border border-black/8 bg-white/85 text-[#555362] backdrop-blur-sm hover:bg-white hover:text-[#17161E]'}"
 			>
 				{cat.label}
 			</button>
@@ -140,7 +140,7 @@
 			<button
 				type="button"
 				on:click={() => (businessType = '')}
-				class="rounded-full border border-black/10 bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#6B6878] transition hover:text-[#17161E]"
+				class="min-h-[36px] shrink-0 rounded-full border border-black/10 bg-white/85 px-3 py-1.5 text-xs font-semibold text-[#6B6878] transition hover:text-[#17161E]"
 			>
 				Clear
 			</button>
@@ -193,18 +193,34 @@
 			<div class="flex items-center justify-center gap-3 pb-8">
 				<button
 					type="button"
-					class="rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] transition {currentPage <= 1 ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'}"
+					class="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] shadow-xs transition active:scale-95 {currentPage <= 1 ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'}"
 					disabled={currentPage <= 1}
 					on:click={() => goToPage(currentPage - 1)}
-				>Previous</button>
-				<span class="text-xs font-semibold text-[#6B6878]">Page {pagination.page} of {pagination.totalPages}</span>
+				>
+					<Icon icon="solar:alt-arrow-left-linear" class="h-3.5 w-3.5" />
+					<span>Previous</span>
+				</button>
+				<span class="text-xs font-semibold text-[#6B6878] tabular-nums">Page {pagination.page} of {pagination.totalPages}</span>
 				<button
 					type="button"
-					class="rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] transition {currentPage >= pagination.totalPages ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'}"
+					class="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] shadow-xs transition active:scale-95 {currentPage >= pagination.totalPages ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'}"
 					disabled={currentPage >= pagination.totalPages}
 					on:click={() => goToPage(currentPage + 1)}
-				>Next</button>
+				>
+					<span>Next</span>
+					<Icon icon="solar:alt-arrow-right-linear" class="h-3.5 w-3.5" />
+				</button>
 			</div>
 		{/if}
 	{/if}
 </section>
+
+<style>
+	.no-scrollbar {
+		-ms-overflow-style: none;
+		scrollbar-width: none;
+	}
+	.no-scrollbar::-webkit-scrollbar {
+		display: none;
+	}
+</style>

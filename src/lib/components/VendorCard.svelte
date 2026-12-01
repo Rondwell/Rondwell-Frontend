@@ -61,7 +61,7 @@
 				Vendor
 			</span>
 			{#if vendor.businessType}
-				<span class="rounded-full bg-[#7C3AED]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#7C3AED]">
+				<span class="hidden rounded-full bg-[#7C3AED]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#7C3AED] sm:inline-block">
 					{vendor.businessType}
 				</span>
 			{/if}
@@ -75,7 +75,7 @@
 	</div>
 
 	<!-- Vendor Image -->
-	<div class="h-[132px] w-[104px] flex-shrink-0 overflow-hidden rounded-2xl bg-black/5 ring-1 ring-black/6 sm:h-[156px] sm:w-[124px] md:h-[164px] md:w-[132px]">
+	<div class="h-[116px] w-[96px] flex-shrink-0 overflow-hidden rounded-2xl bg-black/5 ring-1 ring-black/6 sm:h-[156px] sm:w-[124px] md:h-[164px] md:w-[132px]">
 		<img
 			src={vendor.coverImageUrl || vendor.logoUrl || '/events.png'}
 			alt={vendor.businessName}

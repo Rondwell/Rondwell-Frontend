@@ -123,32 +123,37 @@
 			{/if}
 		</div>
 	{:else}
-		<div class="mb-8 grid grid-cols-1 gap-5 py-5 sm:grid-cols-2 lg:grid-cols-3">
+		<div class="mb-8 grid grid-cols-1 gap-3.5 py-4 sm:grid-cols-2 sm:gap-5 sm:py-5 lg:grid-cols-3">
 			{#each displaySpeakers as speaker (speaker._id)}
 				<!-- Opens in a new tab, matching the behaviour of the event cards. -->
 				<a href={speaker.href} target="_blank" rel="noopener noreferrer"
-					class="group flex flex-col items-center overflow-hidden rounded-[22px] border border-black/8 bg-white/88 p-6 text-center no-underline shadow-[0_1px_3px_rgba(19,21,23,0.04)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-black/15 hover:shadow-[0_12px_30px_-10px_rgba(19,21,23,0.12)]">
+					class="group flex flex-row items-center gap-3.5 overflow-hidden rounded-[22px] border border-black/8 bg-white/88 p-4 text-left no-underline shadow-[0_1px_3px_rgba(19,21,23,0.04)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-black/15 hover:shadow-[0_12px_30px_-10px_rgba(19,21,23,0.12)] active:scale-[0.99] sm:flex-col sm:gap-0 sm:p-6 sm:text-center">
 					<!-- Avatar -->
-					<div class="h-20 w-20 overflow-hidden rounded-full bg-black/5 ring-2 ring-white shadow-sm">
+					<div class="h-16 w-16 shrink-0 overflow-hidden rounded-full bg-black/5 ring-2 ring-white shadow-sm sm:h-20 sm:w-20">
 						{#if speaker.profilePhotoUrl || speaker.profilePictureUrl}
 							<img src={speaker.profilePhotoUrl || speaker.profilePictureUrl} alt={speaker.fullName || speaker.name}
 								class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.06]" />
 						{:else}
-							<div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#EC4899]/15 to-[#8B5CF6]/15 text-2xl font-bold text-[#7C3AED]">
+							<div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#EC4899]/15 to-[#8B5CF6]/15 text-xl font-bold text-[#7C3AED] sm:text-2xl">
 								{(speaker.fullName || speaker.name || '?')[0].toUpperCase()}
 							</div>
 						{/if}
 					</div>
-					<h3 class="mt-3.5 text-sm font-bold tracking-tight text-[#17161E] transition-colors group-hover:text-[#7C3AED] sm:text-base">{speaker.fullName || speaker.name}</h3>
-					{#if speaker.title}
-						<p class="mt-0.5 line-clamp-2 text-xs text-[#5F5C6D]">{speaker.title}</p>
-					{/if}
-					{#if speaker.expertise}
-						<span class="mt-2.5 rounded-full bg-[#7C3AED]/10 px-3 py-1 text-[11px] font-semibold text-[#7C3AED]">{speaker.expertise}</span>
-					{/if}
-					{#if speaker.affiliation}
-						<p class="mt-2 text-xs font-medium text-[#6B6878]">{speaker.affiliation}</p>
-					{/if}
+					<div class="min-w-0 flex-1 sm:mt-3.5 sm:w-full">
+						<h3 class="truncate text-sm font-bold tracking-tight text-[#17161E] transition-colors group-hover:text-[#7C3AED] sm:text-base">{speaker.fullName || speaker.name}</h3>
+						{#if speaker.title}
+							<p class="mt-0.5 line-clamp-2 text-xs text-[#5F5C6D]">{speaker.title}</p>
+						{/if}
+						<div class="mt-2 flex flex-wrap items-center gap-1.5 sm:justify-center">
+							{#if speaker.expertise}
+								<span class="rounded-full bg-[#7C3AED]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#7C3AED]">{speaker.expertise}</span>
+							{/if}
+							{#if speaker.affiliation}
+								<span class="truncate text-xs font-medium text-[#6B6878]">{speaker.affiliation}</span>
+							{/if}
+						</div>
+					</div>
+					<Icon icon="solar:alt-arrow-right-linear" class="h-4 w-4 shrink-0 text-[#9A99A4] sm:hidden" />
 				</a>
 			{/each}
 		</div>
@@ -157,17 +162,23 @@
 			<div class="flex items-center justify-center gap-3 pb-8">
 				<button
 					type="button"
-					class="rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] transition {currentPage <= 1 ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'}"
+					class="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] shadow-xs transition active:scale-95 {currentPage <= 1 ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'}"
 					disabled={currentPage <= 1}
 					on:click={() => goToPage(currentPage - 1)}
-				>Previous</button>
-				<span class="text-xs font-semibold text-[#6B6878]">Page {pagination.currentPage} of {pagination.totalPages}</span>
+				>
+					<Icon icon="solar:alt-arrow-left-linear" class="h-3.5 w-3.5" />
+					<span>Previous</span>
+				</button>
+				<span class="text-xs font-semibold text-[#6B6878] tabular-nums">Page {pagination.currentPage} of {pagination.totalPages}</span>
 				<button
 					type="button"
-					class="rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] transition {currentPage >= pagination.totalPages ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'}"
+					class="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] shadow-xs transition active:scale-95 {currentPage >= pagination.totalPages ? 'cursor-not-allowed opacity-40' : 'hover:bg-black/5'}"
 					disabled={currentPage >= pagination.totalPages}
 					on:click={() => goToPage(currentPage + 1)}
-				>Next</button>
+				>
+					<span>Next</span>
+					<Icon icon="solar:alt-arrow-right-linear" class="h-3.5 w-3.5" />
+				</button>
 			</div>
 		{/if}
 	{/if}

@@ -51,6 +51,13 @@
 			href: '/help-center',
 			icon: 'solar:question-circle-bold-duotone',
 			iconBg: 'bg-gradient-to-br from-[#0EA5E9]/15 to-[#2563EB]/15 text-[#2563EB] ring-1 ring-[#2563EB]/15'
+		},
+		{
+			label: 'Developers & API',
+			subtitle: 'REST API v1, Web SDKs & webhooks',
+			href: '/api-docs',
+			icon: 'solar:code-square-bold-duotone',
+			iconBg: 'bg-gradient-to-br from-[#513BE2]/15 to-[#7C3AED]/15 text-[#513BE2] ring-1 ring-[#513BE2]/15'
 		}
 	];
 
@@ -61,9 +68,9 @@
 
 <header
 	use:clickOutside={() => (isOpen = false)}
-	class="sticky top-0 z-40 w-full border-b border-black/8 bg-white/75 px-4 py-3 backdrop-blur-xl transition-all sm:px-6 lg:px-10"
+	class="sticky top-0 z-40 w-full border-b border-black/8 bg-white/80 px-4 py-3 backdrop-blur-xl transition-all sm:px-6 lg:px-10"
 >
-	<nav class="mx-auto flex w-full max-w-7xl items-center justify-between gap-4">
+	<nav class="relative mx-auto flex w-full max-w-7xl items-center justify-between gap-4">
 		<!-- Logo -->
 		<a href="/" class="flex items-center gap-2 no-underline">
 			<img src="/logo.svg" alt="Rondwell Logo" class="h-8 w-auto" />
@@ -152,9 +159,15 @@
 		</div>
 	</nav>
 
-	<!-- Mobile Dropdown Navigation -->
+	<!-- Mobile Dropdown Navigation (Floating Overlay) -->
 	{#if isOpen}
-		<div class="mt-3 rounded-[26px] border border-white/85 bg-white/94 p-3.5 shadow-[0_24px_60px_-12px_rgba(18,15,36,0.22),0_0_0_1px_rgba(18,15,36,0.06)] backdrop-blur-2xl md:hidden">
+		<!-- svelte-ignore a11y-click-events-have-key-events -->
+		<!-- svelte-ignore a11y-no-static-element-interactions -->
+		<div
+			class="fixed inset-0 top-[61px] z-40 bg-black/20 backdrop-blur-[2px] md:hidden"
+			on:click={() => (isOpen = false)}
+		></div>
+		<div class="absolute top-full right-3 left-3 z-50 mt-2 max-h-[calc(100dvh-76px)] overflow-y-auto rounded-[26px] border border-white/85 bg-white/96 p-3.5 shadow-[0_24px_60px_-12px_rgba(18,15,36,0.26),0_0_0_1px_rgba(18,15,36,0.06)] backdrop-blur-2xl md:hidden">
 			<div class="mb-2 flex items-center justify-between px-2">
 				<span class="text-[11px] font-bold tracking-[0.14em] text-[#7A7787] uppercase">Explore Rondwell</span>
 			</div>

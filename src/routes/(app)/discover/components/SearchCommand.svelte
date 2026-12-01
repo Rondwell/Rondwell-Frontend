@@ -787,6 +787,24 @@
 	}
 
 	@media (max-width: 639px) {
+		.search-field {
+			height: 48px;
+			padding: 0 0.85rem;
+		}
+		.search-field input {
+			font-size: 1rem;
+		}
+		.kbd {
+			display: none;
+		}
+		.clear-btn {
+			height: 32px;
+			width: 32px;
+		}
+		.row {
+			min-height: 44px;
+			padding: 0.6rem 0.65rem;
+		}
 		.results-foot {
 			display: none;
 		}

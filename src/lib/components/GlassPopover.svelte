@@ -183,6 +183,15 @@
 </script>
 
 {#if open}
+	{#if isSheet}
+		<!-- svelte-ignore a11y-click-events-have-key-events -->
+		<!-- svelte-ignore a11y-no-static-element-interactions -->
+		<div
+			class="glass-sheet-backdrop"
+			use:portal
+			on:click={() => dispatch('close', null)}
+		></div>
+	{/if}
 	<div
 		class="glass-popover {isSheet ? 'is-sheet' : 'is-anchored'}"
 		style={styleAttr}
@@ -191,7 +200,7 @@
 		transition:pop
 		role="dialog"
 		aria-label={label || undefined}
-		aria-modal="false"
+		aria-modal={isSheet ? 'true' : 'false'}
 	>
 		{#if isSheet}
 			<div class="sheet-grip" aria-hidden="true"></div>
@@ -203,6 +212,15 @@
 {/if}
 
 <style>
+	.glass-sheet-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 999;
+		background: rgba(15, 14, 23, 0.36);
+		-webkit-backdrop-filter: blur(2px);
+		backdrop-filter: blur(2px);
+	}
+
 	.glass-popover {
 		position: fixed;
 		z-index: 1000;
@@ -213,7 +231,7 @@
 		bottom: 0;
 		left: 0;
 		width: auto;
-		padding: 0 0.5rem 0.5rem;
+		padding: 0 0.5rem max(0.5rem, env(safe-area-inset-bottom));
 	}
 
 	.glass-panel {

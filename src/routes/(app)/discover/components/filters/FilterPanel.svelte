@@ -26,9 +26,9 @@
 	let searchInput: HTMLInputElement | null = null;
 
 	onMount(() => {
-		if (searchable && autofocus) {
-			// Delay a frame so the popover has been positioned first — focusing
-			// earlier makes mobile browsers scroll the page.
+		if (searchable && autofocus && typeof window !== 'undefined' && window.innerWidth >= 640) {
+			// Delay a frame so the popover has been positioned first — only autofocus
+			// on desktop/tablet so mobile bottom sheets show options before opening keyboard.
 			requestAnimationFrame(() => searchInput?.focus());
 		}
 	});
@@ -251,6 +251,19 @@
 		}
 		50% {
 			opacity: 0.5;
+		}
+	}
+	@media (max-width: 639px) {
+		.panel-search {
+			height: 42px;
+		}
+		.panel-search input {
+			font-size: 1rem;
+		}
+		.done {
+			border-radius: 12px;
+			padding: 0.5rem 1.1rem;
+			font-size: 0.8125rem;
 		}
 	}
 </style>

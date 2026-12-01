@@ -178,7 +178,7 @@
 		>
 			<!-- Framed Art Thumbnail or Procedural Emblemed Tile -->
 			<div
-				class="relative h-[78px] w-[78px] shrink-0 overflow-hidden rounded-[14px] border sm:h-[88px] sm:w-[88px]"
+				class="relative h-[72px] w-[72px] shrink-0 overflow-hidden rounded-[14px] border sm:h-[88px] sm:w-[88px]"
 				style={`border-color: ${design.borderColor}; background: ${design.stubBg};`}
 			>
 				{#if design.imageUrl && !imageFailed}
@@ -251,18 +251,18 @@
 				</h3>
 
 				<div
-					class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
+					class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs"
 					style={`color: ${design.inkMuted};`}
 				>
-					<span class="inline-flex items-center gap-1 font-medium" title={smartLocation.full}>
+					<span class="inline-flex min-w-0 max-w-full items-center gap-1 font-medium" title={smartLocation.full}>
 						<Icon
 							icon={smartLocation.isVirtual ? 'solar:videocamera-bold-duotone' : 'solar:map-point-bold-duotone'}
 							class="h-3.5 w-3.5 shrink-0"
 						/>
-						<span>{smartLocation.short}</span>
+						<span class="truncate">{smartLocation.short}</span>
 					</span>
 
-					<span class="inline-flex items-center gap-1">
+					<span class="inline-flex shrink-0 items-center gap-1">
 						<Icon icon="solar:clock-circle-linear" class="h-3.5 w-3.5 shrink-0" />
 						<span>{stubDates.timeShort}</span>
 					</span>
@@ -294,7 +294,7 @@
 
 		<!-- Right Ticket Stub -->
 		<div
-			class="flex w-[86px] shrink-0 flex-col items-center justify-between rounded-r-[18px] border border-l-0 px-2 py-3 text-center sm:w-[98px]"
+			class="flex w-[78px] shrink-0 flex-col items-center justify-between rounded-r-[18px] border border-l-0 px-2 py-3 text-center sm:w-[98px]"
 			style={`background-color: ${design.stubBg}; border-color: ${design.borderColor}; color: ${design.inkPrimary};`}
 		>
 			<div class="leading-none">
@@ -532,7 +532,7 @@
 						</h3>
 
 						<div class="mt-2.5 flex items-center justify-between border-t pt-2.5 text-[11px]" style={`border-color: ${design.borderColor}; color: ${design.inkMuted};`}>
-							<span class="truncate max-w-[140px]">{organizerLabel}</span>
+							<span class="max-w-[190px] truncate sm:max-w-[140px]">{organizerLabel}</span>
 							<span class="font-mono text-[10px] font-semibold">{design.codeLabel}</span>
 						</div>
 					</div>
@@ -686,7 +686,7 @@
 						{design.priceBadge}
 					</span>
 					{#if attendeeCount > 0}
-						<span class="hidden sm:inline text-[10px]">
+						<span class="text-[10px]">
 							{attendeeCount}+ going
 						</span>
 					{/if}

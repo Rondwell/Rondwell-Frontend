@@ -11,11 +11,9 @@
 		type DiscoverStats
 	} from '$lib/services/discover.services';
 	import {
-		DISCOVER_TABS,
 		discoverFilters,
 		discoverTab,
 		eventQueryParams,
-		setTab,
 		toggleCategory,
 		toggleEventType,
 		type DiscoverTab
@@ -154,7 +152,7 @@
 	$: topCategories = facets.categories.slice(0, 8);
 </script>
 
-<section class="relative overflow-hidden rounded-[28px] border border-[#AB46DD]/15 bg-gradient-to-br from-[#EFEAFC] via-[#F9F5FE] to-[#FDF2F8] p-5 shadow-[0_18px_48px_rgba(49,33,94,0.06)] sm:p-7">
+<section class="relative overflow-hidden rounded-[24px] border border-[#AB46DD]/15 bg-gradient-to-br from-[#EFEAFC] via-[#F9F5FE] to-[#FDF2F8] p-4 shadow-[0_18px_48px_rgba(49,33,94,0.06)] sm:rounded-[28px] sm:p-7">
 	<!-- Lightweight SVG Geometric Glow Backdrop -->
 	<div
 		class="pointer-events-none absolute -top-24 -right-16 h-64 w-64 rounded-full opacity-45 blur-3xl"
@@ -165,20 +163,20 @@
 		style="background: radial-gradient(circle, rgba(219,62,108,0.28), transparent 70%);"
 	></div>
 
-	<div class="relative z-10 flex flex-col gap-5">
+	<div class="relative z-10 flex flex-col gap-3.5 sm:gap-5">
 		<!-- Top Row: Eyebrow + Stats Chips -->
-		<div class="flex flex-wrap items-center justify-between gap-3">
-			<span class="inline-flex items-center gap-2 rounded-full border border-[#AB46DD]/20 bg-white/85 px-3 py-1 text-[11px] font-semibold tracking-[0.14em] text-[#6B21A8] uppercase backdrop-blur-sm">
+		<div class="flex items-center justify-between gap-2">
+			<span class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#AB46DD]/20 bg-white/85 px-2.5 py-1 text-[10px] font-semibold tracking-[0.12em] text-[#6B21A8] uppercase backdrop-blur-sm sm:gap-2 sm:px-3 sm:text-[11px] sm:tracking-[0.14em]">
 				<span class="h-1.5 w-1.5 rounded-full bg-[#DB3E6C]"></span>
 				{currentCopy.eyebrow}
 			</span>
 
-			<div class="flex items-center gap-2">
-				<div class="inline-flex items-center gap-1.5 rounded-full border border-black/8 bg-white/80 px-3 py-1 text-xs font-semibold text-[#17161E] backdrop-blur-sm">
+			<div class="flex items-center gap-1.5 sm:gap-2">
+				<div class="inline-flex items-center gap-1.5 rounded-full border border-black/8 bg-white/85 px-2.5 py-1 text-[11px] font-semibold text-[#17161E] backdrop-blur-sm sm:px-3 sm:text-xs">
 					<span class="font-bold text-[#AB46DD]">{primaryMetric.count}</span>
 					<span class="text-[#5F5C6D]">{primaryMetric.label}</span>
 				</div>
-				<div class="inline-flex items-center gap-1.5 rounded-full border border-black/8 bg-white/80 px-3 py-1 text-xs font-semibold text-[#17161E] backdrop-blur-sm">
+				<div class="hidden items-center gap-1.5 rounded-full border border-black/8 bg-white/85 px-2.5 py-1 text-[11px] font-semibold text-[#17161E] backdrop-blur-sm min-[420px]:inline-flex sm:px-3 sm:text-xs">
 					<span class="font-bold text-[#DB3E6C]">{secondaryMetric.count}</span>
 					<span class="text-[#5F5C6D]">{secondaryMetric.label}</span>
 				</div>
@@ -187,40 +185,23 @@
 
 		<!-- Headline -->
 		<div class="max-w-2xl">
-			<h1 class="text-2xl leading-[1.12] font-bold tracking-tight text-[#17161E] sm:text-4xl">
+			<h1 class="text-[22px] leading-[1.14] font-bold tracking-tight text-[#17161E] sm:text-4xl">
 				{currentCopy.title}
 			</h1>
-			<p class="mt-2 text-sm leading-relaxed text-[#52505D] sm:text-base">
+			<p class="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-[#52505D] sm:mt-2 sm:line-clamp-none sm:text-base">
 				{currentCopy.subtitle}
 			</p>
-		</div>
-
-		<!-- Mobile Tab Switcher (Hidden on Desktop where DiscoverSidebar handles tabs) -->
-		<div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1 md:hidden">
-			{#each DISCOVER_TABS as tab}
-				{@const active = $discoverTab === tab}
-				<button
-					type="button"
-					on:click={() => setTab(tab as DiscoverTab)}
-					class={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition ${
-						active
-							? 'border-[#17161E] bg-[#17161E] text-white shadow-xs'
-							: 'border-black/10 bg-white/85 text-[#3F3D4A]'
-					}`}
-				>
-					<Icon icon={TAB_ICONS[tab]} class="h-3.5 w-3.5" />
-					<span>{tab}</span>
-				</button>
-			{/each}
 		</div>
 
 		<!-- Global Command Search Bar -->
 		<SearchCommand activeTab={$discoverTab} placeholder={currentCopy.placeholder} {trending} />
 
-		<!-- Quick-Vibe Category Strip + Format Pills + FilterBar (Events Tab) -->
+		<!-- FilterBar + Quick-Vibe Category Strip (Events Tab) -->
 		{#if $discoverTab === 'Events'}
-			<div class="space-y-3">
-				<div class="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
+			<div class="space-y-2.5 sm:space-y-3">
+				<FilterBar {facets} loading={facetsLoading} />
+
+				<div class="no-scrollbar -mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-0.5 sm:mx-0 sm:gap-2 sm:px-0">
 					<!-- Quick Format Toggles -->
 					{#each [
 						{ value: 'PHYSICAL', label: 'In-Person', icon: 'solar:map-point-bold-duotone' },
@@ -231,7 +212,7 @@
 						<button
 							type="button"
 							on:click={() => toggleEventType(fmtChip.value)}
-							class={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+							class={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
 								active
 									? 'border-[#DB3E6C] bg-[#DB3E6C] text-white shadow-xs'
 									: 'border-black/10 bg-white/85 text-[#32303B] hover:bg-white'
@@ -251,7 +232,7 @@
 							<button
 								type="button"
 								on:click={() => toggleCategory(cat.value)}
-								class={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+								class={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
 									active
 										? 'border-[#17161E] bg-[#17161E] text-white shadow-xs'
 										: 'border-black/10 bg-white/85 text-[#32303B] hover:bg-white'
@@ -268,8 +249,6 @@
 						{/each}
 					{/if}
 				</div>
-
-				<FilterBar {facets} loading={facetsLoading} />
 			</div>
 		{/if}
 	</div>

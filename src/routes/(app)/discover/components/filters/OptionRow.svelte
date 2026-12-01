@@ -148,4 +148,15 @@
 		color: #9a99a4;
 		font-variant-numeric: tabular-nums;
 	}
+
+	@media (max-width: 639px) {
+		.option {
+			min-height: 44px;
+			padding: 0.6rem 0.65rem;
+		}
+		.box {
+			height: 19px;
+			width: 19px;
+		}
+	}
 </style>

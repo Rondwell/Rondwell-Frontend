@@ -116,6 +116,12 @@
 		overflow-y: hidden;
 		white-space: nowrap;
 		padding-bottom: 0.15rem;
+		-ms-overflow-style: none;
+		scrollbar-width: none;
+	}
+
+	.pill-row::-webkit-scrollbar {
+		display: none;
 	}
 
 	.clear-pill {
@@ -179,5 +185,20 @@
 	.chip button:hover {
 		background: rgba(166, 103, 228, 0.25);
 		color: #4b2f9c;
+	}
+
+	@media (max-width: 639px) {
+		.pill-row {
+			margin: 0 -1rem;
+			padding: 0 1rem 0.15rem;
+		}
+		.chip {
+			min-height: 28px;
+			padding: 0.22rem 0.4rem 0.22rem 0.6rem;
+		}
+		.chip button {
+			height: 20px;
+			width: 20px;
+		}
 	}
 </style>

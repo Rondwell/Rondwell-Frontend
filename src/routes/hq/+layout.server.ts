@@ -23,8 +23,10 @@ import { HQ_SESSION_COOKIE, verifyAdminToken } from '$lib/server/hqSession';
  * that an unauthenticated request for an admin page never receives a rendered
  * shell.
  */
+const PUBLIC_HQ_PATHS = ['/hq/login', '/hq/accept-invite', '/hq/forgot-password', '/hq/reset-password'];
+
 export const load: LayoutServerLoad = async ({ cookies, url }) => {
-	if (url.pathname === '/hq/login' || url.pathname.startsWith('/hq/login/')) {
+	if (PUBLIC_HQ_PATHS.some((p) => url.pathname === p || url.pathname.startsWith(`${p}/`))) {
 		return { admin: null };
 	}
 

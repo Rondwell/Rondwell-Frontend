@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { adminLogin, setAdminAuth } from '$lib/services/admin.services';
+	import { hydrateAdminRbac } from '$lib/stores/adminRbac.store';
 	import { onDestroy } from 'svelte';
 
 	let email = '';
@@ -33,7 +34,12 @@
 			// cookie that `hq/+layout.server.ts` reads. Navigating before it lands
 			// meant the layout redirected straight back here.
 			await setAdminAuth(token, admin);
-			await goto('/hq');
+			await hydrateAdminRbac(true);
+			if (admin?.mustChangePassword) {
+				await goto('/hq/settings?tab=security&forcePasswordChange=1');
+			} else {
+				await goto('/hq');
+			}
 		} catch (err: any) {
 			errorMsg = err.message || 'Login failed. Please check your credentials.';
 		} finally {
@@ -97,7 +103,12 @@
 
 				<!-- Password -->
 				<div>
-					<label for="admin-password" class="mb-1 block text-sm font-medium">Password</label>
+					<div class="mb-1 flex items-center justify-between">
+						<label for="admin-password" class="block text-sm font-medium">Password</label>
+						<a href="/hq/forgot-password" class="text-xs font-medium text-[#513BE2] hover:underline">
+							Forgot password?
+						</a>
+					</div>
 					<div class="relative">
 						<input
 							id="admin-password"

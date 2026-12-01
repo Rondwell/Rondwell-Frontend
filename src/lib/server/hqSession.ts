@@ -47,8 +47,14 @@ const CACHE_TTL_MS = 10_000;
 
 export interface AdminSessionUser {
 	id: string;
+	name?: string;
 	email?: string;
 	role?: string;
+	roleSlug?: string;
+	roleName?: string;
+	isSuperAdmin?: boolean;
+	permissions?: string[];
+	mustChangePassword?: boolean;
 }
 
 const cache = new Map<string, { admin: AdminSessionUser | null; at: number }>();
@@ -109,7 +115,17 @@ export async function verifyAdminToken(token: string): Promise<AdminSessionUser 
 		const data = await res.json();
 		const raw = data?.data ?? data?.admin ?? data;
 		const admin: AdminSessionUser | null = raw?.id || raw?._id
-			? { id: String(raw.id ?? raw._id), email: raw.email, role: raw.role }
+			? {
+					id: String(raw.id ?? raw._id),
+					name: raw.name,
+					email: raw.email,
+					role: raw.role,
+					roleSlug: raw.roleSlug,
+					roleName: raw.roleName,
+					isSuperAdmin: Boolean(raw.isSuperAdmin || raw.role === 'super_admin'),
+					permissions: Array.isArray(raw.permissions) ? raw.permissions : undefined,
+					mustChangePassword: Boolean(raw.mustChangePassword)
+				}
 			: null;
 
 		cache.set(key, { admin, at: Date.now() });

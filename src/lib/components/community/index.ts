@@ -5,6 +5,7 @@ export { default as StandaloneCommunityCard } from './StandaloneCommunityCard.sv
 export { default as CommunityLiveBadge } from './CommunityLiveBadge.svelte';
 export { default as CommunityPollCard } from './CommunityPollCard.svelte';
 export { default as CommunityPostCard } from './CommunityPostCard.svelte';
+export { default as CommunityRichContent } from './CommunityRichContent.svelte';
 export { default as CommunityRoomChat } from './CommunityRoomChat.svelte';
 export { default as CommunityRoomList } from './CommunityRoomList.svelte';
 export { default as CommunityRoomModal } from './CommunityRoomModal.svelte';

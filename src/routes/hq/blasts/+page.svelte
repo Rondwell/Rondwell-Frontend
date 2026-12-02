@@ -23,11 +23,13 @@
 		sendBlast,
 		sendTestBlast,
 		updateBlast,
+		uploadAdminBlastImage,
 		type AudienceCounts,
 		type BlastAudience,
 		type BlastPayload,
 		type EmailBlast
 	} from '$lib/services/adminBlast.services';
+	import { sanitizeHtml } from '$lib/security/sanitizeHtml';
 	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import Select from '$lib/components/hq/PlanSelect.svelte';
 	// The same date/time pickers the organizer-facing platform uses, so a
@@ -133,6 +135,21 @@
 	let emailEditor: Readable<Editor>;
 	let showLinkInput = false;
 	let linkUrl = '';
+	let showImageUrlInput = false;
+	let imageUrlInput = '';
+	let heroUploading = false;
+	let inlineUploading = false;
+	let isDraggingImage = false;
+	let heroImageInput: HTMLInputElement;
+	let inlineImageInput: HTMLInputElement;
+
+	const ALLOWED_BLAST_IMAGE_TYPES = new Set([
+		'image/jpeg',
+		'image/jpg',
+		'image/png',
+		'image/gif',
+		'image/webp'
+	]);
 
 	$: canCreate = hasAdminPermission($adminRbac, 'blasts.create');
 	$: canSend = hasAdminPermission($adminRbac, 'blasts.send');
@@ -149,14 +166,19 @@
 	$: reach =
 		audience === 'CUSTOM' ? customEmails.length : (counts?.deliverable ?? counts?.withEmail ?? null);
 
+	$: hasUsableBody =
+		htmlContent.replace(/<[^>]*>/g, '').trim().length >= 10 || /<img\b/i.test(htmlContent);
+
 	$: canSubmit =
 		subject.trim().length >= 3 &&
-		htmlContent.replace(/<[^>]*>/g, '').trim().length >= 10 &&
+		hasUsableBody &&
 		(channelEmail || channelInApp) &&
 		(audience !== 'CUSTOM' || customEmails.length > 0) &&
 		(!ctaEnabled || (ctaText.trim() && /^https?:\/\//i.test(ctaUrl.trim()))) &&
 		(mode !== 'schedule' || (Boolean(scheduledAt) && !scheduleInPast)) &&
-		!saving;
+		!saving &&
+		!heroUploading &&
+		!inlineUploading;
 
 	onMount(() => {
 		load();
@@ -186,17 +208,81 @@
 		}
 	}
 
+	function validateBlastImageFile(file: File): string | null {
+		const mime = String(file.type || '').toLowerCase();
+		if (!ALLOWED_BLAST_IMAGE_TYPES.has(mime)) {
+			return 'Please choose a PNG, JPEG, GIF, or WebP image.';
+		}
+		if (file.size > 5 * 1024 * 1024) {
+			return 'Images must be 5MB or smaller.';
+		}
+		return null;
+	}
+
+	async function uploadEditorImages(files: FileList | File[]) {
+		const list = Array.from(files || []).filter(Boolean);
+		if (list.length === 0) return;
+		composerError = '';
+		inlineUploading = true;
+		try {
+			for (const file of list) {
+				const err = validateBlastImageFile(file);
+				if (err) {
+					composerError = err;
+					continue;
+				}
+				const url = await uploadAdminBlastImage(file);
+				$emailEditor?.chain().focus().setImage({ src: url, alt: file.name.replace(/\.[^/.]+$/, '') }).run();
+			}
+		} catch (err: any) {
+			composerError = err?.message || 'Failed to upload image';
+		} finally {
+			inlineUploading = false;
+			isDraggingImage = false;
+		}
+	}
+
 	function initEditor(initialHtml = '') {
 		emailEditor = createEditor({
 			extensions: [
-				StarterKit,
-				PlaceholderExtension.configure({ placeholder: 'Write your announcement…' }),
+				StarterKit.configure({
+					link: false,
+					heading: { levels: [1, 2, 3] }
+				}),
+				PlaceholderExtension.configure({ placeholder: 'Write your announcement or drag & drop images here…' }),
 				Image.configure({ inline: false, allowBase64: false }),
 				Link.configure({
 					openOnClick: false,
 					HTMLAttributes: { class: 'text-blue-600 underline cursor-pointer' }
 				})
 			],
+			editorProps: {
+				handleDrop: (_view, event) => {
+					isDraggingImage = false;
+					const files = event?.dataTransfer?.files;
+					if (!files || files.length === 0) return false;
+					const imageFiles = Array.from(files).filter((f) => f.type.startsWith('image/'));
+					if (imageFiles.length === 0) return false;
+					event.preventDefault();
+					void uploadEditorImages(imageFiles);
+					return true;
+				},
+				handlePaste: (_view, event) => {
+					const items = event?.clipboardData?.items;
+					if (!items) return false;
+					const pastedImages: File[] = [];
+					for (const item of Array.from(items)) {
+						if (item.kind === 'file' && item.type.startsWith('image/')) {
+							const f = item.getAsFile();
+							if (f) pastedImages.push(f);
+						}
+					}
+					if (pastedImages.length === 0) return false;
+					event.preventDefault();
+					void uploadEditorImages(pastedImages);
+					return true;
+				}
+			},
 			content: initialHtml,
 			onUpdate: ({ editor }) => {
 				htmlContent = editor.getHTML();
@@ -326,14 +412,54 @@
 		showLinkInput = false;
 	}
 
-	function promptImage() {
-		const url = window.prompt('Image URL (must be a public https:// link)');
+	function triggerHeroUpload() {
+		heroImageInput?.click();
+	}
+
+	async function handleHeroUpload(e: Event) {
+		const target = e.target as HTMLInputElement;
+		const file = target.files?.[0];
+		target.value = '';
+		if (!file) return;
+		const err = validateBlastImageFile(file);
+		if (err) {
+			composerError = err;
+			return;
+		}
+		heroUploading = true;
+		composerError = '';
+		try {
+			heroImageUrl = await uploadAdminBlastImage(file);
+		} catch (e: any) {
+			composerError = e?.message || 'Failed to upload hero image';
+		} finally {
+			heroUploading = false;
+		}
+	}
+
+	function triggerInlineImageUpload() {
+		inlineImageInput?.click();
+	}
+
+	async function handleInlineImageSelect(e: Event) {
+		const target = e.target as HTMLInputElement;
+		const files = target.files;
+		if (files && files.length > 0) {
+			await uploadEditorImages(files);
+		}
+		target.value = '';
+	}
+
+	function insertImageFromUrl() {
+		const url = imageUrlInput.trim();
 		if (!url) return;
 		if (!/^https?:\/\//i.test(url)) {
 			composerError = 'Images must use a full http:// or https:// URL';
 			return;
 		}
 		$emailEditor?.chain().focus().setImage({ src: url }).run();
+		imageUrlInput = '';
+		showImageUrlInput = false;
 	}
 
 	function buildPayload(sendNow: boolean): BlastPayload {
@@ -638,6 +764,22 @@
 </div>
 
 <!-- ─── Composer ──────────────────────────────────────────────────────── -->
+<input
+	type="file"
+	accept="image/png,image/jpeg,image/webp,image/gif"
+	class="hidden"
+	bind:this={heroImageInput}
+	on:change={handleHeroUpload}
+/>
+<input
+	type="file"
+	accept="image/png,image/jpeg,image/webp,image/gif"
+	multiple
+	class="hidden"
+	bind:this={inlineImageInput}
+	on:change={handleInlineImageSelect}
+/>
+
 {#if showComposer}
 	<!--
 		Full-bleed sheet on phones, centred dialog from `sm` up. `100dvh` rather
@@ -668,6 +810,28 @@
 					</div>
 				</div>
 				<div class="flex shrink-0 items-center gap-2 sm:gap-3">
+					<div class="flex rounded-lg border border-gray-200 bg-[#F8F8F9] p-0.5">
+						<button
+							type="button"
+							on:click={() => (showPreview = false)}
+							class="rounded-md px-2.5 py-1 text-xs font-medium transition {!showPreview
+								? 'bg-white text-gray-900 shadow-xs'
+								: 'text-gray-500 hover:text-gray-800'}"
+						>
+							Compose
+						</button>
+						<button
+							type="button"
+							on:click={() => (showPreview = true)}
+							class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition {showPreview
+								? 'bg-white text-[#513BE2] shadow-xs'
+								: 'text-gray-500 hover:text-gray-800'}"
+						>
+							<Icon icon="mdi:eye-outline" class="text-sm" />
+							<span class="hidden sm:inline">Email preview</span>
+							<span class="sm:hidden">Preview</span>
+						</button>
+					</div>
 					{#if reach !== null}
 						<span
 							class="hidden items-center gap-1.5 rounded-full border-2 border-[#E5E6E6] px-3 py-1 sm:flex"
@@ -689,6 +853,72 @@
 			</div>
 
 			<div class="custom-scrollbar flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+				{#if showPreview}
+					<!-- Faithful live preview of ADMIN_EMAIL_BLAST.tsx -->
+					<div class="mx-auto max-w-[620px] overflow-hidden rounded-[20px] border border-[#E7E7EF] bg-white shadow-sm">
+						<div
+							class="h-1 w-full"
+							style="background: linear-gradient(90deg, #DB3EC6 0%, #963DD4 52%, #513BE2 100%);"
+						></div>
+						<div class="border-b border-[#ECECF1] px-6 py-6 text-center">
+							<img
+								src="https://rondwell-project.s3.us-east-1.amazonaws.com/email/rondwell-logo.png"
+								alt="Rondwell"
+								class="mx-auto h-8 w-auto"
+							/>
+							{#if subject.trim()}
+								<p class="mt-2 text-xs font-medium text-[#8A8B95]">{subject}</p>
+							{/if}
+						</div>
+
+						{#if heroImageUrl.trim()}
+							<div class="px-6 pt-6 sm:px-10">
+								<img
+									src={heroImageUrl.trim()}
+									alt="Broadcast hero"
+									class="w-full rounded-[16px] object-cover"
+								/>
+							</div>
+						{/if}
+
+						<div class="px-6 py-7 sm:px-10 sm:py-9">
+							<p class="mb-3 text-[15px] font-medium text-[#3C3D45]">Hi Ada,</p>
+							{#if heading.trim()}
+								<h2 class="mb-4 text-2xl font-bold tracking-tight text-[#14151A]">{heading}</h2>
+							{/if}
+
+							{#if htmlContent && htmlContent !== '<p></p>'}
+								<div class="hq-email-preview">
+									{@html sanitizeHtml(htmlContent)}
+								</div>
+							{:else}
+								<p class="text-sm italic text-gray-400">
+									Write your announcement or upload an image in Compose mode to preview it here.
+								</p>
+							{/if}
+
+							{#if ctaEnabled && ctaText.trim()}
+								<div class="mt-8 border-t border-[#ECECF1] pt-7 text-center">
+									<span
+										class="inline-block rounded-xl px-9 py-3.5 text-sm font-semibold"
+										style="background-color: {ctaStyle === 'outline'
+											? '#FFFFFF'
+											: ctaColor}; color: {ctaStyle === 'outline'
+											? ctaColor
+											: ctaTextColor}; border: 1.5px solid {ctaColor};"
+									>
+										{ctaText}
+									</span>
+								</div>
+							{/if}
+						</div>
+
+						<div class="border-t border-[#ECECF1] bg-[#FBFBFD] px-6 py-6 text-center text-xs text-[#8A8B95]">
+							<p class="font-semibold text-[#6E6F7A]">Rondwell</p>
+							<p class="mt-1">Events, collections and everything in between.</p>
+						</div>
+					</div>
+				{:else}
 				<!-- Audience -->
 				<div class="mb-4">
 					<span class="mb-1.5 block text-xs font-medium text-[#666769]">Send to</span>
@@ -844,22 +1074,82 @@
 					</div>
 					<div>
 						<label for="bl-hero" class="mb-1.5 block text-xs font-medium text-[#666769]">
-							Hero image URL <span class="font-normal text-gray-400">(optional)</span>
+							Hero image <span class="font-normal text-gray-400">(optional — upload or paste URL)</span>
 						</label>
-						<input
-							id="bl-hero"
-							type="url"
-							bind:value={heroImageUrl}
-							placeholder="https://…"
-							class="h-[38px] w-full rounded-lg border border-gray-200 bg-[#F8F8F9] px-3 text-sm focus:border-gray-400 focus:outline-none"
-						/>
+						<div class="flex items-center gap-2">
+							<button
+								type="button"
+								on:click={triggerHeroUpload}
+								disabled={heroUploading}
+								class="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 text-xs font-semibold text-gray-700 shadow-2xs transition hover:border-[#513BE2]/40 hover:bg-[#513BE2]/5 hover:text-[#513BE2] disabled:opacity-50"
+							>
+								{#if heroUploading}
+									<Icon icon="mdi:loading" class="animate-spin text-sm" />
+									Uploading…
+								{:else}
+									<Icon icon="mdi:cloud-upload-outline" class="text-sm" />
+									Upload image
+								{/if}
+							</button>
+							<input
+								id="bl-hero"
+								type="url"
+								bind:value={heroImageUrl}
+								placeholder="or paste https://…"
+								class="h-[38px] min-w-0 flex-1 rounded-lg border border-gray-200 bg-[#F8F8F9] px-3 text-sm focus:border-gray-400 focus:outline-none"
+							/>
+						</div>
 					</div>
 				</div>
 
+				{#if heroImageUrl.trim()}
+					<div class="relative mb-4 overflow-hidden rounded-xl border border-gray-200 bg-[#F8F8F9]">
+						<img
+							src={heroImageUrl.trim()}
+							alt="Hero preview"
+							class="max-h-44 w-full object-cover"
+						/>
+						<div class="absolute right-2.5 bottom-2.5 flex items-center gap-1.5">
+							<button
+								type="button"
+								on:click={triggerHeroUpload}
+								disabled={heroUploading}
+								class="inline-flex items-center gap-1 rounded-lg bg-black/70 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-xs hover:bg-black/85"
+							>
+								<Icon icon="mdi:image-edit-outline" class="text-sm" /> Replace
+							</button>
+							<button
+								type="button"
+								on:click={() => (heroImageUrl = '')}
+								aria-label="Remove hero image"
+								class="inline-flex items-center gap-1 rounded-lg bg-black/70 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-xs hover:bg-red-600"
+							>
+								<Icon icon="mdi:close" class="text-sm" /> Remove
+							</button>
+						</div>
+					</div>
+				{/if}
+
 				<!-- Editor -->
 				<div class="mb-4">
-					<span class="mb-1.5 block text-xs font-medium text-[#666769]">Message</span>
-					<div class="overflow-hidden rounded-lg border border-gray-200">
+					<div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+						<span class="block text-xs font-medium text-[#666769]">Message</span>
+						<span class="text-[11px] text-gray-400">Tip: Drag &amp; drop or paste images directly into the editor</span>
+					</div>
+					<div
+						role="region"
+						aria-label="Broadcast message editor"
+						on:dragover={(e) => {
+							if (e.dataTransfer?.types?.includes('Files')) {
+								e.preventDefault();
+								isDraggingImage = true;
+							}
+						}}
+						on:dragleave={() => (isDraggingImage = false)}
+						class="overflow-hidden rounded-lg border transition {isDraggingImage
+							? 'border-[#513BE2] ring-2 ring-[#513BE2]/20'
+							: 'border-gray-200'}"
+					>
 						<div
 							class="flex flex-wrap items-center gap-0.5 border-b border-gray-100 bg-[#F8F9FA] px-3 py-1.5"
 						>
@@ -881,6 +1171,15 @@
 									)
 										? 'bg-gray-800 text-white'
 										: 'text-gray-700'}">I</button
+								>
+								<button
+									type="button"
+									on:click={() => $emailEditor.chain().focus().toggleUnderline().run()}
+									class="rounded px-2 py-1 text-sm underline hover:bg-gray-200 {$emailEditor.isActive(
+										'underline'
+									)
+										? 'bg-gray-800 text-white'
+										: 'text-gray-700'}">U</button
 								>
 								<button
 									type="button"
@@ -912,6 +1211,16 @@
 										? 'bg-gray-800 text-white'
 										: 'text-gray-700'}">H2</button
 								>
+								<button
+									type="button"
+									on:click={() => $emailEditor.chain().focus().toggleHeading({ level: 3 }).run()}
+									class="rounded px-2 py-1 text-xs font-semibold hover:bg-gray-200 {$emailEditor.isActive(
+										'heading',
+										{ level: 3 }
+									)
+										? 'bg-gray-800 text-white'
+										: 'text-gray-700'}">H3</button
+								>
 								<div class="mx-1 h-4 w-px bg-gray-300"></div>
 								<button
 									type="button"
@@ -938,7 +1247,10 @@
 										on:click={() => {
 											if ($emailEditor.isActive('link'))
 												$emailEditor.chain().focus().unsetLink().run();
-											else showLinkInput = !showLinkInput;
+											else {
+												showImageUrlInput = false;
+												showLinkInput = !showLinkInput;
+											}
 										}}
 										class="rounded px-2 py-1 hover:bg-gray-200 {$emailEditor.isActive('link')
 											? 'bg-gray-800 text-white'
@@ -957,18 +1269,65 @@
 												on:keydown={(e) => e.key === 'Enter' && insertLink()}
 											/>
 											<button
+												type="button"
 												on:click={insertLink}
 												class="rounded bg-gray-800 px-2 py-1 text-xs text-white">Add</button
 											>
 										</div>
 									{/if}
 								</div>
+
+								<!-- Upload image into editor -->
 								<button
 									type="button"
-									on:click={promptImage}
-									class="rounded px-2 py-1 text-gray-700 hover:bg-gray-200"
-									aria-label="Image"><Icon icon="mdi:image-outline" class="text-base" /></button
+									on:click={triggerInlineImageUpload}
+									disabled={inlineUploading}
+									title="Upload image"
+									aria-label="Upload image"
+									class="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-200 disabled:opacity-50"
 								>
+									{#if inlineUploading}
+										<Icon icon="mdi:loading" class="animate-spin text-base text-[#513BE2]" />
+									{:else}
+										<Icon icon="mdi:image-plus-outline" class="text-base" />
+									{/if}
+									<span class="hidden sm:inline">Upload image</span>
+								</button>
+
+								<!-- Paste external image URL -->
+								<div class="relative" use:clickOutside={() => (showImageUrlInput = false)}>
+									<button
+										type="button"
+										on:click={() => {
+											showLinkInput = false;
+											showImageUrlInput = !showImageUrlInput;
+										}}
+										title="Insert image from URL"
+										aria-label="Image URL"
+										class="rounded px-2 py-1 text-gray-600 hover:bg-gray-200"
+									>
+										<Icon icon="mdi:image-outline" class="text-base" />
+									</button>
+									{#if showImageUrlInput}
+										<div
+											class="absolute top-full right-0 z-20 mt-1 flex items-center gap-1 rounded-lg border bg-white p-2 shadow-lg sm:left-0 sm:right-auto"
+										>
+											<input
+												type="url"
+												bind:value={imageUrlInput}
+												placeholder="https://image-url…"
+												class="w-48 rounded border px-2 py-1 text-xs focus:outline-none"
+												on:keydown={(e) => e.key === 'Enter' && insertImageFromUrl()}
+											/>
+											<button
+												type="button"
+												on:click={insertImageFromUrl}
+												class="rounded bg-gray-800 px-2 py-1 text-xs text-white">Insert</button
+											>
+										</div>
+									{/if}
+								</div>
+
 								<div class="mx-1 h-4 w-px bg-gray-300"></div>
 								<button
 									type="button"
@@ -998,7 +1357,12 @@
 								>
 							{/if}
 						</div>
-						<div class="max-h-[320px] min-h-[200px] overflow-y-auto p-4 text-sm text-gray-800">
+						{#if inlineUploading}
+							<div class="flex items-center gap-2 border-b border-[#513BE2]/15 bg-[#F4F3FF] px-4 py-2 text-xs font-medium text-[#513BE2]">
+								<Icon icon="mdi:loading" class="animate-spin text-sm" /> Uploading image to cloud storage…
+							</div>
+						{/if}
+						<div class="max-h-[340px] min-h-[210px] overflow-y-auto p-4 text-sm text-gray-800">
 							<EditorContent editor={$emailEditor} />
 						</div>
 					</div>
@@ -1229,6 +1593,7 @@
 						{/if}
 					{/if}
 				</div>
+				{/if}
 
 				{#if composerError}
 					<p class="mb-3 text-sm text-red-500">{composerError}</p>
@@ -1342,38 +1707,73 @@
 		font-weight: 600;
 		margin-bottom: 0.4rem;
 	}
-	:global(.ProseMirror p) {
-		margin-bottom: 0.5rem;
+	:global(.ProseMirror h3),
+	:global(.hq-email-preview h3) {
+		font-size: 1.05rem;
+		font-weight: 600;
+		margin-bottom: 0.35rem;
 	}
-	:global(.ProseMirror ul) {
+	:global(.ProseMirror p),
+	:global(.hq-email-preview p) {
+		min-height: 1em;
+		margin-bottom: 0.7rem;
+		line-height: 1.7;
+	}
+	:global(.ProseMirror ul),
+	:global(.hq-email-preview ul) {
 		list-style: disc;
 		padding-left: 1.5rem;
-		margin-bottom: 0.5rem;
+		margin-bottom: 0.7rem;
 	}
-	:global(.ProseMirror ol) {
+	:global(.ProseMirror ol),
+	:global(.hq-email-preview ol) {
 		list-style: decimal;
 		padding-left: 1.5rem;
-		margin-bottom: 0.5rem;
+		margin-bottom: 0.7rem;
 	}
-	:global(.ProseMirror blockquote) {
-		border-left: 3px solid #d1d5db;
-		padding-left: 1rem;
-		margin: 0 0 0.5rem;
-		color: #6b7280;
+	:global(.ProseMirror blockquote),
+	:global(.hq-email-preview blockquote) {
+		border-left: 3px solid #db3ec6;
+		background: #fdfafe;
+		border-radius: 0 0.75rem 0.75rem 0;
+		padding: 0.75rem 1rem;
+		margin: 0.75rem 0;
+		color: #4a4b55;
 	}
-	:global(.ProseMirror a) {
-		color: #2563eb;
+	:global(.ProseMirror a),
+	:global(.hq-email-preview a) {
+		color: #513be2;
 		text-decoration: underline;
 	}
-	:global(.ProseMirror img) {
+	:global(.ProseMirror img),
+	:global(.hq-email-preview img) {
+		display: block;
 		max-width: 100%;
 		height: auto;
-		border-radius: 0.375rem;
-		margin: 0.5rem 0;
-	}
-	:global(.ProseMirror hr) {
-		border: none;
-		border-top: 1px solid #e5e7eb;
+		border-radius: 0.875rem;
 		margin: 1rem 0;
+	}
+	:global(.ProseMirror hr),
+	:global(.hq-email-preview hr) {
+		border: none;
+		border-top: 1px solid #ececf1;
+		margin: 1.25rem 0;
+	}
+	:global(.hq-email-preview) {
+		color: #3c3d45;
+		font-size: 15.5px;
+		line-height: 1.75;
+	}
+	:global(.hq-email-preview h1) {
+		font-size: 1.6rem;
+		font-weight: 700;
+		color: #14151a;
+		margin: 1.25rem 0 0.6rem;
+	}
+	:global(.hq-email-preview h2) {
+		font-size: 1.25rem;
+		font-weight: 700;
+		color: #14151a;
+		margin: 1.1rem 0 0.5rem;
 	}
 </style>

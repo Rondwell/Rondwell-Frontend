@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { sanitizeHtml, toPlainText } from '$lib/security/sanitizeHtml';
 	import type { CommunityPost, CommunitySettings } from '$lib/services/community.services';
 	import { DEFAULT_THEME, type Color } from '$lib/utils/colors';
+	import { portal } from '$lib/utils/portal';
 	import Icon from '@iconify/svelte';
 	import GlassPopover from '../GlassPopover.svelte';
+	import CommunityRichContent from './CommunityRichContent.svelte';
 
 	interface Props {
 		post: CommunityPost;
@@ -51,6 +52,7 @@
 
 	let menuOpen = $state(false);
 	let menuBtnEl = $state<HTMLElement | null>(null);
+	let lightboxImage = $state<{ src: string; alt: string } | null>(null);
 
 	const isAuthor = $derived(!!currentUserId && post.authorId === currentUserId);
 	const canDelete = $derived(canModerate || isAuthor);
@@ -61,16 +63,15 @@
 	const downvoteCount = $derived(post.downvoteCount ?? (post.downvotes?.length ?? 0));
 	const netVotes = $derived(upvoteCount - downvoteCount);
 
-	function isHtml(s: string | undefined): boolean {
-		return !!s && /<[a-z][\s\S]*>/i.test(s);
+	function openLightbox(src: string, alt?: string) {
+		if (!src) return;
+		lightboxImage = { src, alt: alt || post.title || 'Community image' };
 	}
 
-	function decodePlainPreview(s: string | undefined): string {
-		const plain = toPlainText(s);
-		if (!plain || typeof document === 'undefined') return plain;
-		const el = document.createElement('textarea');
-		el.innerHTML = plain;
-		return el.value;
+	function handleWindowKeydown(e: KeyboardEvent) {
+		if (e.key === 'Escape' && lightboxImage) {
+			lightboxImage = null;
+		}
 	}
 
 	function formatTimeAgo(dateStr: string): string {
@@ -92,6 +93,8 @@
 	}
 </script>
 
+<svelte:window onkeydown={handleWindowKeydown} />
+
 <article
 	class="relative overflow-hidden rounded-2xl transition-all hover:shadow-md"
 	style="background-color: {themeColor.cover}; border: 1px solid {post.pinned || post.postType === 'ANNOUNCEMENT'
@@ -101,13 +104,21 @@
 		: ''}"
 >
 	{#if post.mediaUrl}
-		{#if compact && onOpen}
-			<button type="button" class="block w-full overflow-hidden rounded-t-2xl" onclick={() => onOpen?.(post)}>
-				<img src={post.mediaUrl} alt={post.title} class="h-44 w-full object-cover" />
-			</button>
-		{:else}
-			<img src={post.mediaUrl} alt={post.title} class="max-h-80 w-full rounded-t-2xl object-cover" />
-		{/if}
+		<button
+			type="button"
+			aria-label="Inspect post cover image"
+			class="group relative block w-full overflow-hidden rounded-t-2xl bg-black/5"
+			onclick={() => openLightbox(post.mediaUrl!, post.title)}
+		>
+			<img
+				src={post.mediaUrl}
+				alt={post.title}
+				class="{compact ? 'max-h-[340px]' : 'max-h-[460px]'} w-full object-cover transition-transform duration-300 group-hover:scale-[1.015]"
+			/>
+			<span class="pointer-events-none absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white opacity-0 backdrop-blur-xs transition-opacity group-hover:opacity-100">
+				<Icon icon="mdi:magnify-plus-outline" width="14" /> Zoom
+			</span>
+		</button>
 	{/if}
 
 	<div class="p-4 sm:p-5">
@@ -246,31 +257,26 @@
 
 		<!-- Body -->
 		{#if compact && onOpen}
-			<button type="button" class="block w-full text-left" onclick={() => onOpen?.(post)}>
-				<h3 class="mb-1.5 text-base font-semibold leading-snug" style="color: {themeColor.text};">
+			<button type="button" class="mb-2 block w-full text-left transition-opacity hover:opacity-80" onclick={() => onOpen?.(post)}>
+				<h3 class="text-base font-bold leading-snug sm:text-[17px]" style="color: {themeColor.text};">
 					{post.title}
 				</h3>
-				{#if post.content}
-					<p class="mb-3 line-clamp-3 text-sm leading-relaxed" style="color: {themeColor.lightText};">
-						{decodePlainPreview(post.content)}
-					</p>
-				{/if}
 			</button>
 		{:else}
 			<h2 class="mb-3 text-xl font-bold leading-snug" style="color: {themeColor.text};">
 				{post.title}
 			</h2>
-			{#if post.content}
-				{#if isHtml(post.content)}
-					<div class="post-content text-sm leading-relaxed" style="color: {themeColor.text};">
-						{@html sanitizeHtml(post.content)}
-					</div>
-				{:else}
-					<div class="whitespace-pre-wrap text-sm leading-relaxed" style="color: {themeColor.text};">
-						{post.content}
-					</div>
-				{/if}
-			{/if}
+		{/if}
+
+		{#if post.content}
+			<CommunityRichContent
+				content={post.content}
+				{themeColor}
+				collapsed={compact}
+				maxHeightPx={440}
+				onImageClick={openLightbox}
+				onExpand={onOpen ? () => onOpen?.(post) : undefined}
+			/>
 		{/if}
 
 		<!-- Hashtags -->
@@ -370,6 +376,15 @@
 					<Icon icon="solar:chat-round-line-linear" width="15" />
 					<span>{post.commentCount ?? 0}</span>
 				</button>
+				<button
+					type="button"
+					onclick={() => onOpen?.(post)}
+					class="ml-auto inline-flex min-h-[34px] items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold transition-opacity hover:opacity-80"
+					style="color: {themeColor.button};"
+				>
+					View thread
+					<Icon icon="mdi:arrow-right" width="14" />
+				</button>
 			{:else}
 				<span
 					class="inline-flex min-h-[36px] items-center gap-1.5 px-2 py-1 text-xs font-medium"
@@ -383,45 +398,34 @@
 	</div>
 </article>
 
-<style>
-	:global(.post-content h1) {
-		font-size: 1.4rem;
-		font-weight: 700;
-		margin: 0.6rem 0 0.4rem;
-	}
-	:global(.post-content h2) {
-		font-size: 1.15rem;
-		font-weight: 600;
-		margin: 0.5rem 0 0.3rem;
-	}
-	:global(.post-content p) {
-		margin-bottom: 0.6rem;
-	}
-	:global(.post-content ul) {
-		list-style: disc;
-		padding-left: 1.5rem;
-		margin-bottom: 0.6rem;
-	}
-	:global(.post-content ol) {
-		list-style: decimal;
-		padding-left: 1.5rem;
-		margin-bottom: 0.6rem;
-	}
-	:global(.post-content blockquote) {
-		border-left: 3px solid currentColor;
-		opacity: 0.85;
-		padding-left: 0.75rem;
-		margin: 0.5rem 0;
-	}
-	:global(.post-content a) {
-		color: #7c3aed;
-		text-decoration: underline;
-	}
-	:global(.post-content img) {
-		max-width: 100%;
-		height: auto;
-		border-radius: 0.6rem;
-		margin: 0.6rem 0;
-		display: block;
-	}
-</style>
+{#if lightboxImage}
+	<div
+		use:portal
+		class="fixed inset-0 z-[960] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+		role="dialog"
+		aria-modal="true"
+		aria-label="Image preview"
+	>
+		<button
+			type="button"
+			class="absolute inset-0"
+			aria-label="Close image preview"
+			onclick={() => (lightboxImage = null)}
+		></button>
+		<div class="relative z-10 flex max-h-[90vh] max-w-4xl flex-col items-center">
+			<button
+				type="button"
+				onclick={() => (lightboxImage = null)}
+				aria-label="Close preview"
+				class="absolute -top-3 -right-3 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#17161E] shadow-lg transition hover:scale-105"
+			>
+				<Icon icon="mdi:close" width="20" />
+			</button>
+			<img
+				src={lightboxImage.src}
+				alt={lightboxImage.alt}
+				class="max-h-[85vh] max-w-full rounded-2xl object-contain shadow-2xl"
+			/>
+		</div>
+	</div>
+{/if}

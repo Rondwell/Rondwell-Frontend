@@ -1243,7 +1243,8 @@
 	open={showPostComposer}
 	roomName={selectedRoom?.name ?? ''}
 	allowFileSharing={activeSettings.allowFileSharing}
-	showCommunityOptions={contextType === 'COMMUNITY'}
+	showCommunityOptions={true}
+	{canModerate}
 	defaultPostType={composerInitialType ??
 		(selectedRoom?.roomType === 'FORUM'
 			? 'THREAD'

@@ -188,6 +188,41 @@ export async function deleteBlast(id: string): Promise<void> {
 	await request(`/${id}`, { method: 'DELETE' });
 }
 
+/**
+ * Direct multipart image upload for HQ broadcasts (hero image & inline TipTap images).
+ * Do NOT set `Content-Type` so the browser sets the multipart boundary header.
+ */
+export async function uploadAdminBlastImage(file: File): Promise<string> {
+	const token = browser ? localStorage.getItem('admin_token') : null;
+	if (!token) throw new Error('Not authenticated');
+
+	const formData = new FormData();
+	formData.append('image', file);
+
+	const res = await fetch(`${BASE}/upload-image`, {
+		method: 'POST',
+		headers: {
+			Authorization: `Bearer ${token}`
+		},
+		body: formData
+	});
+
+	if (res.status === 401 && browser) {
+		localStorage.removeItem('admin_token');
+		localStorage.removeItem('admin_user');
+		window.location.href = '/hq/login';
+		throw new Error('Session expired');
+	}
+	if (!res.ok) await throwApiError(res, 'Failed to upload image');
+
+	const payload = await res.json();
+	const url = payload?.url ?? payload?.data?.url;
+	if (!url || typeof url !== 'string') {
+		throw new Error('Upload succeeded without an image URL');
+	}
+	return url;
+}
+
 // ── Presentation helpers ─────────────────────────────────────────────────
 
 export const AUDIENCE_OPTIONS: Array<{

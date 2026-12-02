@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import {
+		followStandaloneCommunity,
 		listCommunityTiers,
 		type CommunityTier,
 		type StandaloneCommunity
@@ -14,19 +16,34 @@
 	interface Props {
 		open: boolean;
 		community: StandaloneCommunity;
+		isStaff?: boolean;
+		viewerFollowing?: boolean;
+		initialTierId?: string;
 		onClose: () => void;
 		onAuthRequired?: () => void;
+		onFollow?: () => void;
 	}
 
-	let { open, community, onClose, onAuthRequired }: Props = $props();
+	let {
+		open,
+		community,
+		isStaff = false,
+		viewerFollowing = false,
+		initialTierId = '',
+		onClose,
+		onAuthRequired,
+		onFollow
+	}: Props = $props();
 
 	let loading = $state(false);
 	let tiers = $state<CommunityTier[]>([]);
 	let selectedTierId = $state('');
 	let checkingOut = $state(false);
+	let followingBusy = $state(false);
 
 	$effect(() => {
 		if (open && community?._id) {
+			if (initialTierId) selectedTierId = initialTierId;
 			loadTiers();
 		}
 	});
@@ -36,7 +53,7 @@
 		try {
 			const res = await listCommunityTiers(community._id);
 			tiers = res.filter((t) => t.isActive !== false);
-			if (tiers.length > 0 && !selectedTierId) {
+			if (tiers.length > 0 && (!selectedTierId || !tiers.some((t) => t._id === selectedTierId))) {
 				selectedTierId = tiers[0]._id;
 			}
 		} finally {
@@ -47,7 +64,7 @@
 	const selectedTier = $derived(tiers.find((t) => t._id === selectedTierId) ?? tiers[0] ?? null);
 
 	function intervalLabel(interval: string) {
-		if (interval === 'ONE_TIME') return 'one-time';
+		if (interval === 'ONE_TIME') return 'one-time pass';
 		if (interval === 'YEARLY') return '/ year';
 		return '/ month';
 	}
@@ -70,7 +87,7 @@
 			const res = await initiateCommunityMembership({
 				communityId: community._id,
 				tierId: selectedTier._id,
-				paymentGateway: selectedTier.currency === 'USD' ? 'STRIPE' : 'PAYSTACK',
+				paymentGateway: 'PAYSTACK',
 				successCallbackUrl,
 				failureCallbackUrl,
 				idempotencyKey: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`
@@ -95,6 +112,28 @@
 			toast.error(e?.message || 'Unable to start membership checkout');
 		} finally {
 			checkingOut = false;
+		}
+	}
+
+	async function handleFollowUpdate() {
+		if (followingBusy) return;
+		if (!$isAuthenticated) {
+			onAuthRequired?.();
+			return;
+		}
+		if (onFollow) {
+			onFollow();
+			return;
+		}
+		followingBusy = true;
+		try {
+			await followStandaloneCommunity(community._id);
+			toast.success(`Following ${community.name} for launch updates!`);
+			onClose();
+		} catch (e: any) {
+			toast.error(e?.message || 'Failed to follow community');
+		} finally {
+			followingBusy = false;
 		}
 	}
 
@@ -134,7 +173,7 @@
 							Join {community.name}
 						</h2>
 						<p class="truncate text-xs text-[#6B6878]">
-							Choose a membership plan to unlock all member spaces
+							Choose an NGN membership plan to unlock all member spaces
 						</p>
 					</div>
 				</div>
@@ -148,7 +187,7 @@
 				</button>
 			</div>
 
-			<div class="flex-1 space-y-4 overflow-y-auto p-5 sm:p-6">
+			<div class="flex-1 space-y-4 overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6">
 				{#if loading}
 					<div class="space-y-3">
 						{#each [1, 2] as _}
@@ -156,11 +195,43 @@
 						{/each}
 					</div>
 				{:else if tiers.length === 0}
-					<div class="rounded-2xl border border-dashed border-black/15 p-8 text-center">
-						<p class="text-sm font-semibold text-[#17161E]">No membership tiers available yet</p>
-						<p class="mt-1 text-xs text-[#6B6878]">
-							The community organizer has not published a pricing tier yet. Follow this community to stay updated.
-						</p>
+					<div class="rounded-2xl border border-black/8 bg-gradient-to-b from-[#F8F7FF] to-white p-6 text-center">
+						<div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#513BE2]/10 text-[#513BE2]">
+							<Icon icon={isStaff ? 'mdi:tag-plus-outline' : 'mdi:bell-ring-outline'} width="24" />
+						</div>
+						{#if isStaff}
+							<h3 class="text-base font-bold text-[#17161E]">No NGN membership plans published yet</h3>
+							<p class="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-[#6B6878]">
+								Publish an NGN membership plan in Community Settings so visitors can join and pay immediately.
+							</p>
+							<button
+								type="button"
+								onclick={() => {
+									onClose();
+									goto(`/community/${community._id}/settings?section=tiers`);
+								}}
+								class="mt-4 inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#513BE2] to-[#DB3EC6] px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:opacity-95"
+							>
+								<Icon icon="mdi:cog-outline" width="16" />
+								Configure Membership Plans →
+							</button>
+						{:else}
+							<h3 class="text-base font-bold text-[#17161E]">Membership Enrollment Opening Soon</h3>
+							<p class="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-[#6B6878]">
+								The organizer is finalizing NGN membership tiers for {community.name}. Follow now to be notified the moment spots open.
+							</p>
+							<button
+								type="button"
+								disabled={followingBusy || viewerFollowing}
+								onclick={handleFollowUpdate}
+								class="mt-4 inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold transition {viewerFollowing
+									? 'border border-[#513BE2]/30 bg-[#513BE2]/10 text-[#513BE2]'
+									: 'bg-[#17161E] text-white hover:opacity-90'}"
+							>
+								<Icon icon={viewerFollowing ? 'mdi:bell-check' : 'mdi:bell-plus-outline'} width="16" />
+								{viewerFollowing ? 'Following for Updates' : followingBusy ? 'Following...' : 'Follow Community for Launch Updates'}
+							</button>
+						{/if}
 					</div>
 				{:else}
 					<div class="space-y-3">
@@ -187,7 +258,7 @@
 									</div>
 									<div class="shrink-0 text-right">
 										<p class="text-base font-extrabold text-[#17161E]">
-											{formatMoney(tier.priceKobo, tier.currency)}
+											{formatMoney(tier.priceKobo, 'NGN')}
 										</p>
 										<p class="text-[11px] font-medium text-[#6B6878]">
 											{intervalLabel(tier.billingInterval)}
@@ -213,19 +284,20 @@
 
 			{#if !loading && tiers.length > 0}
 				<div class="flex flex-col gap-2.5 border-t border-black/8 px-5 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:px-6">
-					<div class="text-center text-xs text-[#6B6878] sm:text-left">
-						Secured via {selectedTier?.currency === 'USD' ? 'Stripe' : 'Paystack'}
+					<div class="inline-flex items-center justify-center gap-1.5 text-xs text-[#6B6878] sm:justify-start">
+						<Icon icon="mdi:shield-check-outline" width="15" class="text-emerald-600" />
+						<span>Encrypted NGN (₦) checkout · Instant access upon payment</span>
 					</div>
 					<button
 						type="button"
 						disabled={checkingOut || !selectedTier}
 						onclick={handleCheckout}
-						class="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#513BE2] to-[#DB3EC6] px-6 py-2.5 text-xs font-semibold text-white shadow-md transition hover:opacity-95 disabled:opacity-50 sm:w-auto"
+						class="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#513BE2] to-[#DB3EC6] px-6 py-2.5 text-xs font-semibold text-white shadow-md transition hover:opacity-95 disabled:opacity-50 sm:w-auto"
 					>
 						<Icon icon="mdi:lock-open-outline" width="15" />
 						{checkingOut
 							? 'Redirecting...'
-							: `Unlock with ${selectedTier ? formatMoney(selectedTier.priceKobo, selectedTier.currency) : ''}`}
+							: `Unlock for ${selectedTier ? formatMoney(selectedTier.priceKobo, 'NGN') : ''}`}
 					</button>
 				</div>
 			{/if}

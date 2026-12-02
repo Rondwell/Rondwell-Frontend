@@ -399,119 +399,124 @@
 				{#each visibleMessages as msg (msg._id)}
 					{@const isMine = msg.senderId === currentUserId}
 					{@const parent = findRepliedMessage(msg.repliesTo)}
-					<div
-						class="rounded-2xl p-3"
-						style="background-color: {themeColor.bg}; border: 1px solid {msg.privateChatRecipientId
-							? themeColor.button
-							: themeColor.toggle};"
-					>
-						{#if parent}
-							<div
-								class="mb-2 truncate rounded-lg border-l-2 px-2.5 py-1 text-[11px]"
-								style="background-color: {themeColor.smallCover}; border-color: {themeColor.button}; color: {themeColor.lightText};"
-							>
-								Replying to <span class="font-semibold">{parent.senderDisplayName}</span>:
-								{parent.content}
-							</div>
-						{/if}
+					<div class="flex w-full {isMine ? 'justify-end' : 'justify-start'}">
+						<div
+							class="w-fit rounded-2xl p-3 shadow-xs {isMine
+								? 'ml-auto max-w-[88%] rounded-br-sm sm:max-w-[78%]'
+								: 'mr-auto max-w-[92%] rounded-bl-sm sm:max-w-[80%]'}"
+							style="background-color: {isMine ? themeColor.smallCover : themeColor.bg}; border: 1px solid {msg.privateChatRecipientId || isMine
+								? themeColor.button
+								: themeColor.toggle};"
+						>
+							{#if parent}
+								<div
+									class="mb-2 truncate rounded-lg border-l-2 px-2.5 py-1 text-[11px]"
+									style="background-color: {themeColor.cover}; border-color: {themeColor.button}; color: {themeColor.lightText};"
+								>
+									Replying to <span class="font-semibold">{parent.senderDisplayName}</span>:
+									{parent.content}
+								</div>
+							{/if}
 
-						<div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-							<div class="min-w-0 flex-1">
-								<div class="flex flex-wrap items-center gap-1.5">
-									<span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
-										style="background-color: {themeColor.smallCover}; color: {themeColor.button};"
-									>
-										{(msg.senderDisplayName || 'A').charAt(0).toUpperCase()}
-									</span>
-									<span class="text-xs font-semibold" style="color: {themeColor.text};">
-										{msg.senderDisplayName || 'Attendee'}
-									</span>
-									{#if msg.privateChatRecipientId}
+							<div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+								<div class="min-w-0 flex-1">
+									<div class="flex flex-wrap items-center gap-1.5">
 										<span
-											class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-											style="background-color: {themeColor.smallCover}; color: {themeColor.button};"
+											class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
+											style="background-color: {isMine ? themeColor.button : themeColor.smallCover}; color: {isMine ? themeColor.buttonText : themeColor.button};"
 										>
-											Private DM
+											{(msg.senderDisplayName || 'A').charAt(0).toUpperCase()}
 										</span>
+										<span class="text-xs font-semibold" style="color: {themeColor.text};">
+											{isMine ? 'You' : msg.senderDisplayName || 'Attendee'}
+										</span>
+										{#if msg.privateChatRecipientId}
+											<span
+												class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+												style="background-color: {themeColor.smallCover}; color: {themeColor.button};"
+											>
+												Private DM
+											</span>
+										{/if}
+										<span class="text-[11px]" style="color: {themeColor.lightText};">
+											{formatTime(msg.createdAt)}
+										</span>
+									</div>
+
+									{#if msg.content}
+										<p class="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed" style="color: {themeColor.text};">
+											{msg.content}
+										</p>
 									{/if}
-									<span class="text-[11px]" style="color: {themeColor.lightText};">
-										{formatTime(msg.createdAt)}
-									</span>
+
+									{#if msg.fileUrl}
+										<a
+											href={msg.fileUrl}
+											target="_blank"
+											rel="noopener noreferrer"
+											class="mt-2 inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium"
+											style="background-color: {themeColor.cover}; border-color: {themeColor.toggle}; color: {themeColor.text};"
+										>
+											<Icon icon="mdi:paperclip" width="14" />
+											<span class="max-w-[200px] truncate">{msg.fileName || 'Attachment'}</span>
+										</a>
+									{/if}
 								</div>
 
-								{#if msg.content}
-									<p class="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed" style="color: {themeColor.text};">
-										{msg.content}
-									</p>
-								{/if}
-
-								{#if msg.fileUrl}
-									<a
-										href={msg.fileUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-										class="mt-2 inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium"
-										style="background-color: {themeColor.cover}; border-color: {themeColor.toggle}; color: {themeColor.text};"
-									>
-										<Icon icon="mdi:paperclip" width="14" />
-										<span class="max-w-[200px] truncate">{msg.fileName || 'Attachment'}</span>
-									</a>
-								{/if}
-							</div>
-
-							<div class="flex flex-shrink-0 items-center gap-1 border-t pt-1.5 sm:border-0 sm:pt-0" style="border-color: {themeColor.toggle};">
-								{#if settings.allowUpvoteDownvote && !isMine && socketReady}
+								<div class="flex flex-shrink-0 items-center gap-1 border-t pt-1.5 sm:border-0 sm:pt-0" style="border-color: {themeColor.toggle};">
+									{#if settings.allowUpvoteDownvote && !isMine && socketReady}
+										<button
+											type="button"
+											aria-label="Upvote message"
+											onclick={() => socketController?.upvoteMessage(msg._id)}
+											class="flex min-h-[32px] items-center gap-0.5 rounded-lg px-1.5 text-[11px] hover:bg-black/5"
+											style="color: {themeColor.lightText};"
+										>
+											<Icon icon="mdi:arrow-up" width="14" />
+											{msg.upvotes?.length ?? 0}
+										</button>
+									{/if}
 									<button
 										type="button"
-										aria-label="Upvote message"
-										onclick={() => socketController?.upvoteMessage(msg._id)}
-										class="flex min-h-[32px] items-center gap-0.5 rounded-lg px-1.5 text-[11px] hover:bg-black/5"
-										style="color: {themeColor.lightText};"
-									>
-										<Icon icon="mdi:arrow-up" width="14" />
-										{msg.upvotes?.length ?? 0}
-									</button>
-								{/if}
-								<button
-									type="button"
-									aria-label="Reply to message"
-									onclick={() => (replyTarget = msg)}
-									class="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg hover:bg-black/5"
-									style="color: {themeColor.lightText};"
-								>
-									<Icon icon="mdi:reply" width="15" />
-								</button>
-								{#if !isMine && onReportMessage}
-									<button
-										type="button"
-										aria-label="Report message"
-										onclick={() => onReportMessage?.(msg._id, msg.content || 'message')}
+										aria-label="Reply to message"
+										onclick={() => (replyTarget = msg)}
 										class="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg hover:bg-black/5"
 										style="color: {themeColor.lightText};"
 									>
-										<Icon icon="mdi:flag-outline" width="14" />
+										<Icon icon="mdi:reply" width="15" />
 									</button>
-								{/if}
-								{#if canModerate && !isMine && onMuteUser}
-									<button
-										type="button"
-										aria-label="Mute sender"
-										onclick={() => onMuteUser?.(msg.senderId, msg.senderDisplayName)}
-										class="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-amber-600 hover:bg-amber-50"
-									>
-										<Icon icon="mdi:volume-off" width="14" />
-									</button>
-								{/if}
-								{#if isMine || canModerate}
-									<button
-										type="button"
-										aria-label="Delete message"
-										onclick={() => handleDelete(msg)}
-										class="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-red-500 hover:bg-red-50"
-									>
-										<Icon icon="mdi:trash-can-outline" width="14" />
-									</button>
-								{/if}
+									{#if !isMine && onReportMessage}
+										<button
+											type="button"
+											aria-label="Report message"
+											onclick={() => onReportMessage?.(msg._id, msg.content || 'message')}
+											class="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg hover:bg-black/5"
+											style="color: {themeColor.lightText};"
+										>
+											<Icon icon="mdi:flag-outline" width="14" />
+										</button>
+									{/if}
+									{#if canModerate && !isMine && onMuteUser}
+										<button
+											type="button"
+											aria-label="Mute sender"
+											onclick={() => onMuteUser?.(msg.senderId, msg.senderDisplayName)}
+											class="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-amber-600 hover:bg-amber-50"
+										>
+											<Icon icon="mdi:volume-off" width="14" />
+										</button>
+									{/if}
+									{#if isMine || canModerate}
+										<button
+											type="button"
+											aria-label="Delete message"
+											onclick={() => handleDelete(msg)}
+											class="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-red-500 hover:bg-red-50"
+										>
+											<Icon icon="mdi:trash-can-outline" width="14" />
+										</button>
+									{/if}
+								</div>
 							</div>
 						</div>
 					</div>

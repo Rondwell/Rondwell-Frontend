@@ -9,8 +9,10 @@
 		joinStandaloneCommunity,
 		leaveStandaloneCommunity,
 		listCommunityLinks,
+		listCommunityTiers,
 		unfollowStandaloneCommunity,
 		type CommunityLink,
+		type CommunityTier,
 		type StandaloneCommunity
 	} from '$lib/services/community.services';
 	import { verifyAndSettleCommunityMembership } from '$lib/services/payment.services';
@@ -18,6 +20,7 @@
 	import { applyThemeColor, resetThemeColor } from '$lib/stores/themeColor';
 	import { toast } from '$lib/stores/toast.store';
 	import { DEFAULT_THEME, resolveTheme, type Color } from '$lib/utils/colors';
+	import { formatMoney } from '$lib/utils/money';
 	import { clearPaymentCallbackFromUrl, parsePaymentCallback } from '$lib/utils/paymentCallback';
 	import Icon from '@iconify/svelte';
 	import { onDestroy, onMount } from 'svelte';
@@ -32,13 +35,17 @@
 	let actionBusy = false;
 	let copied = false;
 	let linkedItems: CommunityLink[] = [];
+	let tiers: CommunityTier[] = [];
+	let tiersLoaded = false;
 	let showPayModal = false;
+	let selectedTierForModal = '';
 
 	$: slug = $page.params.slug ?? '';
 	$: initialRoomId = $page.url.searchParams.get('room') ?? undefined;
 	$: isStaff = viewerRole === 'OWNER' || viewerRole === 'ADMIN' || viewerRole === 'MODERATOR';
 	$: isMember = viewerRole !== 'NONE' && Boolean(community?.viewerMemberStatus === 'ACTIVE' || isStaff);
 	$: isPending = community?.viewerMemberStatus === 'PENDING';
+	$: activeTiers = tiers.filter((t) => t.isActive !== false);
 
 	async function loadCommunity() {
 		if (!slug) {
@@ -48,6 +55,7 @@
 		}
 		loading = true;
 		notFound = false;
+		tiersLoaded = false;
 		try {
 			const res = await getStandaloneCommunity(slug);
 			community = res.community;
@@ -56,7 +64,22 @@
 			requiresPayment = res.requiresPayment;
 			themeColor = resolveTheme(community.themeColor);
 			applyThemeColor(themeColor);
+
 			listCommunityLinks(community._id).then((items) => (linkedItems = items)).catch(() => {});
+			if (community.visibility === 'PAID') {
+				listCommunityTiers(community._id)
+					.then((resTiers) => {
+						tiers = resTiers ?? [];
+					})
+					.catch(() => {
+						tiers = [];
+					})
+					.finally(() => {
+						tiersLoaded = true;
+					});
+			} else {
+				tiersLoaded = true;
+			}
 
 			if (typeof window !== 'undefined' && community?._id) {
 				const cb = parsePaymentCallback(window.location.search);
@@ -72,7 +95,7 @@
 							sessionStorage.removeItem(`community_pay_tx_${community._id}`);
 						}
 					} catch {
-						/* webhook fallback handles settlement */
+						/* callback settlement fallback handled server-side */
 					}
 					clearPaymentCallbackFromUrl();
 					const refreshed = await getStandaloneCommunity(slug).catch(() => null);
@@ -122,10 +145,15 @@
 		}
 	}
 
+	function openTierModal(tierId = '') {
+		selectedTierForModal = tierId;
+		showPayModal = true;
+	}
+
 	async function handleJoin() {
 		if (!ensureAuth() || !community || actionBusy) return;
 		if (community.visibility === 'PAID' || requiresPayment) {
-			showPayModal = true;
+			openTierModal('');
 			return;
 		}
 		actionBusy = true;
@@ -133,7 +161,7 @@
 			const res = await joinStandaloneCommunity(community._id);
 			if (res?.requiresPayment) {
 				requiresPayment = true;
-				showPayModal = true;
+				openTierModal('');
 			} else if (res?.member?.status === 'PENDING') {
 				toast.success('Membership request sent for approval!');
 			} else {
@@ -172,6 +200,12 @@
 			toast.error('Failed to copy link');
 		}
 	}
+
+	function intervalShort(interval: string): string {
+		if (interval === 'ONE_TIME') return 'one-time pass';
+		if (interval === 'YEARLY') return '/ year';
+		return '/ month';
+	}
 </script>
 
 <svelte:head>
@@ -189,7 +223,7 @@
 		<div class="mb-4 flex flex-wrap items-center justify-between gap-2.5 sm:mb-5">
 			<a
 				href="/discover?tab=community"
-				class="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white/85 px-3.5 py-1.5 text-xs font-semibold text-[#17161E] shadow-xs backdrop-blur-md transition hover:bg-white"
+				class="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white/90 px-3.5 py-1.5 text-xs font-semibold text-[#17161E] shadow-xs backdrop-blur-md transition hover:bg-white"
 			>
 				<Icon icon="mdi:arrow-left" width="15" />
 				Discover Communities
@@ -199,7 +233,7 @@
 				<button
 					type="button"
 					on:click={copyShareLink}
-					class="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white/85 px-3.5 py-1.5 text-xs font-semibold text-[#17161E] shadow-xs backdrop-blur-md transition hover:bg-white"
+					class="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white/90 px-3.5 py-1.5 text-xs font-semibold text-[#17161E] shadow-xs backdrop-blur-md transition hover:bg-white"
 				>
 					<Icon icon={copied ? 'mdi:check' : 'mdi:share-variant-outline'} width="14" />
 					{copied ? 'Copied' : 'Share'}
@@ -210,7 +244,7 @@
 						class="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#17161E] px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-90"
 					>
 						<Icon icon="mdi:cog-outline" width="14" />
-						Manage
+						Manage Studio
 					</a>
 				{/if}
 			</div>
@@ -238,17 +272,47 @@
 				</a>
 			</div>
 		{:else}
-			<!-- Storefront Header -->
+			<!-- Owner Banner if Paid Community has 0 published NGN tiers -->
+			{#if isStaff && community.visibility === 'PAID' && tiersLoaded && activeTiers.length === 0}
+				<div class="mb-4 flex flex-col justify-between gap-3 rounded-2xl border border-amber-300/80 bg-amber-50/95 p-4 shadow-sm sm:flex-row sm:items-center">
+					<div class="flex min-w-0 items-start gap-3">
+						<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400/25 text-amber-800">
+							<Icon icon="mdi:alert-circle-outline" width="20" />
+						</div>
+						<div class="min-w-0">
+							<p class="text-xs font-bold text-amber-950 sm:text-sm">
+								No NGN membership plan published yet
+							</p>
+							<p class="text-xs text-amber-800/90">
+								Visitors currently see an empty waitlist state. Add an NGN plan so they can subscribe now.
+							</p>
+						</div>
+					</div>
+					<a
+						href={`/community/${community._id}/settings?section=tiers`}
+						class="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#17161E] px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
+					>
+						Configure NGN Plans →
+					</a>
+				</div>
+			{/if}
+
+			<!-- Storefront Hero Card -->
 			<div class="overflow-hidden rounded-2xl border border-black/8 bg-white/95 shadow-[0_8px_36px_rgba(17,15,28,0.08)] backdrop-blur-md sm:rounded-[28px]">
-				<div class="relative h-36 w-full bg-gradient-to-br from-[#513BE2] via-[#963DD4] to-[#DB3EC6] sm:h-52">
+				<div class="relative h-36 w-full bg-gradient-to-br from-[#513BE2] via-[#963DD4] to-[#DB3EC6] sm:h-48">
 					{#if community.coverImageUrl}
 						<img src={community.coverImageUrl} alt={community.name} class="h-full w-full object-cover" />
+					{:else}
+						<div
+							class="pointer-events-none absolute inset-0 opacity-25"
+							style="background-image: radial-gradient(rgba(255,255,255,0.65) 1px, transparent 1px); background-size: 16px 16px;"
+						></div>
 					{/if}
 					<div class="absolute inset-0 bg-gradient-to-t from-black/50 via-black/10 to-transparent"></div>
 					<div class="absolute top-3 right-3 flex items-center gap-2 sm:top-4 sm:right-4">
 						{#if community.visibility === 'PAID'}
 							<span class="inline-flex items-center gap-1 rounded-full bg-amber-400 px-3 py-1 text-xs font-bold text-[#17161E] shadow-sm">
-								<Icon icon="mdi:crown" width="14" /> Paid
+								<Icon icon="mdi:crown" width="14" /> Paid · NGN
 							</span>
 						{:else if community.visibility === 'PRIVATE'}
 							<span class="inline-flex items-center gap-1 rounded-full bg-black/70 px-3 py-1 text-xs font-semibold text-white backdrop-blur-sm">
@@ -355,7 +419,7 @@
 								<strong class="text-[#17161E]">{community.stats?.followerCount ?? 0}</strong> followers
 							</span>
 							<span class="inline-flex items-center gap-1.5 rounded-xl bg-[#F8F8FB] px-3 py-2 sm:bg-transparent sm:p-0">
-								<strong class="text-[#17161E]">{community.stats?.roomCount ?? 0}</strong> rooms
+								<strong class="text-[#17161E]">{community.stats?.roomCount ?? 0}</strong> spaces
 							</span>
 							<span class="inline-flex items-center gap-1.5 rounded-xl bg-[#F8F8FB] px-3 py-2 sm:bg-transparent sm:p-0">
 								<strong class="text-[#17161E]">{community.stats?.postCount ?? 0}</strong> posts
@@ -399,25 +463,125 @@
 				</div>
 			{/if}
 
-			<!-- Live Community Forum / Gate -->
+			<!-- Live Community Forum / Flagship Paid Membership Showcase -->
 			<div class="mt-5 sm:mt-6">
 				{#if requiresPayment && !isStaff}
-					<div class="rounded-2xl border border-amber-300/60 bg-white/95 p-6 text-center shadow-sm sm:rounded-3xl sm:p-8">
-						<div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-400/20 text-amber-700">
-							<Icon icon="mdi:crown-outline" width="26" />
+					<div class="space-y-5">
+						<div class="rounded-2xl border border-black/8 bg-white/95 p-5 shadow-sm backdrop-blur-md sm:rounded-3xl sm:p-7">
+							<div class="flex flex-col justify-between gap-3 border-b border-black/6 pb-4 sm:flex-row sm:items-center">
+								<div>
+									<div class="flex flex-wrap items-center gap-2">
+										<span class="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+											<Icon icon="mdi:crown" width="13" /> Paid Community Membership
+										</span>
+										<span class="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+											₦ NGN Plans
+										</span>
+									</div>
+									<h2 class="mt-1.5 text-lg font-bold text-[#17161E] sm:text-xl">
+										Choose a Plan to Unlock {community.name}
+									</h2>
+									<p class="mt-0.5 text-xs text-[#6B6878]">
+										Instant access to discussion spaces, announcements, polls, and live member chat.
+									</p>
+								</div>
+							</div>
+
+							{#if !tiersLoaded}
+								<div class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+									{#each [1, 2] as _}
+										<div class="h-44 animate-pulse rounded-2xl bg-[#F4F5F6]"></div>
+									{/each}
+								</div>
+							{:else if activeTiers.length > 0}
+								<div class="mt-5 grid grid-cols-1 gap-4 {activeTiers.length === 1 ? 'max-w-lg' : activeTiers.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3'}">
+									{#each activeTiers as tier, idx (tier._id)}
+										<div class="flex flex-col justify-between rounded-2xl border p-5 transition {idx === 0
+											? 'border-[#513BE2]/45 bg-gradient-to-b from-[#F8F6FF] to-white shadow-sm'
+											: 'border-black/10 bg-[#FAFAFC]'}">
+											<div>
+												<div class="flex items-start justify-between gap-2">
+													<h3 class="text-base font-bold text-[#17161E]">{tier.name}</h3>
+													{#if idx === 0 && activeTiers.length > 1}
+														<span class="shrink-0 rounded-full bg-[#513BE2] px-2.5 py-0.5 text-[10px] font-bold text-white">
+															Popular
+														</span>
+													{/if}
+												</div>
+												<div class="mt-2 flex items-baseline gap-1.5">
+													<span class="text-2xl font-extrabold text-[#17161E]">
+														{formatMoney(tier.priceKobo, 'NGN')}
+													</span>
+													<span class="text-xs font-medium text-[#6B6878]">
+														{intervalShort(tier.billingInterval)}
+													</span>
+												</div>
+												{#if tier.description}
+													<p class="mt-2 text-xs leading-relaxed text-[#6B6878]">
+														{tier.description}
+													</p>
+												{/if}
+												{#if tier.perks?.length > 0}
+													<ul class="mt-4 space-y-1.5 border-t border-black/6 pt-3 text-xs text-[#3C3B47]">
+														{#each tier.perks as perk}
+															<li class="flex items-start gap-2">
+																<Icon icon="mdi:check-circle" width="15" class="mt-0.5 shrink-0 text-emerald-600" />
+																<span>{perk}</span>
+															</li>
+														{/each}
+													</ul>
+												{/if}
+											</div>
+
+											<button
+												type="button"
+												on:click={() => openTierModal(tier._id)}
+												class="mt-5 inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold transition {idx === 0
+													? 'bg-gradient-to-r from-[#513BE2] to-[#DB3EC6] text-white shadow-sm hover:opacity-95'
+													: 'bg-[#17161E] text-white hover:opacity-90'}"
+											>
+												<Icon icon="mdi:lock-open-outline" width="15" />
+												Join {tier.name} · {formatMoney(tier.priceKobo, 'NGN')}
+											</button>
+										</div>
+									{/each}
+								</div>
+							{:else}
+								<div class="mt-5 rounded-2xl border border-black/8 bg-[#FAFAFC] p-6 text-center">
+									<Icon icon="mdi:bell-ring-outline" class="mx-auto mb-2.5 h-10 w-10 text-[#513BE2]" />
+									<h3 class="text-sm font-bold text-[#17161E]">Membership Enrollment Opening Soon</h3>
+									<p class="mx-auto mt-1 max-w-md text-xs text-[#6B6878]">
+										The community organizer is finishing pricing setup for {community.name}. Follow now to get notified when membership plans go live.
+									</p>
+									<button
+										type="button"
+										disabled={actionBusy || viewerFollowing}
+										on:click={handleFollowToggle}
+										class="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-xl px-5 py-2 text-xs font-semibold transition {viewerFollowing
+											? 'border border-[#513BE2]/30 bg-[#513BE2]/10 text-[#513BE2]'
+											: 'bg-[#17161E] text-white hover:opacity-90'}"
+									>
+										<Icon icon={viewerFollowing ? 'mdi:bell-check' : 'mdi:bell-plus-outline'} width="15" />
+										{viewerFollowing ? 'Following for Updates' : 'Follow for Launch Updates'}
+									</button>
+								</div>
+							{/if}
+
+							<!-- Inside Preview Highlights -->
+							<div class="mt-6 grid grid-cols-2 gap-2.5 border-t border-black/6 pt-5 sm:grid-cols-4">
+								{#each [
+									{ icon: 'mdi:forum-outline', label: 'Discussion Threads' },
+									{ icon: 'mdi:chat-processing-outline', label: 'Live Chat Rooms' },
+									{ icon: 'mdi:bullhorn-outline', label: 'Organizer Updates' },
+									{ icon: 'mdi:calendar-star-outline', label: 'Member Events' }
+								] as feat}
+									<div class="flex items-center gap-2 rounded-xl bg-[#F8F8FB] px-3 py-2.5 text-xs font-medium text-[#4B4958]">
+										<Icon icon={feat.icon} width="16" class="shrink-0 text-[#513BE2]" />
+										<span class="truncate">{feat.label}</span>
+									</div>
+								{/each}
+							</div>
 						</div>
-						<h2 class="text-lg font-bold text-[#17161E]">Paid Community Membership</h2>
-						<p class="mx-auto mt-1 max-w-md text-xs text-[#6B6878]">
-							Join a membership tier to unlock rooms, discussions, live chat, and member resources.
-						</p>
-						<button
-							type="button"
-							disabled={actionBusy}
-							on:click={handleJoin}
-							class="mt-4 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white"
-						>
-							Join Membership
-						</button>
 					</div>
 				{:else}
 					<CommunityWorkspace
@@ -428,7 +592,7 @@
 						{themeColor}
 						authRedirectUrl={`/auth?redirect=${encodeURIComponent($page.url.pathname)}`}
 						hideHeaderBanner={true}
-						onRequirePayment={() => (showPayModal = true)}
+						onRequirePayment={() => openTierModal('')}
 					/>
 				{/if}
 			</div>
@@ -440,6 +604,10 @@
 	<CommunityAccessGateModal
 		open={showPayModal}
 		{community}
+		{isStaff}
+		{viewerFollowing}
+		initialTierId={selectedTierForModal}
+		onFollow={handleFollowToggle}
 		onClose={() => (showPayModal = false)}
 		onAuthRequired={() => goto(`/auth?redirect=${encodeURIComponent($page.url.pathname)}`)}
 	/>

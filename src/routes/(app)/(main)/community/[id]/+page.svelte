@@ -7,8 +7,10 @@
 		joinStandaloneCommunity,
 		leaveStandaloneCommunity,
 		listCommunityLinks,
+		listCommunityTiers,
 		unfollowStandaloneCommunity,
 		type CommunityLink,
+		type CommunityTier,
 		type StandaloneCommunity
 	} from '$lib/services/community.services';
 	import { toast } from '$lib/stores/toast.store';
@@ -28,16 +30,33 @@
 	>('standaloneCommunity');
 
 	let actionBusy = false;
-	let copiedPublic = false;
 	let links: CommunityLink[] = [];
-	let loadedLinksFor = '';
+	let tiers: CommunityTier[] = [];
+	let tiersLoaded = false;
+	let loadedMetaFor = '';
 	let showPayModal = false;
 
 	$: community = $communityStore.community;
-	$: if (community?._id && community._id !== loadedLinksFor) {
-		loadedLinksFor = community._id;
+	$: if (community?._id && community._id !== loadedMetaFor) {
+		loadedMetaFor = community._id;
+		tiersLoaded = false;
 		listCommunityLinks(community._id).then((res) => (links = res)).catch(() => {});
+		if (community.visibility === 'PAID') {
+			listCommunityTiers(community._id)
+				.then((res) => {
+					tiers = res ?? [];
+				})
+				.catch(() => {
+					tiers = [];
+				})
+				.finally(() => {
+					tiersLoaded = true;
+				});
+		} else {
+			tiersLoaded = true;
+		}
 	}
+	$: activeTiers = tiers.filter((t) => t.isActive !== false);
 	$: viewerRole = $communityStore.viewerRole;
 	$: viewerFollowing = $communityStore.viewerFollowing;
 	$: requiresPayment = $communityStore.requiresPayment;
@@ -46,10 +65,6 @@
 	$: isPending = community?.viewerMemberStatus === 'PENDING';
 	$: themeColor = resolveTheme(community?.themeColor);
 	$: initialRoomId = $page.url.searchParams.get('room') ?? undefined;
-	$: publicUrl =
-		typeof window !== 'undefined' && community
-			? `${window.location.origin}/communities/${community.slug || community._id}`
-			: '';
 
 	async function handleFollowToggle() {
 		if (!community || actionBusy) return;
@@ -107,64 +122,52 @@
 			actionBusy = false;
 		}
 	}
-
-	async function copyPublicLink() {
-		if (!publicUrl) return;
-		try {
-			await navigator.clipboard.writeText(publicUrl);
-			copiedPublic = true;
-			toast.success('Public community link copied');
-			setTimeout(() => (copiedPublic = false), 2000);
-		} catch {
-			toast.error('Unable to copy link');
-		}
-	}
 </script>
 
 {#if community}
 	<div class="mx-auto w-full min-w-0 max-w-6xl space-y-5 pb-8">
-		<!-- Top bar breadcrumb & quick links -->
-		<div class="flex flex-wrap items-center justify-between gap-2.5">
-			<a
-				href="/community"
-				class="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold text-[#6B6878] transition hover:text-[#17161E]"
-			>
-				<Icon icon="mdi:arrow-left" width="15" />
-				Community Hub
-			</a>
-
-			<div class="flex flex-wrap items-center gap-2">
-				<button
-					type="button"
-					on:click={copyPublicLink}
-					class="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-black/10 bg-white px-3 py-1.5 text-xs font-semibold text-[#17161E] transition hover:bg-black/5"
-				>
-					<Icon icon={copiedPublic ? 'mdi:check' : 'mdi:share-variant-outline'} width="14" />
-					{copiedPublic ? 'Copied' : 'Copy Link'}
-				</button>
+		<!-- Owner Setup Incomplete Alert for Paid Community with 0 active NGN tiers -->
+		{#if isStaff && community.visibility === 'PAID' && tiersLoaded && activeTiers.length === 0}
+			<div class="flex flex-col justify-between gap-3 rounded-2xl border border-amber-300/75 bg-gradient-to-r from-amber-50 to-orange-50/70 p-4 shadow-2xs sm:flex-row sm:items-center">
+				<div class="flex min-w-0 items-start gap-3">
+					<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-400/25 text-amber-800">
+						<Icon icon="mdi:alert-circle-outline" width="22" />
+					</div>
+					<div class="min-w-0">
+						<p class="text-xs font-bold text-amber-950 sm:text-sm">
+							Action Needed: Publish an NGN Membership Plan
+						</p>
+						<p class="mt-0.5 text-xs text-amber-800/90">
+							Visitors can't join or unlock spaces on your storefront yet because no active NGN membership plan exists.
+						</p>
+					</div>
+				</div>
 				<a
-					href={`/communities/${community.slug || community._id}`}
-					target="_blank"
-					rel="noopener noreferrer"
-					class="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#513BE2]/20 bg-[#513BE2]/10 px-3 py-1.5 text-xs font-semibold text-[#513BE2] transition hover:bg-[#513BE2]/15"
+					href={`/community/${community._id}/settings?section=tiers`}
+					class="inline-flex min-h-[40px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#17161E] px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90 sm:w-auto"
 				>
-					<Icon icon="mdi:open-in-new" width="14" />
-					Public Page
+					<Icon icon="mdi:crown-outline" width="15" />
+					Add NGN Plan Now →
 				</a>
 			</div>
-		</div>
+		{/if}
 
 		<!-- Hero Card -->
 		<div class="overflow-hidden rounded-2xl border border-black/[0.07] bg-white shadow-[0_6px_28px_rgba(17,15,28,0.06)] sm:rounded-3xl">
-			<div class="relative h-36 w-full bg-gradient-to-br from-[#513BE2] via-[#963DD4] to-[#DB3EC6] sm:h-44">
+			<div class="relative h-32 w-full bg-gradient-to-br from-[#513BE2] via-[#963DD4] to-[#DB3EC6] sm:h-40">
 				{#if community.coverImageUrl}
 					<img src={community.coverImageUrl} alt={community.name} class="h-full w-full object-cover" />
+				{:else}
+					<div
+						class="pointer-events-none absolute inset-0 opacity-25"
+						style="background-image: radial-gradient(rgba(255,255,255,0.65) 1px, transparent 1px); background-size: 16px 16px;"
+					></div>
 				{/if}
 				<div class="absolute inset-0 bg-gradient-to-t from-black/45 via-black/10 to-transparent"></div>
 				<div class="absolute top-3 right-3 flex items-center gap-2 sm:right-4">
 					{#if community.visibility === 'PAID'}
 						<span class="inline-flex items-center gap-1 rounded-full bg-amber-400 px-3 py-1 text-xs font-bold text-[#17161E] shadow-xs">
-							<Icon icon="mdi:crown" width="14" /> Paid Membership
+							<Icon icon="mdi:crown" width="14" /> Paid · ₦
 						</span>
 					{:else if community.visibility === 'PRIVATE'}
 						<span class="inline-flex items-center gap-1 rounded-full bg-black/70 px-3 py-1 text-xs font-semibold text-white backdrop-blur-sm">
@@ -283,7 +286,7 @@
 						</span>
 						<span class="inline-flex items-center gap-1.5 rounded-xl bg-[#F8F8FB] px-3 py-2 sm:bg-transparent sm:p-0">
 							<Icon icon="mdi:forum-outline" width="15" class="text-[#513BE2]" />
-							<strong class="text-[#17161E]">{community.stats?.roomCount ?? 0}</strong> rooms
+							<strong class="text-[#17161E]">{community.stats?.roomCount ?? 0}</strong> spaces
 						</span>
 						<span class="inline-flex items-center gap-1.5 rounded-xl bg-[#F8F8FB] px-3 py-2 sm:bg-transparent sm:p-0">
 							<Icon icon="mdi:message-text-outline" width="15" class="text-[#6B6878]" />
@@ -306,7 +309,7 @@
 							href={`/community/${community._id}/linked`}
 							class="inline-flex min-h-[32px] items-center gap-1 text-xs font-semibold text-[#513BE2] hover:underline"
 						>
-							Manage Links
+							{links.length === 0 ? '+ Connect Events' : 'Manage Links'}
 							<Icon icon="mdi:arrow-right" width="14" />
 						</a>
 					{/if}
@@ -353,7 +356,7 @@
 				</div>
 				<h2 class="text-lg font-bold text-[#17161E]">Paid Membership Required</h2>
 				<p class="mx-auto mt-1 max-w-md text-xs leading-relaxed text-[#6B6878]">
-					This community requires an active membership tier to view member rooms, announcements, and discussions.
+					This community requires an active NGN membership plan to view member spaces, announcements, and discussions.
 				</p>
 				<button
 					type="button"
@@ -361,7 +364,7 @@
 					class="mt-4 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white transition hover:opacity-90"
 				>
 					<Icon icon="mdi:lock-open-outline" width="15" />
-					Choose Membership Tier
+					Choose NGN Membership Plan
 				</button>
 			</div>
 		{:else}
@@ -380,6 +383,9 @@
 	<CommunityAccessGateModal
 		open={showPayModal}
 		{community}
+		{isStaff}
+		{viewerFollowing}
+		onFollow={handleFollowToggle}
 		onClose={() => (showPayModal = false)}
 		onAuthRequired={() => goto(`/auth?redirect=${encodeURIComponent($page.url.pathname)}`)}
 	/>

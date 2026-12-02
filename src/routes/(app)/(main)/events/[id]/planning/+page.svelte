@@ -115,7 +115,19 @@
 		},
 	];
 
+	const validTabIds = new Set(tabs.map((t) => t.id));
 	let activeTab = 'rooms';
+	let lastUrlTab = '';
+
+	$: {
+		const urlTab = $page.url.searchParams.get('tab') ?? '';
+		if (urlTab !== lastUrlTab) {
+			lastUrlTab = urlTab;
+			if (validTabIds.has(urlTab)) {
+				activeTab = urlTab;
+			}
+		}
+	}
 </script>
 
 <div class="max-w-6xl">

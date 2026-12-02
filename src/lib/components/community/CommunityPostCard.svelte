@@ -93,10 +93,12 @@
 </script>
 
 <article
-	class="relative rounded-2xl transition-shadow hover:shadow-md"
-	style="background-color: {themeColor.cover}; border: 1px solid {post.pinned
+	class="relative overflow-hidden rounded-2xl transition-all hover:shadow-md"
+	style="background-color: {themeColor.cover}; border: 1px solid {post.pinned || post.postType === 'ANNOUNCEMENT'
 		? themeColor.button
-		: themeColor.toggle};"
+		: themeColor.toggle}; {post.pinned || post.postType === 'ANNOUNCEMENT'
+		? `border-top-width: 3px; border-top-color: ${themeColor.button};`
+		: ''}"
 >
 	{#if post.mediaUrl}
 		{#if compact && onOpen}
@@ -362,10 +364,10 @@
 				<button
 					type="button"
 					onclick={() => onOpen?.(post)}
-					class="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors hover:bg-black/5"
-					style="color: {themeColor.lightText};"
+					class="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors hover:bg-black/5"
+					style="border-color: {themeColor.toggle}; color: {themeColor.lightText};"
 				>
-					<Icon icon="solar:chat-round-line-linear" width="16" />
+					<Icon icon="solar:chat-round-line-linear" width="15" />
 					<span>{post.commentCount ?? 0}</span>
 				</button>
 			{:else}
@@ -373,7 +375,7 @@
 					class="inline-flex min-h-[36px] items-center gap-1.5 px-2 py-1 text-xs font-medium"
 					style="color: {themeColor.lightText};"
 				>
-					<Icon icon="solar:chat-round-line-linear" width="16" />
+					<Icon icon="solar:chat-round-line-linear" width="15" />
 					<span>{post.commentCount ?? 0} {post.commentCount === 1 ? 'comment' : 'comments'}</span>
 				</span>
 			{/if}

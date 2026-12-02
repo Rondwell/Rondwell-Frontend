@@ -1005,12 +1005,36 @@
 			<!-- Event community -->
 			<div class="rounded-xl border border-gray-200 bg-white p-4">
 				<div class="flex items-start justify-between gap-4">
-					<div>
-						<p class="text-sm font-medium text-gray-900">Event community</p>
-						<p class="mt-0.5 text-xs text-gray-500">
-							Give attendees discussion rooms, polls, and live chat on the event page. Configure rooms and permissions in the
-							<a href="/events/{eventId}/planning?tab=community" class="font-medium text-pink-600 hover:underline">Planning → Community</a> tab.
+					<div class="min-w-0 flex-1">
+						<div class="flex flex-wrap items-center gap-2">
+							<p class="text-sm font-semibold text-gray-900">Event community</p>
+							{#if communityEnabled}
+								<span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+									<span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> Live on Event Page
+								</span>
+							{/if}
+						</div>
+						<p class="mt-1 text-xs text-gray-500">
+							Give attendees discussion spaces, live polls, and real-time chat on the event page.
 						</p>
+						<div class="mt-2.5 flex flex-wrap items-center gap-3">
+							<a
+								href="/events/{eventId}/planning?tab=community"
+								class="inline-flex items-center gap-1 text-xs font-semibold text-[#513BE2] hover:underline"
+							>
+								Configure Rooms &amp; Moderation →
+							</a>
+							{#if communityEnabled}
+								<a
+									href="/event-page/{eventId}/community"
+									target="_blank"
+									rel="noopener noreferrer"
+									class="inline-flex items-center gap-1 text-xs font-medium text-gray-600 hover:text-gray-900 hover:underline"
+								>
+									Preview on Event Page ↗
+								</a>
+							{/if}
+						</div>
 					</div>
 					<button
 						type="button"

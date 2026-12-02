@@ -115,6 +115,7 @@
 
 	// Modals
 	let showPostComposer = $state(false);
+	let composerInitialType = $state<CommunityPostType | null>(null);
 	let postSubmitting = $state(false);
 	let postComposerRef = $state<PostComposerModal | undefined>(undefined);
 
@@ -792,34 +793,39 @@
 <div class="w-full min-w-0">
 	{#if !hideHeaderBanner}
 	<!-- Hero Banner -->
-	<div class="relative mb-14 rounded-2xl">
+	<div class="relative mb-12 rounded-3xl">
 		<div
-			class="h-32 w-full rounded-2xl sm:h-36"
+			class="relative h-32 w-full overflow-hidden rounded-3xl sm:h-36"
 			style="background: linear-gradient(135deg, {themeColor.button}, {themeColor.toggle});"
-		></div>
-		<div
-			class="absolute inset-0 rounded-2xl opacity-30"
-			style="background: radial-gradient(circle at 20% 20%, {themeColor.buttonText}22, transparent 40%), radial-gradient(circle at 80% 60%, {themeColor.buttonText}22, transparent 35%);"
-		></div>
+		>
+			<div
+				class="pointer-events-none absolute inset-0 opacity-20"
+				style="background-image: radial-gradient(rgba(255,255,255,0.65) 1px, transparent 1px); background-size: 16px 16px;"
+			></div>
+			<div
+				class="pointer-events-none absolute inset-0 opacity-35"
+				style="background: radial-gradient(circle at 20% 20%, {themeColor.buttonText}22, transparent 42%), radial-gradient(circle at 80% 60%, {themeColor.buttonText}22, transparent 38%);"
+			></div>
+			<div class="absolute right-4 top-4">
+				<CommunityLiveBadge status={wsStatus} {themeColor} />
+			</div>
+		</div>
 		<div
 			class="absolute -bottom-8 left-5 flex h-16 w-16 items-center justify-center rounded-2xl shadow-lg sm:h-20 sm:w-20"
 			style="background-color: {themeColor.cover}; border: 2px solid {themeColor.toggle};"
 		>
 			<span class="text-2xl sm:text-3xl">💬</span>
 		</div>
-		<div class="absolute right-4 top-4">
-			<CommunityLiveBadge status={wsStatus} {themeColor} />
-		</div>
 	</div>
 
 	<!-- Header & stats -->
 	<div class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-		<div>
-			<h1 class="text-2xl font-bold" style="color: {themeColor.text};">
+		<div class="min-w-0">
+			<h1 class="truncate text-2xl font-bold tracking-tight" style="color: {themeColor.text};">
 				{community?.name || 'Community'}
 			</h1>
 			<p class="mt-1 text-sm" style="color: {themeColor.lightText};">
-				Join discussions, vote in polls, and connect in live rooms.
+				Join discussions, vote in polls, and connect in live spaces.
 			</p>
 		</div>
 
@@ -828,10 +834,10 @@
 				{#each [
 					{ label: 'Members', value: stats.activeUsers, icon: 'solar:users-group-rounded-linear' },
 					{ label: 'Posts', value: stats.totalPosts, icon: 'solar:chat-square-like-linear' },
-					{ label: 'Rooms', value: stats.chatRooms, icon: 'solar:chat-round-dots-linear' }
+					{ label: 'Spaces', value: stats.chatRooms, icon: 'solar:chat-round-dots-linear' }
 				] as stat (stat.label)}
 					<div
-						class="flex items-center gap-2 rounded-xl px-3 py-2 text-xs"
+						class="flex items-center gap-2 rounded-xl px-3 py-2 text-xs shadow-xs"
 						style="background-color: {themeColor.cover}; border: 1px solid {themeColor.toggle}; color: {themeColor.text};"
 					>
 						<Icon icon={stat.icon} width="15" style="color: {themeColor.button};" />
@@ -1184,6 +1190,9 @@
 							{canPost}
 							{canModerate}
 							{currentUserId}
+							currentUserName={currentName}
+							currentUserAvatar={currentAvatar}
+							roomName={selectedRoom?.name ?? 'this space'}
 							{themeColor}
 							{authRedirectUrl}
 							onLoadMore={loadMorePosts}
@@ -1196,7 +1205,14 @@
 							onMuteUser={(p) => confirmMuteUser(p.authorId, p.authorName)}
 							onVotePoll={handleVotePoll}
 							onDeletePoll={confirmDeletePoll}
-							onOpenComposer={() => (showPostComposer = true)}
+							onOpenComposer={() => {
+								composerInitialType = null;
+								showPostComposer = true;
+							}}
+							onOpenComposerWithType={(postType) => {
+								composerInitialType = postType;
+								showPostComposer = true;
+							}}
 							onOpenPollComposer={() => (showPollComposer = true)}
 							onHashtagClick={(tag) =>
 								(activeHashtagFilter = activeHashtagFilter === tag ? '' : tag)}
@@ -1228,15 +1244,19 @@
 	roomName={selectedRoom?.name ?? ''}
 	allowFileSharing={activeSettings.allowFileSharing}
 	showCommunityOptions={contextType === 'COMMUNITY'}
-	defaultPostType={selectedRoom?.roomType === 'FORUM'
-		? 'THREAD'
-		: selectedRoom?.roomType === 'ANNOUNCEMENT'
-			? 'ANNOUNCEMENT'
-			: 'DISCUSSION'}
+	defaultPostType={composerInitialType ??
+		(selectedRoom?.roomType === 'FORUM'
+			? 'THREAD'
+			: selectedRoom?.roomType === 'ANNOUNCEMENT'
+				? 'ANNOUNCEMENT'
+				: 'DISCUSSION')}
 	{themeColor}
 	submitting={postSubmitting}
 	onSubmit={handleCreatePost}
-	onClose={() => (showPostComposer = false)}
+	onClose={() => {
+		showPostComposer = false;
+		composerInitialType = null;
+	}}
 />
 
 <PollComposerModal

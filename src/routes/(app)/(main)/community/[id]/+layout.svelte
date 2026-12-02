@@ -4,7 +4,9 @@
 		getStandaloneCommunity,
 		type StandaloneCommunity
 	} from '$lib/services/community.services';
+	import { toast } from '$lib/stores/toast.store';
 	import { activeSubItem, showSubMenu, subMenuItems } from '$lib/stores/uiStore';
+	import Icon from '@iconify/svelte';
 	import { onDestroy, onMount, setContext } from 'svelte';
 	import { writable } from 'svelte/store';
 
@@ -25,8 +27,11 @@
 
 	let loading = true;
 	let loadError = '';
+	let copied = false;
 
 	$: communityId = $page.params.id ?? '';
+	$: community = $communityStore.community;
+	$: path = $page.url.pathname;
 
 	async function loadCommunity() {
 		if (!communityId) return;
@@ -77,12 +82,24 @@
 
 	$: if (communityId) {
 		updateSubMenu(communityId);
-		const path = $page.url.pathname;
 		if (path.endsWith('/members')) activeSubItem.set('Members');
 		else if (path.endsWith('/linked')) activeSubItem.set('Linked Events');
 		else if (path.endsWith('/settings')) activeSubItem.set('Settings');
 		else activeSubItem.set('Workspace');
 		showSubMenu.set(true);
+	}
+
+	async function copyStorefrontUrl() {
+		if (typeof window === 'undefined' || !community) return;
+		const url = `${window.location.origin}/communities/${community.slug || community._id}`;
+		try {
+			await navigator.clipboard.writeText(url);
+			copied = true;
+			toast.success('Public link copied');
+			setTimeout(() => (copied = false), 2000);
+		} catch {
+			toast.error('Unable to copy link');
+		}
 	}
 
 	onDestroy(() => {
@@ -94,8 +111,9 @@
 
 {#if loading}
 	<div class="w-full min-w-0 space-y-4 py-6">
-		<div class="h-36 animate-pulse rounded-2xl bg-white/70"></div>
-		<div class="h-64 animate-pulse rounded-2xl bg-white/70"></div>
+		<div class="h-14 animate-pulse rounded-2xl bg-white/75"></div>
+		<div class="h-44 animate-pulse rounded-2xl bg-white/75"></div>
+		<div class="h-64 animate-pulse rounded-2xl bg-white/75"></div>
 	</div>
 {:else if loadError}
 	<div class="flex min-h-[50vh] w-full min-w-0 flex-col items-center justify-center gap-3 text-center">
@@ -105,7 +123,101 @@
 		</a>
 	</div>
 {:else}
-	<div class="w-full min-w-0">
+	<div class="w-full min-w-0 space-y-5">
+		<!-- Persistent Community Studio Sub-Header -->
+		{#if community}
+			{@const activeKey = path.endsWith('/members')
+				? 'members'
+				: path.endsWith('/linked')
+					? 'linked'
+					: path.endsWith('/settings')
+						? 'settings'
+						: 'spaces'}
+			<div class="rounded-2xl border border-black/[0.07] bg-white/95 p-3 shadow-2xs backdrop-blur-md">
+				<!-- Row 1: Identity + Share/Storefront -->
+				<div class="flex items-center justify-between gap-3">
+					<div class="flex min-w-0 items-center gap-2.5">
+						<a
+							href="/community"
+							class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-black/10 bg-[#FAFAFC] text-[#17161E] hover:bg-black/5"
+							aria-label="Back to Community Hub"
+						>
+							<Icon icon="mdi:arrow-left" width="16" />
+						</a>
+						<div class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-[#513BE2] to-[#DB3EC6] text-xs font-bold text-white">
+							{#if community.avatarUrl}
+								<img src={community.avatarUrl} alt={community.name} class="h-full w-full object-cover" />
+							{:else}
+								{community.name.charAt(0).toUpperCase()}
+							{/if}
+						</div>
+						<div class="min-w-0">
+							<div class="flex items-center gap-1.5">
+								<span class="truncate text-sm font-bold text-[#17161E]">{community.name}</span>
+								{#if community.visibility === 'PAID'}
+									<span class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+										Paid · ₦
+									</span>
+								{:else if community.visibility === 'PRIVATE'}
+									<span class="shrink-0 rounded-full bg-black/8 px-2 py-0.5 text-[10px] font-semibold text-[#4B4958]">
+										Private
+									</span>
+								{/if}
+							</div>
+							<p class="truncate text-[11px] text-[#6B6878]">Community Studio</p>
+						</div>
+					</div>
+
+					<div class="flex shrink-0 items-center gap-1.5">
+						<button
+							type="button"
+							on:click={copyStorefrontUrl}
+							aria-label="Copy storefront link"
+							class="inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-xl border border-black/10 bg-white text-xs font-semibold text-[#17161E] hover:bg-black/5 sm:w-auto sm:px-3"
+						>
+							<Icon icon={copied ? 'mdi:check' : 'mdi:share-variant-outline'} width="15" />
+							<span class="hidden sm:inline">{copied ? 'Copied' : 'Copy Link'}</span>
+						</button>
+						<a
+							href={`/communities/${community.slug || community._id}`}
+							target="_blank"
+							rel="noopener noreferrer"
+							aria-label="Open public storefront"
+							class="inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-xl bg-[#513BE2]/10 text-xs font-semibold text-[#513BE2] hover:bg-[#513BE2]/15 sm:w-auto sm:px-3"
+						>
+							<Icon icon="mdi:open-in-new" width="15" />
+							<span class="hidden sm:inline">Storefront</span>
+						</a>
+					</div>
+				</div>
+
+				<!-- Row 2: Full-width Nav Pills -->
+				<nav class="no-scrollbar mt-2.5 flex items-center gap-1 overflow-x-auto border-t border-black/6 pt-2.5">
+					{#each [
+						{ key: 'spaces', label: 'Spaces', href: `/community/${community._id}`, icon: 'mdi:forum-outline' },
+						{
+							key: 'members',
+							label: `Members${community.stats?.memberCount ? ` (${community.stats.memberCount})` : ''}`,
+							href: `/community/${community._id}/members`,
+							icon: 'mdi:account-group-outline'
+						},
+						{ key: 'linked', label: 'Events & Collections', href: `/community/${community._id}/linked`, icon: 'mdi:calendar-star-outline' },
+						{ key: 'settings', label: 'Settings & Plans', href: `/community/${community._id}/settings`, icon: 'mdi:cog-outline' }
+					] as navItem (navItem.key)}
+						<a
+							href={navItem.href}
+							class="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold transition {activeKey === navItem.key
+								? 'bg-[#17161E] text-white shadow-2xs'
+								: 'text-[#6B6878] hover:bg-black/5 hover:text-[#17161E]'}"
+						>
+							<Icon icon={navItem.icon} width="14" />
+							{navItem.label}
+						</a>
+					{/each}
+				</nav>
+			</div>
+		{/if}
+
 		<slot />
 	</div>
 {/if}

@@ -220,8 +220,23 @@
 		<!-- Collection Community -->
 		<div class="flex items-start justify-between gap-4 pb-2 pt-4">
 			<div class="flex flex-col">
-				<span class="text-[#131517]">Collection Community Forum</span>
-				<span class="text-sm text-[#9a9c9c]">Enable a persistent community forum and chat rooms on the public collection page.</span>
+				<div class="flex flex-wrap items-center gap-2">
+					<span class="text-[#131517]">Collection Community Forum</span>
+					{#if communityEnabled}
+						<span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+							Active
+						</span>
+					{/if}
+				</div>
+				<span class="text-sm text-[#9a9c9c]">Enable a persistent community forum and chat spaces on the public collection page.</span>
+				{#if communityEnabled && collectionId}
+					<a
+						href="/collection/{collectionId}/engage"
+						class="mt-1.5 inline-flex w-fit items-center gap-1 text-xs font-semibold text-[#513BE2] hover:underline"
+					>
+						Configure Rooms &amp; Permissions in Engage →
+					</a>
+				{/if}
 			</div>
 			<button
 				type="button"

@@ -524,6 +524,7 @@
 						contextId={collection._id}
 						{initialRoomId}
 						mode="participant"
+						hideHeaderBanner={true}
 						{themeColor}
 						authRedirectUrl={`/auth?returnUrl=${encodeURIComponent(`/c/${slug}?tab=community`)}`}
 					/>

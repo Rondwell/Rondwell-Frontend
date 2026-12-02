@@ -140,6 +140,7 @@
 									eventTitle={t.eventTitle}
 									themeColor={NEUTRAL_THEME}
 									variant="ghost"
+									align="end"
 									label="Add to calendar"
 								/>
 							{/if}

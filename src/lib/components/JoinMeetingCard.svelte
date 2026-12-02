@@ -328,6 +328,7 @@
 						{eventTitle}
 						{themeColor}
 						variant="ghost"
+						align="end"
 						label="Calendar"
 					/>
 				{/if}

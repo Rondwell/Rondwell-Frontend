@@ -32,6 +32,8 @@ export interface SeoMeta {
 		endDate?: string;
 		location?: string;
 	};
+	/** Optional keywords for discovery & generative search engines. */
+	keywords?: string[];
 	/** JSON-LD structured data object (serialised into a script tag). */
 	jsonLd?: Record<string, unknown> | Record<string, unknown>[] | null;
 }

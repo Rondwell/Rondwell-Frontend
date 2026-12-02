@@ -22,5 +22,8 @@ export {
 	buildBoothSeo,
 	// Celebration layer — WhatsApp-first share surfaces.
 	buildWishlistSeo,
-	buildGiftLinkSeo
+	buildGiftLinkSeo,
+	// Communities — Standalone & Event Community SEO / GEO.
+	buildCommunitySeo,
+	buildEventCommunitySeo
 } from './builders';

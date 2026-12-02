@@ -39,7 +39,13 @@
 	{#if meta.noindex}
 		<meta name="robots" content="noindex, nofollow" />
 	{:else}
-		<meta name="robots" content="index, follow" />
+		<meta
+			name="robots"
+			content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
+		/>
+	{/if}
+	{#if meta.keywords?.length}
+		<meta name="keywords" content={meta.keywords.join(', ')} />
 	{/if}
 
 	<!-- Open Graph (Facebook, WhatsApp, Telegram, LinkedIn, iMessage) -->

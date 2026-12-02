@@ -2,6 +2,7 @@
 	import type { StandaloneCommunity } from '$lib/services/community.services';
 	import { resolveTheme } from '$lib/utils/colors';
 	import Icon from '@iconify/svelte';
+	import CommunityFallbackBanner from './CommunityFallbackBanner.svelte';
 
 	interface Props {
 		community: StandaloneCommunity;
@@ -46,15 +47,12 @@
 						class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
 					/>
 				{:else}
-					<div class="absolute inset-0 bg-gradient-to-br from-[#513BE2]/90 via-[#963DD4]/80 to-[#DB3EC6]/85"></div>
-					<div
-						class="pointer-events-none absolute inset-0 opacity-25"
-						style="background-image: radial-gradient(rgba(255,255,255,0.7) 1px, transparent 1px); background-size: 14px 14px;"
-					></div>
-					<div
-						class="pointer-events-none absolute top-2 right-2 h-20 w-20 rounded-full opacity-35 blur-2xl"
-						style={`background: ${theme.button || '#ffffff'};`}
-					></div>
+					<CommunityFallbackBanner
+						name={community.name}
+						category={community.category || 'Community'}
+						themeColor={community.themeColor || 'Default'}
+						variant="card"
+					/>
 				{/if}
 				<div class="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent"></div>
 				<div class="absolute top-2.5 right-2.5 flex items-center gap-1.5">

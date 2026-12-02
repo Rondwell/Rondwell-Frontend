@@ -12,6 +12,7 @@ import type { SeoMeta } from './types';
 import {
 	buildDescription,
 	canonical,
+	isTransformableImageSource,
 	ogImageUrl,
 	resolveOgImage,
 	stripHtml,
@@ -634,6 +635,302 @@ export function buildGiftLinkSeo(link: any, slug: string): SeoMeta {
 		url,
 		ogType: 'website',
 		imageAlt: ownerName ? `${title} — a gift link for ${ownerName}` : title,
+		jsonLd
+	};
+}
+
+function shortCacheTag(seed: string): string {
+	let h = 2166136261;
+	for (let i = 0; i < seed.length; i++) {
+		h ^= seed.charCodeAt(i);
+		h = Math.imul(h, 16777619);
+	}
+	return (h >>> 0).toString(36);
+}
+
+/* ───────────────────── Standalone Community ───────────────────── */
+
+export function buildCommunitySeo(
+	community: any,
+	slug: string,
+	opts: { tiers?: any[]; links?: any[] } = {}
+): SeoMeta {
+	const name = stripHtml(community?.name) || 'Community';
+	const rawDesc = stripHtml(community?.description);
+	const url = canonical(`/communities/${slug}`);
+	const category = stripHtml(community?.category) || 'Community';
+	const visibility = String(community?.visibility || 'PUBLIC').toUpperCase();
+	const joinPolicy = String(community?.joinPolicy || 'OPEN').toUpperCase();
+	const hashtags: string[] = Array.isArray(community?.hashtags)
+		? community.hashtags
+				.map((t: unknown) => stripHtml(String(t ?? '')).replace(/^#+/, ''))
+				.filter(Boolean)
+		: [];
+	const memberCount = Number(community?.stats?.memberCount ?? 0);
+	const followerCount = Number(community?.stats?.followerCount ?? 0);
+	const roomCount = Number(community?.stats?.roomCount ?? 0);
+
+	const rawCover = community?.coverImageUrl ? String(community.coverImageUrl).trim() : '';
+	const resolvedCover = rawCover ? resolveOgImage(rawCover) : '';
+	const hasUsableCustomCover = Boolean(rawCover && isTransformableImageSource(resolvedCover));
+	const versionTag = shortCacheTag(
+		`${community?.updatedAt ?? ''}|${name}|${category}|${community?.themeColor ?? ''}|${visibility}|${memberCount}`
+	);
+	const image = hasUsableCustomCover
+		? ogImageUrl(resolvedCover)
+		: `${SITE.url}/api/og/community/${encodeURIComponent(slug)}.png?v=${versionTag}`;
+	const imageType = hasUsableCustomCover ? OG_IMAGE.mime : 'image/png';
+
+	const accessLabel =
+		visibility === 'PAID'
+			? 'Paid membership (NGN)'
+			: joinPolicy === 'APPROVAL_REQUIRED'
+				? 'Approval-based membership'
+				: 'Open membership';
+
+	const membersFact =
+		memberCount > 0 ? `${memberCount} member${memberCount === 1 ? '' : 's'}` : '';
+	const roomsFact = roomCount > 0 ? `${roomCount} space${roomCount === 1 ? '' : 's'}` : '';
+	const hashtagFact = hashtags.length > 0 ? `#${hashtags[0]}` : '';
+
+	const description = buildDescription(
+		rawDesc,
+		[category, accessLabel, membersFact, roomsFact, hashtagFact],
+		`Join ${name} on ${SITE.name} -- discussions, live chat rooms, polls, and connected events.`
+	);
+
+	const tiers = Array.isArray(opts.tiers) ? opts.tiers.filter((t) => t?.isActive !== false) : [];
+	const links = Array.isArray(opts.links) ? opts.links : [];
+
+	const offers = tiers.map((tier: any) => ({
+		'@type': 'Offer',
+		name: stripHtml(tier.name) || 'Membership',
+		description: stripHtml(tier.description) || `${name} paid membership tier`,
+		price: String(tier.price ?? 0),
+		priceCurrency: tier.currency || 'NGN',
+		availability: 'https://schema.org/InStock',
+		url
+	}));
+
+	const linkedEvents = links
+		.filter((l: any) => l?.targetType === 'EVENT' && l?.targetId)
+		.slice(0, 8)
+		.map((l: any) => ({
+			'@type': 'Event',
+			name: stripHtml(l.targetTitle) || 'Connected Event',
+			url: canonical(`/event-page/${l.targetId}`)
+		}));
+
+	const membershipAnswer =
+		visibility === 'PAID'
+			? tiers.length > 0
+				? `${name} is a paid NGN community on ${SITE.name} with plans starting at NGN ${Math.min(...tiers.map((t: any) => Number(t.price ?? 0))).toLocaleString('en-NG')}. Visit ${url} to subscribe and unlock member rooms.`
+				: `${name} is a paid community on ${SITE.name}. Visit ${url} to follow updates or check available NGN membership plans.`
+			: joinPolicy === 'APPROVAL_REQUIRED'
+				? `${name} uses approval-based membership on ${SITE.name}. Sign in at ${url} and click Request to Join for organizer review.`
+				: `${name} is open to join on ${SITE.name}. Sign in at ${url} and click Join to enter its rooms, live chat, polls, and discussions.`;
+
+	const keywords = [
+		name,
+		category,
+		...hashtags.slice(0, 6),
+		`${name} community`,
+		`${SITE.name} community`
+	].filter(Boolean);
+
+	const jsonLd = {
+		'@context': 'https://schema.org',
+		'@graph': [
+			{
+				'@type': 'CollectionPage',
+				'@id': `${url}#webpage`,
+				url,
+				name: `${name} | ${SITE.name}`,
+				description,
+				inLanguage: 'en',
+				keywords: keywords.join(', '),
+				...(community?.updatedAt ? { dateModified: new Date(community.updatedAt).toISOString() } : {}),
+				primaryImageOfPage: {
+					'@type': 'ImageObject',
+					url: image,
+					width: OG_IMAGE.width,
+					height: OG_IMAGE.height
+				},
+				about: { '@id': `${url}#community` }
+			},
+			{
+				'@type': 'Organization',
+				'@id': `${url}#community`,
+				name,
+				description: truncate(rawDesc, 200) || description,
+				url,
+				image,
+				...(community?.avatarUrl ? { logo: resolveOgImage(community.avatarUrl) } : {}),
+				knowsAbout: [category, ...hashtags],
+				parentOrganization: { '@type': 'Organization', name: SITE.name, url: SITE.url },
+				interactionStatistic: [
+					{
+						'@type': 'InteractionCounter',
+						interactionType: 'https://schema.org/JoinAction',
+						userInteractionCount: memberCount
+					},
+					{
+						'@type': 'InteractionCounter',
+						interactionType: 'https://schema.org/FollowAction',
+						userInteractionCount: followerCount
+					}
+				],
+				...(offers.length > 0 ? { makesOffer: offers } : {}),
+				...(linkedEvents.length > 0 ? { event: linkedEvents } : {})
+			},
+			{
+				'@type': 'BreadcrumbList',
+				itemListElement: [
+					{ '@type': 'ListItem', position: 1, name: SITE.name, item: SITE.url },
+					{
+						'@type': 'ListItem',
+						position: 2,
+						name: 'Discover Communities',
+						item: canonical('/discover?tab=community')
+					},
+					{ '@type': 'ListItem', position: 3, name, item: url }
+				]
+			},
+			{
+				'@type': 'FAQPage',
+				mainEntity: [
+					{
+						'@type': 'Question',
+						name: `What is ${name}?`,
+						acceptedAnswer: {
+							'@type': 'Answer',
+							text:
+								rawDesc ||
+								`${name} is a ${category.toLowerCase()} community on ${SITE.name} with discussion forums, live chat spaces, polls, and connected events.`
+						}
+					},
+					{
+						'@type': 'Question',
+						name: `How do I join ${name}?`,
+						acceptedAnswer: {
+							'@type': 'Answer',
+							text: membershipAnswer
+						}
+					},
+					{
+						'@type': 'Question',
+						name: `What can members do inside ${name}?`,
+						acceptedAnswer: {
+							'@type': 'Answer',
+							text: `${name} features ${roomCount > 0 ? `${roomCount} active spaces` : 'dedicated community spaces'} for formatted discussions, photo threads, real-time live chat, community polls, and connected event updates.`
+						}
+					}
+				]
+			}
+		]
+	};
+
+	return {
+		title: titleOf(`${name} — Community`),
+		description,
+		image,
+		imageType,
+		imageWidth: OG_IMAGE.width,
+		imageHeight: OG_IMAGE.height,
+		url,
+		ogType: 'website',
+		imageAlt: `${name} — Rondwell Community`,
+		noindex: visibility === 'PRIVATE',
+		keywords,
+		jsonLd
+	};
+}
+
+/* ─────────────────────── Event Community Forum ─────────────────────── */
+
+export function buildEventCommunitySeo(
+	event: any,
+	canonicalPath: string,
+	attendeeCount = 0
+): SeoMeta {
+	const eventName = stripHtml(event?.title) || 'Event';
+	const communityTitle = `${eventName} Community`;
+	const rawDesc = stripHtml(event?.description);
+	const url = canonical(canonicalPath);
+	const eventId = String(event?._id || event?.id || '');
+	const eventUrl = event?.customLinkSlug
+		? canonical(`/e/${event.customLinkSlug}`)
+		: canonical(`/event-page/${eventId}`);
+
+	const rawCover = event?.coverPictureUrl || event?.displayPictureUrl || '';
+	const resolvedCover = rawCover ? resolveOgImage(rawCover) : '';
+	const hasUsableCustomCover = Boolean(rawCover && isTransformableImageSource(resolvedCover));
+	const versionTag = shortCacheTag(
+		`${event?.updatedAt ?? ''}|${eventName}|${event?.themeColor ?? ''}`
+	);
+	const image = hasUsableCustomCover
+		? ogImageUrl(resolvedCover)
+		: `${SITE.url}/api/og/event-community/${encodeURIComponent(eventId)}.png?v=${versionTag}`;
+	const imageType = hasUsableCustomCover ? OG_IMAGE.mime : 'image/png';
+
+	const description = buildDescription(
+		rawDesc,
+		[
+			'Event Community Forum',
+			attendeeCount > 0 ? `${attendeeCount} attendees` : '',
+			event?.category ? stripHtml(event.category) : ''
+		],
+		`Join the ${communityTitle} on ${SITE.name} for live attendee discussions, Q&A threads, polls, and event updates.`
+	);
+
+	const jsonLd = {
+		'@context': 'https://schema.org',
+		'@graph': [
+			{
+				'@type': 'WebPage',
+				'@id': `${url}#webpage`,
+				url,
+				name: `${communityTitle} | ${SITE.name}`,
+				description,
+				inLanguage: 'en',
+				primaryImageOfPage: {
+					'@type': 'ImageObject',
+					url: image,
+					width: OG_IMAGE.width,
+					height: OG_IMAGE.height
+				},
+				about: {
+					'@type': 'Event',
+					name: eventName,
+					url: eventUrl,
+					...(event?.startDateTime
+						? { startDate: new Date(event.startDateTime).toISOString() }
+						: {})
+				}
+			},
+			{
+				'@type': 'BreadcrumbList',
+				itemListElement: [
+					{ '@type': 'ListItem', position: 1, name: SITE.name, item: SITE.url },
+					{ '@type': 'ListItem', position: 2, name: eventName, item: eventUrl },
+					{ '@type': 'ListItem', position: 3, name: 'Community', item: url }
+				]
+			}
+		]
+	};
+
+	return {
+		title: titleOf(communityTitle),
+		description,
+		image,
+		imageType,
+		imageWidth: OG_IMAGE.width,
+		imageHeight: OG_IMAGE.height,
+		url,
+		ogType: 'website',
+		imageAlt: `${communityTitle} — Rondwell`,
+		noindex: String(event?.visibility || '').toUpperCase() === 'PRIVATE',
+		keywords: [communityTitle, eventName, 'Event Community', `${SITE.name} Community`],
 		jsonLd
 	};
 }

@@ -1,8 +1,14 @@
 <script lang="ts">
+	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
+	import Seo from '$lib/components/Seo.svelte';
 	import ThemeBackdrop from '$lib/components/ThemeBackdrop.svelte';
-	import { CommunityAccessGateModal, CommunityWorkspace } from '$lib/components/community';
+	import {
+		CommunityAccessGateModal,
+		CommunityFallbackBanner,
+		CommunityWorkspace
+	} from '$lib/components/community';
 	import {
 		followStandaloneCommunity,
 		getStandaloneCommunity,
@@ -25,20 +31,23 @@
 	import Icon from '@iconify/svelte';
 	import { onDestroy, onMount } from 'svelte';
 
-	let loading = true;
+	export let data: any = null;
+
+	let community: StandaloneCommunity | null = data?.initialCommunity ?? null;
+	let loading = !community;
 	let notFound = false;
-	let community: StandaloneCommunity | null = null;
 	let viewerRole = 'NONE';
 	let viewerFollowing = false;
 	let requiresPayment = false;
-	let themeColor: Color = DEFAULT_THEME;
+	let themeColor: Color = community ? resolveTheme(community.themeColor) : DEFAULT_THEME;
 	let actionBusy = false;
 	let copied = false;
-	let linkedItems: CommunityLink[] = [];
-	let tiers: CommunityTier[] = [];
-	let tiersLoaded = false;
+	let linkedItems: CommunityLink[] = data?.initialLinks ?? [];
+	let tiers: CommunityTier[] = data?.initialTiers ?? [];
+	let tiersLoaded = tiers.length > 0 || (community ? community.visibility !== 'PAID' : false);
 	let showPayModal = false;
 	let selectedTierForModal = '';
+	let loadedSlug = '';
 
 	$: slug = $page.params.slug ?? '';
 	$: initialRoomId = $page.url.searchParams.get('room') ?? undefined;
@@ -47,15 +56,18 @@
 	$: isPending = community?.viewerMemberStatus === 'PENDING';
 	$: activeTiers = tiers.filter((t) => t.isActive !== false);
 
-	async function loadCommunity() {
+	async function loadCommunity(silent = false) {
 		if (!slug) {
 			notFound = true;
 			loading = false;
 			return;
 		}
-		loading = true;
+		loadedSlug = slug;
+		if (!silent) {
+			loading = true;
+			tiersLoaded = false;
+		}
 		notFound = false;
-		tiersLoaded = false;
 		try {
 			const res = await getStandaloneCommunity(slug);
 			community = res.community;
@@ -72,7 +84,7 @@
 						tiers = resTiers ?? [];
 					})
 					.catch(() => {
-						tiers = [];
+						if (!silent) tiers = [];
 					})
 					.finally(() => {
 						tiersLoaded = true;
@@ -111,13 +123,23 @@
 				}
 			}
 		} catch {
-			notFound = true;
+			if (!silent) {
+				notFound = true;
+				community = null;
+			}
 		} finally {
 			loading = false;
 		}
 	}
 
-	onMount(loadCommunity);
+	onMount(() => {
+		if (community) applyThemeColor(themeColor);
+		void loadCommunity(Boolean(community));
+	});
+	$: if (browser && loadedSlug && slug && slug !== loadedSlug) {
+		community = null;
+		void loadCommunity(false);
+	}
 	onDestroy(resetThemeColor);
 
 	function ensureAuth(): boolean {
@@ -208,12 +230,7 @@
 	}
 </script>
 
-<svelte:head>
-	<title>{community ? `${community.name} | Rondwell Community` : 'Community | Rondwell'}</title>
-	{#if community?.description}
-		<meta name="description" content={community.description} />
-	{/if}
-</svelte:head>
+<Seo seo={data?.seo} />
 
 <div class="relative min-h-screen w-full overflow-x-hidden pb-24 sm:pb-16" style={`background: ${themeColor.backdrop ?? themeColor.bg}; color: ${themeColor.text};`}>
 	<ThemeBackdrop theme={themeColor} />
@@ -303,10 +320,12 @@
 					{#if community.coverImageUrl}
 						<img src={community.coverImageUrl} alt={community.name} class="h-full w-full object-cover" />
 					{:else}
-						<div
-							class="pointer-events-none absolute inset-0 opacity-25"
-							style="background-image: radial-gradient(rgba(255,255,255,0.65) 1px, transparent 1px); background-size: 16px 16px;"
-						></div>
+						<CommunityFallbackBanner
+							name={community.name}
+							category={community.category || 'Community'}
+							themeColor={community.themeColor || 'Default'}
+							variant="hero"
+						/>
 					{/if}
 					<div class="absolute inset-0 bg-gradient-to-t from-black/50 via-black/10 to-transparent"></div>
 					<div class="absolute top-3 right-3 flex items-center gap-2 sm:top-4 sm:right-4">

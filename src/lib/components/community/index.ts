@@ -1,5 +1,6 @@
 export { default as CollectionCommunitySetup } from './CollectionCommunitySetup.svelte';
 export { default as CommunityAccessGateModal } from './CommunityAccessGateModal.svelte';
+export { default as CommunityFallbackBanner } from './CommunityFallbackBanner.svelte';
 export { default as CommunityFeed } from './CommunityFeed.svelte';
 export { default as StandaloneCommunityCard } from './StandaloneCommunityCard.svelte';
 export { default as CommunityLiveBadge } from './CommunityLiveBadge.svelte';

@@ -49,6 +49,7 @@
   "dependencies": {
     "@carbon/charts-svelte": "^1.22.18",
     "@iconify/svelte": "^5.2.1",
+    "@resvg/resvg-wasm": "^2.6.2",
     "@sveltejs/adapter-netlify": "^5.0.2",
     "@tiptap/core": "^3.20.1",
     "@tiptap/extension-image": "^3.20.4",

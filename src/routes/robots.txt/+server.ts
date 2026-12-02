@@ -2,12 +2,20 @@ import type { RequestHandler } from './$types';
 
 const SITE = 'https://rondwell.com';
 
-// Keep crawl budget on public content; block private/dashboard + auth areas.
+// Keep crawl budget on public content (events, collections, communities, OG images);
+// block private workspace/dashboard/studio & auth areas.
 const body = `User-agent: *
 Allow: /
+Allow: /communities/
+Allow: /api/og/
 Disallow: /create-event
 Disallow: /subscription
 Disallow: /onboarding
+Disallow: /community/create
+Disallow: /community/*/settings
+Disallow: /community/*/members
+Disallow: /community/*/linked
+Disallow: /hq
 
 Sitemap: ${SITE}/sitemap.xml
 `;

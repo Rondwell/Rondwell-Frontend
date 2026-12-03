@@ -1,20 +1,72 @@
 <!-- src/routes/event/+page.svelte -->
 <script lang="ts">
-import { goto } from '$app/navigation';
+import { afterNavigate, goto } from '$app/navigation';
 import { page } from '$app/stores';
 import { getEventAttendees, updateEvent, uploadEventPhoto } from '$lib/services/event.services';
 import { getEventSalesSummary } from '$lib/services/wallet.services';
-import { getEventCache, invalidateEventCache } from '$lib/stores/eventCache.store';
+import {
+	getEventCache,
+	invalidateEventCache,
+	refreshEventCache,
+	updateEventCache
+} from '$lib/stores/eventCache.store';
 import { toast } from '$lib/stores/toast.store';
 import { clickOutside } from '$lib/utils/constant';
 import { cleanErrorMessage } from '$lib/utils/errorMessage';
+import {
+	describeTimeZone,
+	formatDateInZone,
+	formatInZone,
+	wallClockDateInZone
+} from '$lib/utils/eventTime';
 import { formatMoney } from '$lib/utils/money';
 import Icon from '@iconify/svelte';
+import { onDestroy, onMount } from 'svelte';
 import InviteGuestsModal from './components/InviteGuestsModal.svelte';
 import SendPostModal from './components/SendPostModal.svelte';
 import TransferEventModal from './settings/components/TransferEventModal.svelte';
 
-$: eventId = $page.params.id;
+$: eventId = $page.params.id ?? '';
+
+let rawEvent: any = null;
+let collections: any[] = [];
+let loading = true;
+let error = '';
+
+let boundEventId = '';
+let unsubCache: Array<() => void> = [];
+
+function unbindEventCache() {
+	for (const u of unsubCache) u();
+	unsubCache = [];
+}
+
+/**
+ * Subscribe explicitly to the event cache stores.
+ * Svelte's writable stores notify subscribers synchronously on subscribe,
+ * avoiding Svelte 5 legacy `$:` topological hoisting issues on back-navigation.
+ */
+function bindEventCache(id: string) {
+	if (!id || id === boundEventId) return;
+	boundEventId = id;
+	unbindEventCache();
+
+	const stores = getEventCache(id);
+	unsubCache = [
+		stores.event.subscribe((v) => {
+			rawEvent = v;
+		}),
+		stores.collections.subscribe((v) => {
+			collections = v;
+		}),
+		stores.loading.subscribe((v) => {
+			loading = v;
+		}),
+		stores.error.subscribe((v) => {
+			error = v;
+		})
+	];
+}
 
 let uploadingPhoto = false;
 let photoInput: HTMLInputElement;
@@ -46,6 +98,10 @@ let memoriesPhotoCount = 0;
 let memoriesPendingCount = 0;
 let memoriesContributorCount = 0;
 
+$: if (eventId) {
+	bindEventCache(eventId);
+}
+
 $: giftRegistryOn = rawEvent?.giftRegistry?.enabled === true;
 $: contributionsOn =
 	rawEvent?.donationsEnabled === true && rawEvent?.guestContributions?.enabled === true;
@@ -53,26 +109,52 @@ $: budgetOn = rawEvent?.budget?.enabled === true;
 $: promoterOn = rawEvent?.promoter?.enabled === true;
 $: memoriesOn = rawEvent?.memories?.enabled === true;
 
-// Use cached event data — no re-fetch on tab switch
-$: ({ event: eventStore, collections: collectionsStore, loading: loadingStore, error: errorStore } = getEventCache(eventId!));
-$: rawEvent = $eventStore;
-$: collections = $collectionsStore;
-$: loading = $loadingStore;
-$: error = $errorStore;
+$: showSkeleton = loading || (!rawEvent && !error);
 
-// Fetch attendees when eventId is available
-$: if (eventId) {
-	fetchAttendees(eventId);
-	fetchEarnings(eventId);
+// Track last rollups key so toggling a feature in Settings/Planning and returning
+// to Overview triggers the corresponding rollup fetch too.
+let lastRollupKey = '';
+$: {
+	const rollupKey =
+		eventId && rawEvent
+			? `${eventId}:${giftRegistryOn}:${budgetOn}:${promoterOn}:${memoriesOn}`
+			: '';
+	if (rollupKey && rollupKey !== lastRollupKey) {
+		lastRollupKey = rollupKey;
+		void fetchFeatureRollups(eventId);
+	}
 }
 
-// Separate from the block above because it depends on `rawEvent` having
-// loaded (the feature flags decide which rollups are worth fetching at all).
-let rollupsFetchedFor = '';
-$: if (eventId && rawEvent && rollupsFetchedFor !== eventId) {
-	rollupsFetchedFor = eventId;
-	fetchFeatureRollups(eventId);
+function triggerOverviewRefresh(eid: string) {
+	if (!eid) return;
+	bindEventCache(eid);
+	// Stale-while-revalidate fast refresh: keeps cached event visible while
+	// pulling fresh data from API in the background, or shows skeleton if empty.
+	void refreshEventCache(eid, { silent: Boolean(rawEvent) });
+	void fetchAttendees(eid);
+	void fetchEarnings(eid);
+	if (rawEvent) {
+		void fetchFeatureRollups(eid);
+	}
 }
+
+onMount(() => {
+	if (eventId) {
+		triggerOverviewRefresh(eventId);
+	}
+});
+
+afterNavigate(({ from }) => {
+	// Skip duplicating the initial mount fetch when `from === null`,
+	// otherwise always fast-refresh on every return navigation to Overview.
+	if (from && eventId) {
+		triggerOverviewRefresh(eventId);
+	}
+});
+
+onDestroy(() => {
+	unbindEventCache();
+});
 
 async function fetchEarnings(eid: string) {
 	earningsLoading = true;
@@ -208,7 +290,7 @@ id: rawEvent._id ?? rawEvent.id,
 title: rawEvent.title ?? 'Untitled Event',
 collection: collectionName,
 collectionId: rawEvent.collectionId ?? '',
-date: formatEventDate(rawEvent.startDateTime),
+date: formatEventDate(rawEvent.startDateTime, rawEvent.timeZone),
 time: formatEventTime(rawEvent.startDateTime, rawEvent.endDateTime, rawEvent.timeZone),
 location: getLocationLabel(rawEvent),
 description: rawEvent.description ?? '',
@@ -217,6 +299,7 @@ approvalRequired: false,
 displayPictureUrl: rawEvent.displayPictureUrl ?? null,
 coverPictureUrl: rawEvent.coverPictureUrl ?? null,
 eventStatus: rawEvent.eventStatus ?? 'DRAFT',
+timeZone: rawEvent.timeZone ?? '',
 visibility: {
 collection: collectionName,
 status: rawEvent.visibility === 'PUBLIC' ? 'Public' : 'Private'
@@ -230,51 +313,43 @@ endDateTime: rawEvent.endDateTime,
 meetingLink: rawEvent.locationDetails?.virtual?.meetingLink ?? null,
 venueAddress: rawEvent.locationDetails?.physical?.venueAddress ?? rawEvent.locationDetails?.physical?.venueName ?? null,
 socialLinks: rawEvent.socialLinks ?? {},
-} : {
-id: eventId,
-title: 'Event',
-collection: 'Collection',
-collectionId: '',
-date: 'Date TBD',
-time: '',
-location: 'Location TBD',
-description: '',
-organizer: '',
-approvalRequired: false,
-displayPictureUrl: null,
-coverPictureUrl: null,
-eventStatus: 'DRAFT',
-visibility: { collection: 'Collection', status: 'Public' },
-invites: { accepted: 0, opened: 0, declined: 0 },
-attendees: fetchedAttendees,
-admins: [] as any[],
-customLinkSlug: '',
-startDateTime: '',
-endDateTime: '',
-meetingLink: null,
-venueAddress: null,
-socialLinks: {},
-};
+} : null;
 
-function formatEventDate(dt: string): string {
+function formatEventDate(dt: string, tz?: string): string {
 if (!dt) return 'Date TBD';
+if (tz) {
+	return formatDateInZone(dt, tz, { weekday: 'long', month: 'short', day: 'numeric' }) || 'Date TBD';
+}
 const d = new Date(dt);
-return d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+return Number.isNaN(d.getTime())
+	? 'Date TBD'
+	: d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
 }
 
-function formatEventTime(start: string, end: string, tz: string): string {
+function formatEventTime(start: string, end: string, tz?: string): string {
 if (!start) return '';
-const sDate = new Date(start);
-const s = sDate.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-if (!end) return tz ? `${s} ${tz}` : s;
-const eDate = new Date(end);
-const e = eDate.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-const tzLabel = tz ? ` ${tz}` : '';
-const sameDay = sDate.getFullYear() === eDate.getFullYear() && sDate.getMonth() === eDate.getMonth() && sDate.getDate() === eDate.getDate();
+const zone = tz || 'UTC';
+const s = tz
+	? formatInZone(start, zone, { hour: 'numeric', minute: '2-digit', hour12: true })
+	: new Date(start).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const tzDisplay = tz ? describeTimeZone(tz, start).offset : '';
+const tzLabel = tzDisplay ? ` ${tzDisplay}` : '';
+if (!end) return `${s}${tzLabel}`;
+const e = tz
+	? formatInZone(end, zone, { hour: 'numeric', minute: '2-digit', hour12: true })
+	: new Date(end).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const sCal = tz ? wallClockDateInZone(start, zone) : new Date(start);
+const eCal = tz ? wallClockDateInZone(end, zone) : new Date(end);
+const sameDay =
+	sCal.getFullYear() === eCal.getFullYear() &&
+	sCal.getMonth() === eCal.getMonth() &&
+	sCal.getDate() === eCal.getDate();
 if (sameDay) {
-return `${s} – ${e}${tzLabel}`;
+	return `${s} – ${e}${tzLabel}`;
 }
-const endDateStr = eDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const endDateStr = tz
+	? formatDateInZone(end, zone, { month: 'short', day: 'numeric' })
+	: eCal.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 return `${s} – ${endDateStr}, ${e}${tzLabel}`;
 }
 
@@ -288,14 +363,22 @@ return event.locationDetails.physical.venueName;
 return 'Location Missing';
 }
 
-function getEventMonth(dt: string): string {
+function getEventMonth(dt: string, tz?: string): string {
 if (!dt) return 'Jan';
-return new Date(dt).toLocaleDateString('en-US', { month: 'short' });
+if (tz) {
+	return formatInZone(dt, tz, { month: 'short' }) || 'Jan';
+}
+const d = new Date(dt);
+return Number.isNaN(d.getTime()) ? 'Jan' : d.toLocaleDateString('en-US', { month: 'short' });
 }
 
-function getEventDay(dt: string): string {
+function getEventDay(dt: string, tz?: string): string {
 if (!dt) return '--';
-return new Date(dt).getDate().toString();
+if (tz) {
+	return String(wallClockDateInZone(dt, tz).getDate());
+}
+const d = new Date(dt);
+return Number.isNaN(d.getTime()) ? '--' : d.getDate().toString();
 }
 
 function isFutureEvent(event: any) {
@@ -320,7 +403,7 @@ if (!file || !eventData) return;
 uploadingPhoto = true;
 try {
 const url = await uploadEventPhoto(eventId!, file, 'DISPLAY');
-eventData = { ...eventData, displayPictureUrl: url };
+updateEventCache(eventId!, (cur) => ({ ...cur, displayPictureUrl: url }));
 } catch (err: any) {
 toast.error(cleanErrorMessage(err.message ?? 'Failed to upload photo'));
 } finally {
@@ -351,12 +434,12 @@ async function handleVisibilityChange(newVisibility: string) {
 	showVisibilityDropdown = false;
 	try {
 		await updateEvent(eventId!, { visibility: newVisibility === 'Private' ? 'PRIVATE' : 'PUBLIC' } as any);
+		updateEventCache(eventId!, (cur) => ({
+			...cur,
+			visibility: newVisibility === 'Private' ? 'PRIVATE' : 'PUBLIC'
+		}));
 		invalidateEventCache(eventId!);
 		toast.success(`Event visibility changed to ${newVisibility}.`);
-		// Update local state immediately
-		if (eventData) {
-			eventData = { ...eventData, visibility: { ...eventData.visibility, status: newVisibility } };
-		}
 	} catch (e: any) {
 		toast.error(cleanErrorMessage(e.message || 'Failed to update visibility'));
 	} finally {
@@ -377,9 +460,9 @@ async function handleVisibilityChange(newVisibility: string) {
 	<!-- Event Header -->
 	<div class="mb-6">
 		<div class="mb-2 flex items-center justify-between">
-			{#if loading}
+			{#if showSkeleton}
 				<div class="h-4 w-32 animate-pulse rounded bg-gray-200"></div>
-			{:else}
+			{:else if eventData}
 				<a href="/collection/{eventData.collectionId}/events" class="flex items-center gap-1 rounded-md px-2 py-1 text-sm text-[#83808D] transition-colors hover:bg-[#F0EFF1]">
 					<span class="flex-shrink-0">In</span>
 					<span class="hidden sm:inline">{eventData.collection}</span>
@@ -396,7 +479,7 @@ async function handleVisibilityChange(newVisibility: string) {
 				<Icon icon="mdi:open-in-new" class="h-3.5 w-3.5 text-[#8A8D90]" />
 			</a>
 		</div>
-		{#if loading}
+		{#if showSkeleton}
 			<div class="mb-4 h-9 w-3/4 animate-pulse rounded bg-gray-200"></div>
 		{:else if eventData}
 			<h1 class="mb-4 text-3xl font-bold md:text-4xl">{eventData.title}</h1>
@@ -410,7 +493,7 @@ async function handleVisibilityChange(newVisibility: string) {
 		</div>
 	{/if}
 
-	{#if loading}
+	{#if showSkeleton}
 		<!-- Action button skeletons -->
 		<div class="mb-4 flex flex-wrap gap-3">
 			<div class="h-[60px] w-full animate-pulse rounded-[12.75px] bg-gray-200 sm:w-[200px]"></div>
@@ -743,9 +826,9 @@ async function handleVisibilityChange(newVisibility: string) {
 							<!-- Date Block -->
 							<div class="flex items-center gap-3 rounded-lg bg-[#F4F4F4]/70 p-3">
 								<div class="flex h-12 w-12 flex-col overflow-hidden rounded-lg border border-[#EBECED] bg-white">
-									<p class="bg-[#EBECED] py-0.5 text-center text-[10px] font-medium uppercase text-[#83808D]">{getEventMonth(eventData.startDateTime)}</p>
+									<p class="bg-[#EBECED] py-0.5 text-center text-[10px] font-medium uppercase text-[#83808D]">{getEventMonth(eventData.startDateTime, eventData.timeZone)}</p>
 									<div class="flex flex-1 items-center justify-center">
-										<p class="text-sm font-semibold text-gray-700">{getEventDay(eventData.startDateTime)}</p>
+										<p class="text-sm font-semibold text-gray-700">{getEventDay(eventData.startDateTime, eventData.timeZone)}</p>
 									</div>
 								</div>
 

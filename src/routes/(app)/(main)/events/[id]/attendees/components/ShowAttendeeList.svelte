@@ -39,8 +39,22 @@
 </script>
 
 {#if open}
-	<div id="ticket" class="triangle top-30px absolute right-0 z-40 mt-2 inline-block max-w-[calc(100vw-2rem)] text-left">
-		<div class="relative w-[330px] max-w-full rounded-xl border border-gray-100 bg-[#FFFCFC] p-4 shadow-lg">
+	<!-- Mobile backdrop so popover behaves cleanly like a floating sheet on phones -->
+	<div
+		class="fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px] sm:hidden"
+		role="presentation"
+		on:click={() => (open = false)}
+	></div>
+	<div id="ticket" class="triangle fixed inset-x-4 bottom-24 z-50 mx-auto max-w-sm text-left sm:absolute sm:inset-auto sm:top-full sm:right-0 sm:z-40 sm:mt-2 sm:inline-block sm:w-[330px] sm:max-w-[calc(100vw-2rem)]">
+		<div class="relative w-full rounded-2xl border border-gray-100 bg-[#FFFCFC] p-4 shadow-2xl sm:rounded-xl sm:shadow-lg">
+			<button
+				type="button"
+				aria-label="Close visibility settings"
+				on:click={() => (open = false)}
+				class="absolute top-3 right-3 flex h-7 w-7 items-center justify-center rounded-full bg-gray-100 text-xs font-semibold text-gray-600 hover:bg-gray-200 sm:hidden"
+			>
+				✕
+			</button>
 			<!-- Icon -->
 			<div class="mb-3 flex h-[52px] w-[52px] items-center justify-center rounded-full bg-[#EFF0F0]">
 				<div class="flex h-8 w-8 items-center justify-center">

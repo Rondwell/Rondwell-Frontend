@@ -229,6 +229,10 @@ const config = {
 				'font-src': ['self', 'https://fonts.gstatic.com', 'data:'],
 				// S3/CloudFront event images, QR data URLs, and the Netlify Image CDN.
 				'img-src': ['self', 'data:', 'blob:', 'https:'],
+				// Allow live camera MediaStream / blob playback for QR check-in scanners.
+				'media-src': ['self', 'blob:', 'mediastream:'],
+				// Allow Vite/module workers and barcode decoding workers when used.
+				'worker-src': ['self', 'blob:'],
 				// Derived from VITE_API_URL / VITE_EVENT_API_URL /
 				// VITE_COMMUNITY_WS_URL — see the note at the top of this file.
 				'connect-src': connectSrc,

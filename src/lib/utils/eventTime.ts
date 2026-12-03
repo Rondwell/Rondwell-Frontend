@@ -53,12 +53,59 @@ export interface WallClock {
 }
 
 /**
- * The parts of an instant, as they read in a given IANA zone.
+ * Parse a fixed offset timezone string (`UTC`, `GMT`, `GMT+1`, `GMT+01:00`,
+ * `UTC-05:30`, `+01:00`, `-0400`) into signed minutes east of UTC.
+ *
+ * Returns `null` for IANA names (like `Africa/Lagos`) or unrecognized strings.
+ */
+export function parseFixedOffsetMinutes(timeZone: string): number | null {
+	const raw = String(timeZone ?? '').trim().toUpperCase();
+	if (!raw) return null;
+	if (raw === 'UTC' || raw === 'GMT' || raw === 'Z' || raw === 'ETC/UTC' || raw === 'ETC/GMT') {
+		return 0;
+	}
+
+	const match = raw.match(/^(?:(?:GMT|UTC)\s*)?([+-])(\d{1,2})(?::?(\d{2}))?$/);
+	if (!match) return null;
+
+	const sign = match[1] === '-' ? -1 : 1;
+	const hours = Number(match[2]);
+	const minutes = Number(match[3] ?? '0');
+	if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours > 14 || minutes > 59) {
+		return null;
+	}
+	return sign * (hours * 60 + minutes);
+}
+
+/** Format an offset in minutes as `GMT+01:00` or `UTC`. */
+export function formatOffsetMinutes(offsetMin: number): string {
+	if (offsetMin === 0) return 'GMT+00:00';
+	const sign = offsetMin >= 0 ? '+' : '-';
+	const abs = Math.abs(offsetMin);
+	const h = String(Math.floor(abs / 60)).padStart(2, '0');
+	const m = String(abs % 60).padStart(2, '0');
+	return `GMT${sign}${h}:${m}`;
+}
+
+/**
+ * The parts of an instant, as they read in a given IANA or fixed-offset zone.
  *
  * `formatToParts` is used rather than string parsing because the format varies
  * by locale and `en-CA`'s ISO-like output is not guaranteed across runtimes.
  */
 function partsInZone(instant: Date, timeZone: string): WallClock {
+	const fixedOffset = parseFixedOffsetMinutes(timeZone);
+	if (fixedOffset !== null) {
+		const shifted = new Date(instant.getTime() + fixedOffset * 60_000);
+		return {
+			year: shifted.getUTCFullYear(),
+			month: shifted.getUTCMonth() + 1,
+			day: shifted.getUTCDate(),
+			hour: shifted.getUTCHours(),
+			minute: shifted.getUTCMinutes()
+		};
+	}
+
 	const fmt = new Intl.DateTimeFormat('en-US', {
 		timeZone,
 		year: 'numeric',
@@ -66,7 +113,7 @@ function partsInZone(instant: Date, timeZone: string): WallClock {
 		day: '2-digit',
 		hour: '2-digit',
 		minute: '2-digit',
-		hour12: false,
+		hour12: false
 	});
 
 	const parts: Record<string, string> = {};
@@ -101,6 +148,14 @@ function wallClockDeltaMs(a: WallClock, b: WallClock): number {
  * is the failure this replaces.
  */
 export function zonedWallClockToUtc(wall: WallClock, timeZone: string): Date {
+	const fixedOffset = parseFixedOffsetMinutes(timeZone);
+	if (fixedOffset !== null) {
+		return new Date(
+			Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute) -
+				fixedOffset * 60_000
+		);
+	}
+
 	// First guess: pretend the wall-clock time is already UTC.
 	let instant = new Date(
 		Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute)
@@ -192,6 +247,12 @@ export function formatInZone(
 	const d = instant instanceof Date ? instant : new Date(instant);
 	if (Number.isNaN(d.getTime())) return '';
 
+	const fixedOffset = parseFixedOffsetMinutes(timeZone);
+	if (fixedOffset !== null) {
+		const shifted = new Date(d.getTime() + fixedOffset * 60_000);
+		return new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(shifted);
+	}
+
 	try {
 		return new Intl.DateTimeFormat('en-US', { ...options, timeZone }).format(d);
 	} catch {
@@ -224,6 +285,11 @@ export function formatDateInZone(
  * label is both shorter and harder to misread.
  */
 export function zoneAbbreviation(instant: Date | string | number, timeZone: string): string {
+	const fixedOffset = parseFixedOffsetMinutes(timeZone);
+	if (fixedOffset !== null) {
+		return fixedOffset === 0 ? 'UTC' : formatOffsetMinutes(fixedOffset);
+	}
+
 	const d = instant instanceof Date ? instant : new Date(instant);
 	if (Number.isNaN(d.getTime())) return '';
 
@@ -236,4 +302,84 @@ export function zoneAbbreviation(instant: Date | string | number, timeZone: stri
 	} catch {
 		return timeZone;
 	}
+}
+
+/**
+ * Extract a local calendar `Date` matching the event's calendar date in `timeZone`.
+ *
+ * Used by Edit forms whose date pickers read `.getFullYear()`, `.getMonth()`, and
+ * `.getDate()` in browser-local time — prevents cross-timezone date shift.
+ */
+export function wallClockDateInZone(
+	instant: Date | string | number,
+	timeZone: string
+): Date {
+	const d = instant instanceof Date ? instant : new Date(instant);
+	if (Number.isNaN(d.getTime())) return new Date();
+	try {
+		const p = partsInZone(d, timeZone);
+		return new Date(p.year, p.month - 1, p.day, p.hour, p.minute, 0, 0);
+	} catch {
+		return d;
+	}
+}
+
+/**
+ * Extract `"h:mm AM/PM"` wall-clock string in `timeZone` (matches `TimeModal` slots).
+ */
+export function timeLabelInZone(
+	instant: Date | string | number,
+	timeZone: string
+): string {
+	const d = instant instanceof Date ? instant : new Date(instant);
+	if (Number.isNaN(d.getTime())) return '';
+	try {
+		const p = partsInZone(d, timeZone);
+		const meridiem = p.hour >= 12 ? 'PM' : 'AM';
+		const hour12 = p.hour % 12 || 12;
+		return `${hour12}:${String(p.minute).padStart(2, '0')} ${meridiem}`;
+	} catch {
+		return formatInZone(d, timeZone, { hour: 'numeric', minute: '2-digit', hour12: true });
+	}
+}
+
+/**
+ * Describe an IANA or fixed-offset timezone for display in pickers and badges.
+ */
+export function describeTimeZone(
+	timeZone: string,
+	referenceInstant: Date | string | number = new Date()
+): { raw: string; city: string; offset: string; label: string } {
+	const raw = String(timeZone ?? '').trim() || 'UTC';
+	const ref = referenceInstant instanceof Date ? referenceInstant : new Date(referenceInstant);
+	const validRef = Number.isNaN(ref.getTime()) ? new Date() : ref;
+
+	const fixedOffset = parseFixedOffsetMinutes(raw);
+	if (fixedOffset !== null) {
+		const offset = fixedOffset === 0 ? 'UTC' : formatOffsetMinutes(fixedOffset);
+		return { raw, city: '', offset, label: offset };
+	}
+
+	let offset = '';
+	try {
+		const parts = new Intl.DateTimeFormat('en-US', {
+			timeZone: raw,
+			timeZoneName: 'shortOffset'
+		}).formatToParts(validRef);
+		const found = parts.find((p) => p.type === 'timeZoneName')?.value ?? '';
+		if (found === 'GMT' || found === 'UTC') {
+			offset = 'GMT+00:00';
+		} else {
+			const m = found.match(/^GMT([+-])(\d{1,2})(?::(\d{2}))?$/);
+			offset = m
+				? `GMT${m[1]}${m[2].padStart(2, '0')}:${(m[3] || '00').padStart(2, '0')}`
+				: found;
+		}
+	} catch {
+		offset = raw;
+	}
+
+	const city = raw === 'UTC' ? 'UTC' : raw.split('/').pop()?.replace(/_/g, ' ') || raw;
+	const label = offset && offset !== city ? `${city} (${offset})` : city;
+	return { raw, city, offset: offset || raw, label };
 }

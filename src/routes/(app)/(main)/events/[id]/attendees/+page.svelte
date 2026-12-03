@@ -392,45 +392,52 @@
 </script>
 
 <div class="max-w-6xl">
-	<!-- Header: Collection Name + Event Page -->
-	<div class="flex items-center justify-between">
-		{#if loading}
-			<div class="h-4 w-32 animate-pulse rounded bg-gray-200"></div>
-		{:else}
-			<a
-				href="/collection/{collectionId}/events"
-				class="flex items-center gap-1 rounded-md px-2 py-1 text-sm text-[#83808D] transition-colors hover:bg-[#F0EFF1]"
+	<!-- Top Navigation Bar: Back + Collection + Event Page -->
+	<div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+		<div class="flex min-w-0 items-center gap-2">
+			<button
+				type="button"
+				on:click={() => goto(`/events/${eventId}`)}
+				class="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-gray-200/90 bg-white px-3 py-1.5 text-xs font-semibold text-[#17161E] shadow-xs transition hover:border-gray-300 hover:bg-gray-50 active:scale-[0.98]"
 			>
-				<span class="flex-shrink-0">In</span>
-				<span class="hidden sm:inline">{collectionName}</span>
-				<span class="inline sm:hidden"
-					>{collectionName.length > 20 ? collectionName.slice(0, 20) + '...' : collectionName}</span
+				<Icon icon="solar:arrow-left-linear" class="h-4 w-4 text-gray-600" />
+				<span>Overview</span>
+			</button>
+
+			{#if loading}
+				<div class="h-4 w-28 animate-pulse rounded bg-gray-200"></div>
+			{:else}
+				<a
+					href="/collection/{collectionId}/events"
+					class="flex min-w-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-[#6B6878] transition-colors hover:bg-white/80 sm:text-sm"
 				>
-			</a>
-		{/if}
+					<span class="flex-shrink-0 text-gray-400">In</span>
+					<span class="truncate max-w-[140px] sm:max-w-[240px] font-medium">{collectionName}</span>
+				</a>
+			{/if}
+		</div>
+
 		<a
 			href={rawEvent?.customLinkSlug ? `/e/${rawEvent.customLinkSlug}` : `/event-page/${eventId}`}
 			target="_blank"
 			rel="noopener noreferrer"
-			class="flex items-center gap-1.5 rounded-md bg-[#F0EFF1] px-3 py-1.5 text-sm font-medium text-[#5D646F] transition-colors hover:bg-[#E4E3E6]"
+			class="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-[#F0EFF1] px-3 py-1.5 text-xs font-semibold text-[#17161E] transition-colors hover:bg-[#E4E3E6] sm:text-sm"
 		>
-			Event Page
-			<Icon icon="mdi:open-in-new" class="h-3.5 w-3.5 text-[#8A8D90]" />
+			<span>Event Page</span>
+			<Icon icon="mdi:open-in-new" class="h-3.5 w-3.5 text-[#6B6878]" />
 		</a>
 	</div>
 
 	{#if error}
-		<div class="mb-4 flex items-center justify-between rounded-lg bg-red-50 px-4 py-3">
+		<div class="mb-4 flex items-center justify-between rounded-xl bg-red-50 px-4 py-3">
 			<p class="text-sm text-red-600">{error}</p>
-			<button on:click={() => (error = '')} class="text-red-400 hover:text-red-600">✕</button>
+			<button type="button" on:click={() => (error = '')} class="text-red-400 hover:text-red-600">✕</button>
 		</div>
 	{/if}
 
 	<!--
 		Virtual attendance import.
-		Renders itself only for a finished Zoom-backed virtual or hybrid event, so
-		it is invisible on every other event rather than being a disabled control
-		organizers have to wonder about.
+		Renders itself only for a finished Zoom-backed virtual or hybrid event.
 	-->
 	{#if !loading && rawEvent}
 		<ImportVirtualAttendance
@@ -441,59 +448,59 @@
 	{/if}
 
 	<!-- At a Glance Section -->
-	<div class="mb-12">
+	<div class="mb-6 md:mb-10">
 		{#if loading}
-			<div class="mb-5 mt-2 h-8 w-48 animate-pulse rounded bg-gray-200"></div>
-			<div class="mb-1 h-3 w-16 animate-pulse rounded bg-gray-200"></div>
-			<div class="mb-2 h-2 w-full max-w-2xl animate-pulse rounded-full bg-gray-200"></div>
-			<div class="mb-6 h-3 w-28 animate-pulse rounded bg-gray-200"></div>
+			<div class="mb-4 mt-1 h-7 w-44 animate-pulse rounded bg-gray-200"></div>
+			<div class="mb-4 h-20 w-full max-w-2xl animate-pulse rounded-2xl bg-gray-200"></div>
 			<!-- Action button skeletons -->
-			<div class="mb-4 flex w-full flex-wrap gap-3">
-				<div class="h-[60px] w-full animate-pulse rounded-[12.75px] bg-gray-200 sm:w-[220px]"></div>
-				<div class="h-[60px] w-full animate-pulse rounded-[12.75px] bg-gray-200 sm:w-[220px]"></div>
-				<div class="h-[60px] w-full animate-pulse rounded-[12.75px] bg-gray-200 sm:w-[220px]"></div>
+			<div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:gap-3">
+				<div class="h-[62px] animate-pulse rounded-xl bg-gray-200"></div>
+				<div class="h-[62px] animate-pulse rounded-xl bg-gray-200"></div>
+				<div class="col-span-2 h-[62px] animate-pulse rounded-xl bg-gray-200 sm:col-span-1"></div>
 			</div>
 		{:else}
-			<h1 class="mb-5 mt-2 text-2xl font-semibold">At a Glance</h1>
-
-			<!-- Attendee Progress Bar -->
-			<div class="mb-6 w-full max-w-2xl text-xs font-medium text-green-600">
-				<p class="mb-1">Attendee</p>
-				<div class="mb-2 h-2 w-full overflow-hidden rounded-full bg-gray-200">
-					<div
-						class="h-full rounded-full bg-green-500 transition-all duration-500"
-						style="width: {progressValue}%;"
-					></div>
+			<div class="mb-4 rounded-2xl border border-white/90 bg-white/80 p-4 shadow-xs md:border-0 md:bg-transparent md:p-0 md:shadow-none">
+				<div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+					<h1 class="text-xl font-bold text-[#17161E] sm:text-2xl">At a Glance</h1>
+					<span class="inline-flex items-center gap-1.5 rounded-full bg-[#E3F4E1] px-2.5 py-0.5 text-xs font-semibold text-[#2E9E21]">
+						<span class="h-1.5 w-1.5 rounded-full bg-green-500"></span>
+						{attendingCount} {attendingCount === 1 ? 'Attendee' : 'Attendees'}{maxAttendees > 0 ? ` / ${maxAttendees}` : ''}
+					</span>
 				</div>
-				<div class="flex gap-1">
-					<div class="flex items-center space-x-1 text-green-600">
-						<span class="h-2 w-2 rounded-full bg-green-500"></span>
-						<span>{attendingCount} Attending{maxAttendees > 0 ? ` / ${maxAttendees}` : ''}</span>
+
+				<!-- Attendee Progress Bar -->
+				<div class="w-full max-w-2xl text-xs font-medium text-green-600">
+					<div class="mb-1.5 flex items-center justify-between text-[11px] text-gray-500">
+						<span>Capacity &amp; Registration Progress</span>
+						{#if maxAttendees > 0}
+							<span class="font-semibold text-[#17161E]">{Math.round(progressValue)}%</span>
+						{/if}
+					</div>
+					<div class="h-2.5 w-full overflow-hidden rounded-full bg-gray-200">
+						<div
+							class="h-full rounded-full bg-green-500 transition-all duration-500"
+							style="width: {progressValue}%;"
+						></div>
 					</div>
 				</div>
 			</div>
 
 			<!-- Action Buttons -->
-			<div class="mb-4 flex w-full flex-wrap gap-3">
+			<div class="grid w-full grid-cols-2 gap-2.5 sm:grid-cols-3 md:gap-3">
 				<!-- Invite Attendee -->
 				<div
-					class="relative w-full md:w-fit"
+					class="relative"
 					use:clickOutside={() => {
 						showInviteGuestsModal = false;
 					}}
 				>
 					<button
+						type="button"
 						on:click={() => (showInviteGuestsModal = !showInviteGuestsModal)}
-						class="sm:min-w-70 flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm md:w-fit"
+						class="flex h-full w-full items-center gap-2.5 rounded-2xl border border-white/90 bg-[#FDFDFD] p-2.5 text-left text-xs font-semibold text-[#17161E] shadow-xs transition hover:border-blue-200 hover:bg-white active:scale-[0.98] sm:text-sm"
 					>
-						<div class="flex h-[44px] w-[44px] items-center justify-center rounded-sm bg-[#E2E8FC]">
-							<svg
-								width="20"
-								height="22"
-								viewBox="0 0 20 22"
-								fill="none"
-								xmlns="http://www.w3.org/2000/svg"
-							>
+						<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E2E8FC]">
+							<svg width="20" height="22" viewBox="0 0 20 22" fill="none" xmlns="http://www.w3.org/2000/svg">
 								<path
 									d="M17.2196 10.4232C16.5968 10.2593 15.8647 10.1719 14.9906 10.1719C13.7778 10.1719 13.3299 10.4669 12.7071 10.9367C12.6743 10.9586 12.6415 10.9913 12.6087 11.0241L11.5708 12.1277C10.6967 13.0454 9.12331 13.0564 8.24922 12.1167L7.21124 11.0241C7.17846 10.9913 7.14568 10.9586 7.1129 10.9367C6.49011 10.4669 6.04214 10.1719 4.82934 10.1719C3.95526 10.1719 3.22321 10.2593 2.60042 10.4232C-2.60499e-07 11.1224 0 13.1875 0 15.0012V16.0173C0 18.7598 -5.20998e-07 21.8628 5.84547 21.8628H13.9745C17.8533 21.8628 19.82 19.8961 19.82 16.0173V15.0012C19.82 13.1875 19.82 11.1224 17.2196 10.4232ZM12.4558 17.9294H7.3642C6.94901 17.9294 6.6103 17.5907 6.6103 17.1646C6.6103 16.7385 6.94901 16.3998 7.3642 16.3998H12.4558C12.871 16.3998 13.2097 16.7385 13.2097 17.1646C13.2097 17.5907 12.871 17.9294 12.4558 17.9294Z"
 									fill="#146AEB"
@@ -504,94 +511,65 @@
 								/>
 							</svg>
 						</div>
-						Invite Attendee
+						<div class="min-w-0">
+							<p class="truncate">Invite</p>
+							<p class="truncate text-[11px] font-normal text-gray-400">Add or invite guests</p>
+						</div>
 					</button>
 					<InviteGuestsModal bind:open={showInviteGuestsModal} />
 				</div>
 
 				<!-- Check In Attendee -->
 				<button
+					type="button"
 					on:click={() => goto(`/events/${eventId}/check-in`)}
-					class="sm:min-w-70 flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium md:w-fit"
+					class="flex h-full w-full items-center gap-2.5 rounded-2xl border border-white/90 bg-[#FDFDFD] p-2.5 text-left text-xs font-semibold text-[#17161E] shadow-xs transition hover:border-green-200 hover:bg-white active:scale-[0.98] sm:text-sm"
 				>
-					<div class="flex h-[44px] w-[44px] items-center justify-center rounded-sm bg-[#E3F4E1]">
-						<svg
-							width="27"
-							height="27"
-							viewBox="0 0 27 27"
-							fill="none"
-							xmlns="http://www.w3.org/2000/svg"
-						>
-							<path
-								opacity="0.4"
-								d="M20.398 2.1875H18.322C15.9401 2.1875 14.6836 3.444 14.6836 5.8259V7.90186C14.6836 10.2838 15.9401 11.5403 18.322 11.5403H20.398C22.7798 11.5403 24.0364 10.2838 24.0364 7.90186V5.8259C24.0364 3.444 22.7798 2.1875 20.398 2.1875Z"
-								fill="#3CBD2C"
-							/>
-							<path
-								opacity="0.4"
-								d="M7.90888 14.6719H5.83292C3.4401 14.6719 2.18359 15.9284 2.18359 18.3103V20.3862C2.18359 22.7791 3.4401 24.0356 5.82199 24.0356H7.89795C10.2798 24.0356 11.5364 22.7791 11.5364 20.3972V18.3212C11.5473 15.9284 10.2908 14.6719 7.90888 14.6719Z"
-								fill="#3CBD2C"
-							/>
-							<path
-								d="M6.8709 11.5621C9.45963 11.5621 11.5582 9.46353 11.5582 6.8748C11.5582 4.28608 9.45963 2.1875 6.8709 2.1875C4.28217 2.1875 2.18359 4.28608 2.18359 6.8748C2.18359 9.46353 4.28217 11.5621 6.8709 11.5621Z"
-								fill="#3CBD2C"
-							/>
-							<path
-								d="M19.3494 24.0387C21.9381 24.0387 24.0367 21.9401 24.0367 19.3514C24.0367 16.7626 21.9381 14.6641 19.3494 14.6641C16.7607 14.6641 14.6621 16.7626 14.6621 19.3514C14.6621 21.9401 16.7607 24.0387 19.3494 24.0387Z"
-								fill="#3CBD2C"
-							/>
+					<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E3F4E1]">
+						<svg width="24" height="24" viewBox="0 0 27 27" fill="none" xmlns="http://www.w3.org/2000/svg">
+							<path opacity="0.4" d="M20.398 2.1875H18.322C15.9401 2.1875 14.6836 3.444 14.6836 5.8259V7.90186C14.6836 10.2838 15.9401 11.5403 18.322 11.5403H20.398C22.7798 11.5403 24.0364 10.2838 24.0364 7.90186V5.8259C24.0364 3.444 22.7798 2.1875 20.398 2.1875Z" fill="#3CBD2C" />
+							<path opacity="0.4" d="M7.90888 14.6719H5.83292C3.4401 14.6719 2.18359 15.9284 2.18359 18.3103V20.3862C2.18359 22.7791 3.4401 24.0356 5.82199 24.0356H7.89795C10.2798 24.0356 11.5364 22.7791 11.5364 20.3972V18.3212C11.5473 15.9284 10.2908 14.6719 7.90888 14.6719Z" fill="#3CBD2C" />
+							<path d="M6.8709 11.5621C9.45963 11.5621 11.5582 9.46353 11.5582 6.8748C11.5582 4.28608 9.45963 2.1875 6.8709 2.1875C4.28217 2.1875 2.18359 4.28608 2.18359 6.8748C2.18359 9.46353 4.28217 11.5621 6.8709 11.5621Z" fill="#3CBD2C" />
+							<path d="M19.3494 24.0387C21.9381 24.0387 24.0367 21.9401 24.0367 19.3514C24.0367 16.7626 21.9381 14.6641 19.3494 14.6641C16.7607 14.6641 14.6621 16.7626 14.6621 19.3514C14.6621 21.9401 16.7607 24.0387 19.3494 24.0387Z" fill="#3CBD2C" />
 						</svg>
 					</div>
-					Check In Attendee
+					<div class="min-w-0">
+						<p class="truncate">Check In</p>
+						<p class="truncate text-[11px] font-normal text-gray-400">Scan QR or door list</p>
+					</div>
 				</button>
 
 				<!-- Attendees List Toggle -->
 				<div
-					class="relative w-full md:w-fit"
+					class="relative col-span-2 sm:col-span-1"
 					use:clickOutside={() => {
 						openShowAttendeeList = false;
 					}}
 				>
 					<button
-						class="sm:min-w-70 flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm md:w-fit"
+						type="button"
+						class="flex h-full w-full items-center justify-between gap-2.5 rounded-2xl border border-white/90 bg-[#FDFDFD] p-2.5 text-left text-xs font-semibold text-[#17161E] shadow-xs transition hover:border-amber-200 hover:bg-white active:scale-[0.98] sm:text-sm"
 						on:click={() => {
 							openShowAttendeeList = !openShowAttendeeList;
 						}}
 					>
-						<div class="flex h-[44px] w-[44px] items-center justify-center rounded-sm bg-[#F8EFDD]">
-							<svg
-								width="27"
-								height="27"
-								viewBox="0 0 27 27"
-								fill="none"
-								xmlns="http://www.w3.org/2000/svg"
-							>
-								<path
-									opacity="0.4"
-									d="M9.83444 4.36719C6.97179 4.36719 4.64453 6.69445 4.64453 9.55709C4.64453 12.3651 6.84068 14.6377 9.70332 14.7361C9.79073 14.7251 9.87814 14.7251 9.9437 14.7361C9.96555 14.7361 9.97648 14.7361 9.99833 14.7361C10.0093 14.7361 10.0093 14.7361 10.0202 14.7361C12.8173 14.6377 15.0134 12.3651 15.0243 9.55709C15.0243 6.69445 12.6971 4.36719 9.83444 4.36719Z"
-									fill="#EAAB26"
-								/>
-								<path
-									d="M15.385 15.4617C12.3366 13.4294 7.36526 13.4294 4.29502 15.4617C2.90741 16.3904 2.14258 17.6469 2.14258 18.9908C2.14258 20.3347 2.90741 21.5803 4.2841 22.4981C5.81375 23.5252 7.82416 24.0387 9.83457 24.0387C11.845 24.0387 13.8554 23.5252 15.385 22.4981C16.7617 21.5694 17.5266 20.3238 17.5266 18.969C17.5156 17.6251 16.7617 16.3795 15.385 15.4617Z"
-									fill="#EAAB26"
-								/>
-								<path
-									opacity="0.4"
-									d="M21.8413 10.3454C22.0161 12.465 20.5083 14.3225 18.4214 14.5738C18.4105 14.5738 18.4105 14.5738 18.3995 14.5738H18.3668C18.3012 14.5738 18.2356 14.5738 18.181 14.5956C17.1212 14.6502 14.4605 14.5446 15.4167 13.6888C16.5421 12.6835 17.1867 11.1757 17.0556 9.53683C16.9791 8.65181 16.6732 7.84328 16.2143 7.15493C16.6295 6.94734 17.1103 6.81622 17.6019 6.77252C19.7434 6.58677 21.6555 8.18199 21.8413 10.3454Z"
-									fill="#EAAB26"
-								/>
-								<path
-									d="M23.9733 18.227C23.8859 19.2869 23.2085 20.2047 22.0722 20.8274C20.9796 21.4284 19.6029 21.7125 18.2371 21.6797C19.0238 20.9695 19.4827 20.0845 19.5701 19.1448C19.6794 17.79 19.0347 16.4898 17.7454 15.4518C17.0134 14.8727 15.8427 14.7523 15.2324 14.0751C17.6471 13.3758 20.6846 13.8457 22.5529 15.3535C23.5581 16.162 24.0717 17.1781 23.9733 18.227Z"
-									fill="#EAAB26"
-								/>
-							</svg>
+						<div class="flex min-w-0 items-center gap-2.5">
+							<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F8EFDD]">
+								<svg width="24" height="24" viewBox="0 0 27 27" fill="none" xmlns="http://www.w3.org/2000/svg">
+									<path opacity="0.4" d="M9.83444 4.36719C6.97179 4.36719 4.64453 6.69445 4.64453 9.55709C4.64453 12.3651 6.84068 14.6377 9.70332 14.7361C9.79073 14.7251 9.87814 14.7251 9.9437 14.7361C9.96555 14.7361 9.97648 14.7361 9.99833 14.7361C10.0093 14.7361 10.0093 14.7361 10.0202 14.7361C12.8173 14.6377 15.0134 12.3651 15.0243 9.55709C15.0243 6.69445 12.6971 4.36719 9.83444 4.36719Z" fill="#EAAB26" />
+									<path d="M15.385 15.4617C12.3366 13.4294 7.36526 13.4294 4.29502 15.4617C2.90741 16.3904 2.14258 17.6469 2.14258 18.9908C2.14258 20.3347 2.90741 21.5803 4.2841 22.4981C5.81375 23.5252 7.82416 24.0387 9.83457 24.0387C11.845 24.0387 13.8554 23.5252 15.385 22.4981C16.7617 21.5694 17.5266 20.3238 17.5266 18.969C17.5156 17.6251 16.7617 16.3795 15.385 15.4617Z" fill="#EAAB26" />
+									<path opacity="0.4" d="M21.8413 10.3454C22.0161 12.465 20.5083 14.3225 18.4214 14.5738C18.4105 14.5738 18.4105 14.5738 18.3995 14.5738H18.3668C18.3012 14.5738 18.2356 14.5738 18.181 14.5956C17.1212 14.6502 14.4605 14.5446 15.4167 13.6888C16.5421 12.6835 17.1867 11.1757 17.0556 9.53683C16.9791 8.65181 16.6732 7.84328 16.2143 7.15493C16.6295 6.94734 17.1103 6.81622 17.6019 6.77252C19.7434 6.58677 21.6555 8.18199 21.8413 10.3454Z" fill="#EAAB26" />
+									<path d="M23.9733 18.227C23.8859 19.2869 23.2085 20.2047 22.0722 20.8274C20.9796 21.4284 19.6029 21.7125 18.2371 21.6797C19.0238 20.9695 19.4827 20.0845 19.5701 19.1448C19.6794 17.79 19.0347 16.4898 17.7454 15.4518C17.0134 14.8727 15.8427 14.7523 15.2324 14.0751C17.6471 13.3758 20.6846 13.8457 22.5529 15.3535C23.5581 16.162 24.0717 17.1781 23.9733 18.227Z" fill="#EAAB26" />
+								</svg>
+							</div>
+							<div class="min-w-0">
+								<p class="truncate">Page Visibility</p>
+								<p class="truncate text-[11px] font-normal text-[#8E8E90]">
+									{attendeeVisibilityLabel}
+								</p>
+							</div>
 						</div>
-						<div>
-							<p>Attendees List</p>
-							<p class="text-xs text-[#B8BABA]">
-								{attendeeVisibilityLabel}
-							</p>
-						</div>
+						<Icon icon="solar:alt-arrow-down-linear" class="h-4 w-4 shrink-0 text-gray-400" />
 					</button>
 					<ShowAttendeeList
 						bind:open={openShowAttendeeList}
@@ -607,14 +585,19 @@
 	</div>
 
 	<!-- Attendee List Section -->
-	<div class="mb-12 border-t {totalGuests > 0 || !guestsLoading ? 'pt-12' : 'pt-6'}">
-		<div class="mb-4 flex items-center justify-between gap-1">
-			<h1 class="text-xl font-semibold">Attendee List</h1>
-			<div class="flex items-center gap-1">
+	<div class="mb-10 border-t border-gray-200/70 pt-6 md:pt-8">
+		<div class="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+			<div class="flex items-center gap-2">
+				<h2 class="text-lg font-bold text-[#17161E] sm:text-xl">Attendee List</h2>
+				{#if !guestsLoading}
+					<span class="rounded-full bg-gray-200/80 px-2.5 py-0.5 text-xs font-semibold text-gray-700">{totalGuests}</span>
+				{/if}
+			</div>
+			<div class="flex items-center gap-1.5">
 				<!-- Download the current view: whatever the search + status filter show. -->
 				<button
 					type="button"
-					class="flex h-[33px] w-[33px] items-center justify-center rounded-lg bg-[#EBECED] transition hover:bg-gray-300 disabled:cursor-not-allowed disabled:opacity-50"
+					class="flex h-9 items-center gap-1.5 rounded-xl bg-[#EBECED] px-2.5 text-xs font-medium text-gray-700 transition hover:bg-gray-300 disabled:cursor-not-allowed disabled:opacity-50"
 					title="Download CSV — current view (search and filters applied)"
 					aria-label="Download CSV of the current view"
 					disabled={exporting || totalGuests === 0}
@@ -623,50 +606,66 @@
 					{#if exporting}
 						<Icon icon="mdi:loading" class="animate-spin text-base text-gray-600" />
 					{:else}
-						<img src="/download-icon.svg" alt="" />
+						<img src="/download-icon.svg" alt="" class="h-4 w-4" />
 					{/if}
+					<span class="hidden sm:inline">Filtered CSV</span>
 				</button>
 
 				<!-- Download every attendee, ignoring the on-screen filters. -->
 				<button
 					type="button"
-					class="flex h-[33px] w-[33px] items-center justify-center rounded-lg bg-[#EBECED] transition hover:bg-gray-300 disabled:cursor-not-allowed disabled:opacity-50"
+					class="flex h-9 items-center gap-1.5 rounded-xl bg-[#EBECED] px-2.5 text-xs font-medium text-gray-700 transition hover:bg-gray-300 disabled:cursor-not-allowed disabled:opacity-50"
 					title="Export all attendees (ignores filters)"
 					aria-label="Export all attendees"
 					disabled={exporting || totalGuests === 0}
 					on:click={() => exportAttendees(false)}
 				>
-					<img src="/export.svg" alt="" />
+					<img src="/export.svg" alt="" class="h-4 w-4" />
+					<span class="hidden sm:inline">Export All</span>
 				</button>
 			</div>
 		</div>
 
-		<!-- Export status: progress while paging through a large list, and a
-			     real error message if it fails, instead of silence. -->
+		<!-- Export status: progress while paging through a large list -->
 		{#if exporting && exportTotal > 0}
 			<p class="mb-3 text-xs text-gray-500">
 				Preparing export… {exportFetched} of {exportTotal}
 			</p>
 		{/if}
 		{#if exportError}
-			<p class="mb-3 rounded-md bg-red-50 px-3 py-2 text-xs text-red-600">{exportError}</p>
+			<p class="mb-3 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-600">{exportError}</p>
 		{/if}
+
 		<!-- Search -->
-		<div class="relative mb-4 w-full">
+		<div class="relative mb-3 w-full">
 			<input
 				type="text"
 				bind:value={searchQuery}
 				on:input={handleSearch}
-				placeholder="Search"
-				class="h-[43px] w-full rounded-lg bg-[#FFFFFF] py-2 pl-10 pr-4 text-[#C5C6C6] focus:outline-none focus:ring-0"
+				placeholder="Search by name or email…"
+				class="h-11 w-full rounded-xl border border-gray-200/80 bg-white py-2 pr-10 pl-10 text-sm text-[#17161E] placeholder:text-gray-400 focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 focus:outline-none"
 			/>
-			<span class="absolute left-3 top-2.5 text-gray-400">
-				<img src="/search-favorite.svg" alt="search icon" class="h-5 w-5" />
+			<span class="pointer-events-none absolute top-3 left-3 text-gray-400">
+				<img src="/search-favorite.svg" alt="" class="h-5 w-5" />
 			</span>
+			{#if searchQuery}
+				<button
+					type="button"
+					aria-label="Clear search"
+					on:click={() => {
+						searchQuery = '';
+						currentPage = 1;
+						fetchAttendees();
+					}}
+					class="absolute top-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-gray-100 text-xs text-gray-500 hover:bg-gray-200"
+				>
+					✕
+				</button>
+			{/if}
 		</div>
 
 		<!-- Filters -->
-		<div class="mb-3 flex items-center justify-between">
+		<div class="mb-3 grid grid-cols-2 gap-2 sm:flex sm:items-center sm:justify-between">
 			<!-- Status Filter Dropdown -->
 			<div
 				class="relative"
@@ -675,28 +674,36 @@
 				}}
 			>
 				<button
+					type="button"
 					on:click={() => {
 						showStatusDropdown = !showStatusDropdown;
+						showSortDropdown = false;
 					}}
-					class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm"
+					class="flex min-h-[40px] w-full cursor-pointer items-center justify-between gap-2 rounded-xl bg-[#EBECED] px-3 py-2 text-xs font-medium text-[#47484C] transition hover:bg-gray-200 sm:w-auto sm:text-sm"
 				>
-					<img src="/filter-edit.svg" alt="filter icon" class="h-5 w-5" />
-					{selectedStatusLabel}
-					<img src="/arrow-down.svg" alt="Arrow Down" class="h-2 w-3" />
+					<span class="flex min-w-0 items-center gap-1.5">
+						<img src="/filter-edit.svg" alt="" class="h-4 w-4 shrink-0 sm:h-5 sm:w-5" />
+						<span class="truncate">{selectedStatusLabel}</span>
+					</span>
+					<img src="/arrow-down.svg" alt="" class="h-2 w-3 shrink-0" />
 				</button>
 				{#if showStatusDropdown}
 					<div
-						class="glass-dropdown absolute left-0 z-50 mt-2 w-48 rounded-xl border border-white/20 bg-white/70 p-1 shadow-xl backdrop-blur-xl"
+						class="glass-dropdown absolute left-0 z-50 mt-2 w-[min(14rem,calc(100vw-2rem))] rounded-xl border border-white/20 bg-white/90 p-1 shadow-xl backdrop-blur-xl"
 					>
 						{#each statusOptions as option}
 							<button
+								type="button"
 								on:click={() => selectStatus(option.value)}
-								class="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-white/50 {statusFilter ===
+								class="flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm transition-colors hover:bg-white/70 {statusFilter ===
 								option.value
-									? 'font-medium text-[#7C3AED]'
+									? 'font-semibold text-[#7C3AED]'
 									: 'text-[#616265]'}"
 							>
-								{option.label}
+								<span>{option.label}</span>
+								{#if statusFilter === option.value}
+									<span class="text-xs text-[#7C3AED]">✓</span>
+								{/if}
 							</button>
 						{/each}
 					</div>
@@ -711,33 +718,34 @@
 				}}
 			>
 				<button
+					type="button"
 					on:click={() => {
 						showSortDropdown = !showSortDropdown;
+						showStatusDropdown = false;
 					}}
-					class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm"
+					class="flex min-h-[40px] w-full cursor-pointer items-center justify-between gap-2 rounded-xl bg-[#EBECED] px-3 py-2 text-xs font-medium text-[#47484C] transition hover:bg-gray-200 sm:w-auto sm:text-sm"
 				>
-					<img src="/filter-edit.svg" alt="filter icon" class="h-5 w-5" />
-					{selectedSortLabel}
-					{#if sortOrder === 'asc'}
-						<span class="text-[10px]">↑</span>
-					{:else}
-						<span class="text-[10px]">↓</span>
-					{/if}
-					<img src="/arrow-down.svg" alt="Arrow Down" class="h-2 w-3" />
+					<span class="flex min-w-0 items-center gap-1.5">
+						<Icon icon="solar:sort-from-top-to-bottom-linear" class="h-4 w-4 shrink-0 text-gray-600" />
+						<span class="truncate">{selectedSortLabel}</span>
+						<span class="text-[10px]">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+					</span>
+					<img src="/arrow-down.svg" alt="" class="h-2 w-3 shrink-0" />
 				</button>
 				{#if showSortDropdown}
 					<div
-						class="glass-dropdown absolute right-0 z-50 mt-2 w-48 rounded-xl border border-white/20 bg-white/70 p-1 shadow-xl backdrop-blur-xl"
+						class="glass-dropdown absolute right-0 z-50 mt-2 w-[min(14rem,calc(100vw-2rem))] rounded-xl border border-white/20 bg-white/90 p-1 shadow-xl backdrop-blur-xl"
 					>
 						{#each sortOptions as option}
 							<button
+								type="button"
 								on:click={() => selectSort(option.value)}
-								class="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-white/50 {sortBy ===
+								class="flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm transition-colors hover:bg-white/70 {sortBy ===
 								option.value
-									? 'font-medium text-[#7C3AED]'
+									? 'font-semibold text-[#7C3AED]'
 									: 'text-[#616265]'}"
 							>
-								{option.label}
+								<span>{option.label}</span>
 								{#if sortBy === option.value}
 									<span class="text-xs">{sortOrder === 'asc' ? '↑' : '↓'}</span>
 								{/if}
@@ -748,66 +756,89 @@
 			</div>
 		</div>
 
+		{#if statusFilter !== 'ALL' || searchQuery.trim()}
+			<div class="mb-3 flex items-center justify-between rounded-xl bg-white/75 px-3 py-1.5 text-xs text-gray-600">
+				<span>
+					Showing {guests.length} of {totalGuests} matching {totalGuests === 1 ? 'attendee' : 'attendees'}
+				</span>
+				<button
+					type="button"
+					on:click={() => {
+						statusFilter = 'ALL';
+						searchQuery = '';
+						currentPage = 1;
+						fetchAttendees();
+					}}
+					class="font-semibold text-[#513BE2] hover:underline"
+				>
+					Reset filters
+				</button>
+			</div>
+		{/if}
+
 		<!-- Table Content -->
 		{#if guestsLoading}
 			<!-- Skeleton Loader -->
-			<div class="flex flex-col rounded-md bg-[#FDFDFD] px-3">
+			<div class="flex flex-col rounded-2xl bg-[#FDFDFD] px-3">
 				{#each Array(5) as _}
 					<div
-						class="flex animate-pulse items-center justify-between border-b py-3 last:border-b-0"
+						class="flex animate-pulse items-center justify-between border-b border-gray-100 py-3.5 last:border-b-0"
 					>
-						<div class="flex items-center gap-2">
-							<div class="h-6 w-6 rounded-full bg-gray-200"></div>
-							<div class="flex flex-col gap-1">
+						<div class="flex items-center gap-3">
+							<div class="h-9 w-9 rounded-full bg-gray-200"></div>
+							<div class="flex flex-col gap-1.5">
 								<div class="h-4 w-32 rounded bg-gray-200"></div>
 								<div class="h-3 w-44 rounded bg-gray-200"></div>
 							</div>
 						</div>
 						<div class="flex items-center gap-4">
 							<div class="h-6 w-20 rounded-full bg-gray-200"></div>
-							<div class="h-3 w-24 rounded bg-gray-200"></div>
+							<div class="hidden h-3 w-20 rounded bg-gray-200 sm:block"></div>
 						</div>
 					</div>
 				{/each}
 			</div>
 		{:else if guests.length > 0}
 			<div use:clickOutside={() => (showModal = false)}>
-				<div class="flex flex-col rounded-md bg-[#FDFDFD] px-3">
+				<div class="flex flex-col divide-y divide-gray-100 rounded-2xl border border-white/80 bg-[#FDFDFD] shadow-xs">
 					{#each guests as guest}
 						<button
-							class="flex items-center justify-between rounded-md border-b py-3 last:border-b-0"
+							type="button"
+							class="flex w-full items-center justify-between gap-3 px-3 py-3 text-left transition hover:bg-gray-50/90 first:rounded-t-2xl last:rounded-b-2xl sm:px-4"
 							on:click={() => {
 								selectedAttendeeId = guest._id || guest.id;
 								selectedAttendeeData = guest;
 								showModal = true;
 							}}
 						>
-							<div class="flex items-start gap-2">
+							<div class="flex min-w-0 flex-1 items-center gap-3">
 								<img
 									src={guest.profilePictureUrl || '/rondwell-attendee.png'}
 									alt=""
-									class="h-6 w-6 rounded-full object-cover"
+									class="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-black/5"
 									on:error={(e) => {
 										(e.currentTarget as HTMLImageElement).src = '/rondwell-attendee.png';
 									}}
 								/>
-								<div class="flex flex-col items-start gap-1 lg:flex-row lg:items-center">
-									<span class="flex items-center gap-1">
-										<p class="font-medium">{getAttendeeDisplayName(guest)}</p>
-										<span class="h-2 w-2 rounded-full bg-[#EAAB26]"></span>
-									</span>
-									<p class="text-xs text-gray-500 md:text-sm">{guest.email}</p>
+								<div class="min-w-0 flex-1">
+									<div class="flex items-center gap-1.5">
+										<p class="truncate text-sm font-semibold text-[#17161E]">{getAttendeeDisplayName(guest)}</p>
+										<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#EAAB26]"></span>
+									</div>
+									<p class="truncate text-xs text-gray-500 sm:text-[13px]">{guest.email}</p>
+									<p class="mt-0.5 text-[11px] text-gray-400 sm:hidden">{timeAgo(guest.createdAt)}</p>
 								</div>
 							</div>
-							<div class="flex flex-col items-center gap-1 lg:flex-row lg:gap-4">
+							<div class="flex shrink-0 items-center gap-2 sm:gap-4">
 								<div
-									class="flex items-center justify-center rounded-full px-2 py-1 text-xs {getStatusClass(
+									class="flex items-center justify-center rounded-full px-2.5 py-1 text-[11px] font-semibold sm:text-xs {getStatusClass(
 										guest.attendeeStatus
 									)}"
 								>
 									{getStatusLabel(guest.attendeeStatus)}
 								</div>
-								<div class="text-xs text-gray-500">{timeAgo(guest.createdAt)}</div>
+								<div class="hidden text-xs text-gray-500 sm:block">{timeAgo(guest.createdAt)}</div>
+								<Icon icon="solar:alt-arrow-right-linear" class="h-4 w-4 text-gray-400 sm:hidden" />
 							</div>
 						</button>
 					{/each}
@@ -822,30 +853,38 @@
 
 			<!-- Pagination -->
 			{#if totalPages > 1}
-				<div class="mt-4 flex items-center justify-center gap-2">
+				<div class="mt-4 flex items-center justify-center gap-1.5 sm:gap-2">
 					<button
+						type="button"
 						on:click={() => goToPage(currentPage - 1)}
 						disabled={currentPage === 1}
-						class="rounded-md px-3 py-1 text-sm text-[#616265] transition-colors hover:bg-[#EBECED] disabled:opacity-40"
+						class="min-h-[36px] rounded-xl bg-white/80 px-3 py-1.5 text-xs font-medium text-[#47484C] shadow-xs transition hover:bg-white disabled:opacity-40 sm:text-sm"
 					>
 						Previous
 					</button>
-					{#each Array(Math.min(totalPages, 5)) as _, i}
-						{@const pageNum =
-							totalPages <= 5 ? i + 1 : Math.max(1, Math.min(currentPage - 2, totalPages - 4)) + i}
-						<button
-							on:click={() => goToPage(pageNum)}
-							class="h-8 w-8 rounded-md text-sm transition-colors {currentPage === pageNum
-								? 'bg-[#7C3AED] text-white'
-								: 'text-[#616265] hover:bg-[#EBECED]'}"
-						>
-							{pageNum}
-						</button>
-					{/each}
+					<span class="px-2 text-xs font-medium text-gray-600 sm:hidden">
+						Page {currentPage} of {totalPages}
+					</span>
+					<div class="hidden items-center gap-1.5 sm:flex">
+						{#each Array(Math.min(totalPages, 5)) as _, i}
+							{@const pageNum =
+								totalPages <= 5 ? i + 1 : Math.max(1, Math.min(currentPage - 2, totalPages - 4)) + i}
+							<button
+								type="button"
+								on:click={() => goToPage(pageNum)}
+								class="h-9 w-9 rounded-xl text-sm font-medium transition-colors {currentPage === pageNum
+									? 'bg-[#7C3AED] text-white'
+									: 'text-[#616265] hover:bg-[#EBECED]'}"
+							>
+								{pageNum}
+							</button>
+						{/each}
+					</div>
 					<button
+						type="button"
 						on:click={() => goToPage(currentPage + 1)}
 						disabled={currentPage === totalPages}
-						class="rounded-md px-3 py-1 text-sm text-[#616265] transition-colors hover:bg-[#EBECED] disabled:opacity-40"
+						class="min-h-[36px] rounded-xl bg-white/80 px-3 py-1.5 text-xs font-medium text-[#47484C] shadow-xs transition hover:bg-white disabled:opacity-40 sm:text-sm"
 					>
 						Next
 					</button>
@@ -853,10 +892,14 @@
 			{/if}
 		{:else}
 			<!-- Empty State -->
-			<div class="flex h-64 flex-col items-center justify-center gap-2">
-				<img src="/attendee-icon.svg" alt="No attendees" class="h-20 w-20 opacity-60" />
-				<p class="text-lg font-medium text-[#646568]">No Attendee Found</p>
-				<p class="text-sm text-gray-400">You Can Try Inviting or Share your event link</p>
+			<div class="flex h-60 flex-col items-center justify-center gap-2 rounded-2xl bg-white/70 px-4 text-center">
+				<img src="/attendee-icon.svg" alt="No attendees" class="h-16 w-16 opacity-60 sm:h-20 sm:w-20" />
+				<p class="text-base font-semibold text-[#646568] sm:text-lg">No Attendee Found</p>
+				<p class="text-xs text-gray-400 sm:text-sm">
+					{statusFilter !== 'ALL' || searchQuery.trim()
+						? 'Try clearing your search or status filter.'
+						: 'Invite guests or share your event link to get started.'}
+				</p>
 			</div>
 		{/if}
 	</div>

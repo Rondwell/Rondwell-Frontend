@@ -558,9 +558,9 @@
 			on:click|stopPropagation
 		>
 			<!-- Header -->
-			<div class="flex items-center justify-between border-b border-gray-200 p-3">
-				<div class="max-w-85 flex h-full w-full items-center justify-between">
-					<h2 class="font-semibold">Invite Attendee</h2>
+			<div class="flex items-center justify-between gap-2 border-b border-gray-200 p-3">
+				<div class="flex min-w-0 flex-1 items-center justify-between gap-2">
+					<h2 class="truncate font-semibold">Invite Attendee</h2>
 
 					{#if activeTab === 'limit_details'}
 						<div class="hidden items-center gap-2 md:flex">
@@ -575,7 +575,7 @@
 					{/if}
 				</div>
 
-				<div class="flex items-center gap-5">
+				<div class="flex shrink-0 items-center gap-2.5 sm:gap-4">
 					{#if step === 1}
 						<button
 							on:click={() => (activeTab = 'limit_details')}

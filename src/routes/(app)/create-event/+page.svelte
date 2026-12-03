@@ -179,7 +179,7 @@
 	let aiError = '';
 
 	import type { AIGeneratedEvent } from '$lib/services/ai.services';
-	import { buildZonedInstant } from '$lib/utils/eventTime';
+	import { buildZonedInstant, describeTimeZone } from '$lib/utils/eventTime';
 
 	function parseISODate(iso: string): Date {
 		// Guard against malformed values from the model — `new Date('nonsense')`
@@ -443,17 +443,30 @@
 			// keep defaults
 		}
 
+		// Default to browser's canonical IANA timezone immediately (rather than waiting for geolocation)
+		if (!timezone) {
+			try {
+				timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+				if (!locationName || locationName === '...') {
+					locationName = describeTimeZone(timezone).city || 'UTC';
+				}
+			} catch {
+				timezone = 'UTC';
+			}
+		}
+
 		// Get user’s location
 		if (navigator.geolocation) {
 			navigator.geolocation.getCurrentPosition(async (position) => {
 				const { latitude, longitude } = position.coords;
 
-				// Get timezone from browser
-				const offsetMin = new Date().getTimezoneOffset();
-				const offsetHours = -(offsetMin / 60);
-				const sign = offsetHours >= 0 ? '+' : '-';
-				const formattedOffset = `GMT${sign}${String(Math.abs(offsetHours)).padStart(2, '0')}:00`;
-				timezone = formattedOffset;
+				// Only fall back to fixed offset if browser did not report an IANA timezone
+				if (!timezone) {
+					const offsetMin = new Date().getTimezoneOffset();
+					const offsetHours = -(offsetMin / 60);
+					const sign = offsetHours >= 0 ? '+' : '-';
+					timezone = `GMT${sign}${String(Math.abs(offsetHours)).padStart(2, '0')}:00`;
+				}
 
 				// Get city name using reverse geocoding (OpenStreetMap API)
 				try {
@@ -1301,9 +1314,9 @@
 						}}
 					>
 						<img src="/globe-icon.svg" alt="timezone" class="h-5 w-5 opacity-60" />
-						<div>
-							<span class="text-sm">{timezone}</span>
-							<span class="ml-2 text-sm" style="color: {selectedColor.lightText};">{locationName}</span>
+						<div class="min-w-0 flex-1">
+							<span class="text-sm">{describeTimeZone(timezone).offset}</span>
+							<span class="ml-2 truncate text-sm" style="color: {selectedColor.lightText};">{locationName && locationName !== '...' ? locationName : describeTimeZone(timezone).city || timezone}</span>
 						</div>
 					</button>
 					<TimezoneModal

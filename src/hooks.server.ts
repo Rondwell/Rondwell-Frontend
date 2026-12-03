@@ -164,10 +164,16 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// to third-party sites in a Referer header.
 	response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
 
+	// Allow first-party pages (`camera=(self)`) to request camera permission for
+	// QR check-in scanning while keeping cross-origin frames blocked. Because
+	// SvelteKit uses client-side SPA transitions, the browser retains the
+	// initial document's Permissions-Policy across routes; restricting camera
+	// only to /embed/checkin blocked /events/[id]/check-in whenever reached via
+	// SPA navigation.
 	response.headers.set(
 		'Permissions-Policy',
 		[
-			isCheckinEmbed ? 'camera=(self)' : 'camera=()',
+			'camera=(self)',
 			'microphone=()',
 			'usb=()',
 			'geolocation=(self)',

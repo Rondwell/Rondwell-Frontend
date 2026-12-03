@@ -1,6 +1,6 @@
 import { authFetch } from '$lib/services/api.client';
 import { throwApiError } from '$lib/utils/errorMessage';
-import { invalidateEventCache } from '$lib/stores/eventCache.store';
+import { invalidateEventCache, primeEventCache } from '$lib/stores/eventCache.store';
 
 const EVENT_URL = import.meta.env.VITE_EVENT_API_URL;
 
@@ -222,7 +222,9 @@ export async function getMySubscribedCollections(): Promise<any[]> {
 }
 
 export async function getEventById(eventId: string): Promise<any> {
-	const res = await authFetch(`${EVENT_URL}/api/v1/events/${eventId}`);
+	const res = await authFetch(`${EVENT_URL}/api/v1/events/${eventId}`, {
+		cache: 'no-store'
+	});
 	if (!res.ok) await throwApiError(res, 'Failed to fetch event');
 	const data = await res.json();
 	return data.event;
@@ -411,7 +413,11 @@ export async function updateEvent(
 	});
 	if (!res.ok) await throwApiError(res, 'Failed to update event');
 	const data = await res.json();
-	invalidateEventCache(eventId);
+	if (data?.event) {
+		primeEventCache(eventId, data.event);
+	} else {
+		invalidateEventCache(eventId);
+	}
 	return data.event;
 }
 
@@ -441,7 +447,7 @@ export async function uploadEventPhoto(
 	const data = await res.json();
 
 	const pictureField = category === 'COVER' ? 'coverPictureUrl' : 'displayPictureUrl';
-	updateEvent(eventId, { [pictureField]: data.url } as any).catch(() => {});
+	await updateEvent(eventId, { [pictureField]: data.url } as any).catch(() => {});
 
 	return data.url;
 }

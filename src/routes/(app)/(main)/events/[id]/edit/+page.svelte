@@ -29,8 +29,14 @@
 	import EventLocationModal from '../../../../create-event/components/EventLocationModal.svelte';
 	import EventTypeModal from '../../../../create-event/components/EventTypeModal.svelte';
 	import TimeModal from '../../../../create-event/components/TimeModal.svelte';
+	import TimezoneModal from '../../../../create-event/components/TimezoneModal.svelte';
 	import VisibilityModal from '../../../../create-event/components/VisibilityModal.svelte';
-	import { buildZonedInstant } from '$lib/utils/eventTime';
+	import {
+		buildZonedInstant,
+		describeTimeZone,
+		timeLabelInZone,
+		wallClockDateInZone
+	} from '$lib/utils/eventTime';
 
 	$: eventId = $page.params.id ?? '';
 
@@ -72,7 +78,14 @@
 	let startTime = '1:30 AM';
 	let endTime = '2:30 AM';
 	let timezone = '';
+	let initialTimezone = '';
+	let timezoneLocationName = '';
+	let openTimezonePicker = false;
 	let openStartDatePicker = false;
+
+	$: tzInfo = describeTimeZone(timezone || 'UTC', startDate);
+	$: initialTzInfo = describeTimeZone(initialTimezone || timezone || 'UTC', startDate);
+	$: timezoneChanged = Boolean(initialTimezone && timezone && timezone !== initialTimezone);
 	let openEndDatePicker = false;
 	let openStartTimePicker = false;
 	let openEndTimePicker = false;
@@ -277,17 +290,27 @@
 			socialPreviewImage = event.coverPictureUrl ?? event.displayPictureUrl ?? null;
 			displayPictureUrl = event.displayPictureUrl ?? null;
 
+			const loadedTz =
+				event.timeZone ||
+				(() => {
+					try {
+						return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+					} catch {
+						return 'UTC';
+					}
+				})();
+			timezone = loadedTz;
+			initialTimezone = loadedTz;
+			timezoneLocationName = describeTimeZone(loadedTz).city;
+
 			if (event.startDateTime) {
-				const sd = new Date(event.startDateTime);
-				startDate = sd;
-				startTime = sd.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+				startDate = wallClockDateInZone(event.startDateTime, loadedTz);
+				startTime = timeLabelInZone(event.startDateTime, loadedTz) || startTime;
 			}
 			if (event.endDateTime) {
-				const ed = new Date(event.endDateTime);
-				endDate = ed;
-				endTime = ed.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+				endDate = wallClockDateInZone(event.endDateTime, loadedTz);
+				endTime = timeLabelInZone(event.endDateTime, loadedTz) || endTime;
 			}
-			timezone = event.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 			const et = (event.eventType ?? 'VIRTUAL').toUpperCase();
 			eventType = et === 'VIRTUAL' ? 'Virtual' : et === 'PHYSICAL' ? 'Physical' : et === 'HYBRID' ? 'Hybrid' : 'Virtual';
@@ -328,12 +351,13 @@
 		try {
 			const days = await getEventDays(eventId);
 			if (days.length > 0) {
+				const activeTz = resolveEventTimeZone();
 				eventDays = days.map((d: any) => ({
 					dayNumber: d.dayNumber,
 					label: d.label || `Day ${d.dayNumber}`,
-					date: new Date(d.date),
-					startTime: new Date(d.startTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }),
-					endTime: new Date(d.endTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }),
+					date: wallClockDateInZone(d.date || d.startTime, activeTz),
+					startTime: timeLabelInZone(d.startTime, activeTz) || '9:00 AM',
+					endTime: timeLabelInZone(d.endTime, activeTz) || '5:00 PM',
 				}));
 				isMultiDay = days.length > 1;
 			}
@@ -450,6 +474,16 @@
 				};
 			}
 
+			const effectiveTimeZone = timezone || resolveEventTimeZone();
+			let finalStartDateTime = buildDateTime(startDate, startTime);
+			let finalEndDateTime = buildDateTime(endDate, endTime);
+
+			if (isMultiDay && eventDays.length > 0) {
+				const sortedDays = [...eventDays].sort((a, b) => a.date.getTime() - b.date.getTime());
+				finalStartDateTime = buildDateTime(sortedDays[0].date, sortedDays[0].startTime);
+				finalEndDateTime = buildDateTime(sortedDays[sortedDays.length - 1].date, sortedDays[sortedDays.length - 1].endTime);
+			}
+
 			await updateEvent(eventId, {
 				title: name.trim(),
 				description: descriptionHtml,
@@ -457,9 +491,9 @@
 				themeFont: selectedFont.id,
 				customLinkSlug: publicUrl || undefined,
 				socialLinks: links,
-				startDateTime: buildDateTime(startDate, startTime),
-				endDateTime: buildDateTime(endDate, endTime),
-				timeZone: timezone || undefined,
+				startDateTime: finalStartDateTime,
+				endDateTime: finalEndDateTime,
+				timeZone: effectiveTimeZone,
 				eventType: etMap[eventType] ?? 'VIRTUAL',
 				locationDetails,
 				// Only meaningful for events that have a join link at all; sending
@@ -478,7 +512,7 @@
 					const dayPayloads: EventDayPayload[] = eventDays.map((d) => ({
 						dayNumber: d.dayNumber,
 						label: d.label,
-						date: d.date.toISOString(),
+						date: buildDateTime(d.date, '12:00 PM'),
 						startTime: buildDateTime(d.date, d.startTime),
 						endTime: buildDateTime(d.date, d.endTime),
 						checkinEnabled: true,
@@ -489,6 +523,8 @@
 				}
 			}
 
+			timezone = effectiveTimeZone;
+			initialTimezone = effectiveTimeZone;
 			toast.success('Changes saved successfully.');
 			invalidateEventCache(eventId);
 		} catch (e: any) {
@@ -586,7 +622,7 @@
 
 <div class="mx-auto w-full max-w-5xl pb-12">
 	<!-- Sticky Pro Header & Back Navigation -->
-	<div class="sticky top-2 z-30 mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200/85 bg-white/85 px-4 py-3 shadow-[0_8px_28px_-12px_rgba(23,22,30,0.12)] backdrop-blur-xl">
+	<div class="sticky top-2 z-30 mb-6 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-gray-200/85 bg-white/85 px-3 py-2.5 shadow-[0_8px_28px_-12px_rgba(23,22,30,0.12)] backdrop-blur-xl sm:gap-3 sm:px-4 sm:py-3">
 		<div class="flex min-w-0 items-center gap-3">
 			<button
 				type="button"
@@ -827,11 +863,10 @@
 					</span>
 					<div>
 						<h2 class="text-lg font-bold text-[#17161E]">Date &amp; Time</h2>
-						<p class="text-xs text-gray-500">Change the schedule or switch between single-day and multi-day.</p>
+						<p class="text-xs text-gray-500">Change the schedule, timezone, or switch between single-day and multi-day.</p>
 					</div>
 				</div>
-				<div class="flex items-center gap-2.5">
-					<span class="rounded-full bg-gray-100 px-2.5 py-1 text-[11px] font-medium text-gray-600">{timezone || 'UTC'}</span>
+				<div class="flex flex-wrap items-center gap-2">
 					<label class="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-gray-200 bg-gray-50/70 px-3 py-1.5">
 						<span class="text-xs font-semibold text-gray-700">Multi-Day</span>
 						<input type="checkbox" class="peer sr-only" bind:checked={isMultiDay}
@@ -853,6 +888,65 @@
 						<span class="peer relative h-5 w-9 rounded-full bg-gray-300 peer-checked:bg-[#513BE2] peer-focus:outline-none after:absolute after:top-[2px] after:left-[2px] after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow after:transition-all after:content-[''] peer-checked:after:translate-x-4"></span>
 					</label>
 				</div>
+			</div>
+
+			<!-- Editable Event Timezone Selector -->
+			<div class="mb-4">
+				<div class="relative" use:clickOutside={() => (openTimezonePicker = false)}>
+					<button
+						type="button"
+						on:click={() => (openTimezonePicker = !openTimezonePicker)}
+						class="flex w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition-all {timezoneChanged
+							? 'border-[#513BE2]/50 bg-[#513BE2]/[0.04] ring-2 ring-[#513BE2]/10'
+							: 'border-gray-200/90 bg-gray-50/65 hover:border-[#513BE2]/40 hover:bg-white'}"
+					>
+						<div class="flex min-w-0 items-center gap-3">
+							<span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white text-[#513BE2] shadow-xs ring-1 ring-gray-200/80">
+								<Icon icon="solar:globe-bold-duotone" class="h-4.5 w-4.5" />
+							</span>
+							<div class="min-w-0">
+								<div class="flex flex-wrap items-center gap-1.5">
+									<span class="text-[11px] font-bold uppercase tracking-wider text-gray-500">Event Timezone</span>
+									<span class="rounded-full bg-[#513BE2]/10 px-2 py-0.5 text-[10px] font-bold text-[#513BE2]">
+										{tzInfo.offset}
+									</span>
+								</div>
+								<p class="truncate text-xs font-semibold text-[#17161E] sm:text-sm">
+									{tzInfo.city ? `${tzInfo.city} · ${tzInfo.raw}` : tzInfo.raw}
+								</p>
+							</div>
+						</div>
+						<span class="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-[#513BE2] shadow-xs ring-1 ring-gray-200/80">
+							Change
+							<Icon icon="solar:alt-arrow-down-linear" class="h-3.5 w-3.5 transition-transform {openTimezonePicker ? 'rotate-180' : ''}" />
+						</span>
+					</button>
+					<TimezoneModal
+						bind:open={openTimezonePicker}
+						bind:selectedTimezone={timezone}
+						bind:selectedLocationName={timezoneLocationName}
+						align="left"
+					/>
+				</div>
+
+				{#if timezoneChanged}
+					<div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-900">
+						<div class="flex min-w-0 items-start gap-2">
+							<Icon icon="solar:info-circle-bold-duotone" class="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+							<p class="leading-relaxed">
+								Changing from <strong>{initialTzInfo.label}</strong> to <strong>{tzInfo.label}</strong>.
+								Your schedule ({startTime} – {endTime}) will be saved in <strong>{tzInfo.label}</strong> when you click <strong>Save Changes</strong>.
+							</p>
+						</div>
+						<button
+							type="button"
+							on:click={() => { timezone = initialTimezone; timezoneLocationName = initialTzInfo.city; }}
+							class="shrink-0 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-300 transition hover:bg-amber-100"
+						>
+							Reset
+						</button>
+					</div>
+				{/if}
 			</div>
 
 			{#if !isMultiDay}

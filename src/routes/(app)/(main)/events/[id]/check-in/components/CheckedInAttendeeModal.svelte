@@ -114,39 +114,46 @@
 
 {#if open}
 	<div on:click={() => (open = false)} on:keydown={(e) => e.key === 'Escape' && (open = false)}
-		class="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-5 lg:justify-end lg:p-0 lg:pr-10"
+		class="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-stretch sm:p-5 lg:justify-end lg:p-0 lg:pr-10"
 		role="dialog" aria-modal="true" tabindex="-1">
-		<div class="flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none"
+		<div class="flex h-full max-h-[92dvh] w-full max-w-xl flex-col rounded-t-3xl bg-[#F4F5F6] shadow-xl sm:max-h-full sm:rounded-xl lg:max-w-lg lg:rounded-none"
 			role="document" on:click|stopPropagation on:keydown|stopPropagation>
 
 			<!-- Header -->
-			<div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-				<button aria-label="Close" on:click={() => (open = false)}>
-					<Icon icon="mdi:chevron-double-right" class="text-lg text-gray-500" />
+			<div class="flex items-center justify-between border-b border-gray-200 px-4 py-3.5 sm:px-6 sm:py-4">
+				<button
+					type="button"
+					aria-label="Close"
+					on:click={() => (open = false)}
+					class="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-gray-700 shadow-xs ring-1 ring-gray-200 transition hover:bg-gray-50 lg:bg-transparent lg:px-1.5 lg:shadow-none lg:ring-0"
+				>
+					<Icon icon="mdi:close" class="text-base text-gray-600 lg:hidden" />
+					<span class="lg:hidden">Close</span>
+					<Icon icon="mdi:chevron-double-right" class="hidden text-lg text-gray-500 lg:inline" />
 				</button>
 				<div class="flex items-center gap-2">
-					<button aria-label="Previous" class="rounded-md bg-[#F0F1F1] p-1.5 text-[#68696B] transition hover:bg-gray-200">
+					<button type="button" aria-label="Previous" class="rounded-md bg-[#F0F1F1] p-2 text-[#68696B] transition hover:bg-gray-200">
 						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
 					</button>
-					<button aria-label="Next" class="rounded-md bg-[#F0F1F1] p-1.5 text-[#68696B] transition hover:bg-gray-200">
+					<button type="button" aria-label="Next" class="rounded-md bg-[#F0F1F1] p-2 text-[#68696B] transition hover:bg-gray-200">
 						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 -rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
 					</button>
 				</div>
 			</div>
 
 			<!-- Content -->
-			<div class="custom-scrollbar flex-1 overflow-y-auto px-6 pt-5 pb-6">
+			<div class="custom-scrollbar flex-1 overflow-y-auto px-4 pt-4 pb-6 sm:px-6 sm:pt-5">
 				<!-- Attendee Info -->
 				<div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-					<div class="flex items-center gap-3">
-						<img src={attendee?.profilePictureUrl || '/rondwell-attendee.png'} alt="" class="h-11 w-11 rounded-full object-cover"
+					<div class="flex min-w-0 items-center gap-3">
+						<img src={attendee?.profilePictureUrl || '/rondwell-attendee.png'} alt="" class="h-11 w-11 shrink-0 rounded-full object-cover"
 							on:error={(e) => { (e.currentTarget as HTMLImageElement).src = '/rondwell-attendee.png'; }} />
-						<div>
-							<p class="font-semibold text-gray-900">{attendeeName}</p>
-							<p class="text-xs text-gray-400">{attendee?.email || ''}</p>
+						<div class="min-w-0">
+							<p class="truncate font-semibold text-gray-900">{attendeeName}</p>
+							<p class="truncate text-xs text-gray-400">{attendee?.email || ''}</p>
 						</div>
 					</div>
-					<span class="flex w-fit items-center gap-1 rounded-md px-3 py-1 text-xs font-medium"
+					<span class="flex w-fit shrink-0 items-center gap-1 rounded-md px-3 py-1 text-xs font-medium"
 						style="background-color: {statusColors.bg}; color: {statusColors.text}">
 						{getStatusLabel(attendee?.attendeeStatus || '')}
 					</span>
@@ -154,7 +161,7 @@
 
 				<!-- Registration Info -->
 				{#if detailLoading}
-					<div class="mt-5 flex items-center gap-6">
+					<div class="mt-5 grid grid-cols-2 gap-4 sm:flex sm:items-center sm:gap-6">
 						<div class="h-10 w-28 animate-pulse rounded bg-gray-200"></div>
 						<div class="h-10 w-20 animate-pulse rounded bg-gray-200"></div>
 						<div class="h-10 w-28 animate-pulse rounded bg-gray-200"></div>
@@ -164,22 +171,22 @@
 						<div class="h-7 w-16 animate-pulse rounded-full bg-gray-200"></div>
 					</div>
 				{:else}
-					<div class="mt-5 flex flex-wrap items-center gap-6">
-						<div class="border-r border-gray-200 pr-6">
+					<div class="mt-5 grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-center sm:gap-6">
+						<div class="sm:border-r sm:border-gray-200 sm:pr-6">
 							<p class="text-xs text-[#C1C2C2]">Registration Time</p>
 							<p class="text-sm font-semibold text-black">{formatTime(registration?.registered_at || attendee?.createdAt)}</p>
 						</div>
-						<div class="border-r border-gray-200 pr-6">
+						<div class="sm:border-r sm:border-gray-200 sm:pr-6">
 							<p class="text-xs text-[#C1C2C2]">Amount Paid</p>
 							<p class="text-sm font-semibold text-black">
 								{ticketPrice > 0 ? new Intl.NumberFormat('en-NG', { style: 'currency', currency: ticketCurrency, minimumFractionDigits: 0 }).format(ticketPrice) : 'Free'}
 							</p>
 						</div>
 						{#if ticketTypeName}
-							<div class="border-r border-gray-200 pr-6"><p class="text-xs text-[#C1C2C2]">Ticket Type</p><p class="text-sm font-semibold text-black">{ticketTypeName}</p></div>
+							<div class="sm:border-r sm:border-gray-200 sm:pr-6"><p class="text-xs text-[#C1C2C2]">Ticket Type</p><p class="text-sm font-semibold text-black">{ticketTypeName}</p></div>
 						{/if}
 						{#if registration?.checked_in_at}
-							<div class="border-r border-gray-200 pr-6">
+							<div class="sm:border-r sm:border-gray-200 sm:pr-6">
 								<p class="text-xs text-[#C1C2C2]">Checked-in Time</p>
 								<p class="text-sm font-semibold text-black">{formatTime(registration.checked_in_at)}</p>
 							</div>

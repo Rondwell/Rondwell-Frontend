@@ -312,7 +312,7 @@ export async function getPublicEventPage(eventId: string): Promise<{
 	ticketTypes: any[];
 	eventDays: any[];
 	organizers: any[];
-	attendeeCount: number;
+	attendeeCount: number | null;
 	attendingSample: any[];
 	pageSettings?: {
 		showAttendeeCount: boolean;
@@ -396,10 +396,18 @@ export async function updateEvent(
 	eventId: string,
 	payload: Partial<CreateEventPayload>
 ): Promise<any> {
+	// Normalise legacy alias so every caller lands cleanly on `publicAttendeeListEnabled`.
+	const body: Record<string, any> = { ...payload };
+	if ('publicGuestListEnabled' in body) {
+		body.publicAttendeeListEnabled =
+			body.publicAttendeeListEnabled ?? body.publicGuestListEnabled;
+		delete body.publicGuestListEnabled;
+	}
+
 	const res = await authFetch(`${EVENT_URL}/api/v1/events/${eventId}`, {
 		method: 'PUT',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(payload)
+		body: JSON.stringify(body)
 	});
 	if (!res.ok) await throwApiError(res, 'Failed to update event');
 	const data = await res.json();

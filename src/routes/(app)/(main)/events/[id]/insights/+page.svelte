@@ -14,6 +14,7 @@
 	} from '$lib/services/analytics.services';
 	import InsightsSkeleton from '$lib/components/analytics/InsightsSkeleton.svelte';
 	import { tick } from 'svelte';
+	import { trackUserAction } from '$lib/stores/nps.store';
 	import { downloadCsv, exportFilename } from '$lib/utils/csv';
 	import {
 		buildEventReportSections,
@@ -138,6 +139,7 @@
 				const sections = buildEventReportSections(data);
 				downloadCsv(exportFilename(title, 'full-report'), renderReport(sections, title));
 				reportOpen = false;
+				void trackUserAction('report_exported', { delayMs: 2000 });
 			} else {
 				reportStep = 'Laying out the document…';
 				// Let the report component render the freshly loaded data before

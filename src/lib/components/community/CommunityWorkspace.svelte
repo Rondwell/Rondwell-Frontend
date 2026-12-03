@@ -37,6 +37,7 @@
 		type FeedEvent
 	} from '$lib/services/community.services';
 	import { authState, isAuthenticated } from '$lib/stores/auth.store';
+	import { trackUserAction } from '$lib/stores/nps.store';
 	import { toast } from '$lib/stores/toast.store';
 	import { DEFAULT_THEME, type Color } from '$lib/utils/colors';
 	import Icon from '@iconify/svelte';
@@ -486,6 +487,7 @@
 			showPostComposer = false;
 			postComposerRef?.resetAfterSubmit();
 			toast.success('Post published');
+			void trackUserAction('community_post_created', { delayMs: 2000 });
 		} catch (err: unknown) {
 			toast.error(err instanceof Error ? err.message : 'Failed to publish post');
 		} finally {

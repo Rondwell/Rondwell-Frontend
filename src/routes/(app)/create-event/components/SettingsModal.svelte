@@ -3,6 +3,7 @@
 	import { fade, fly } from 'svelte/transition';
 
 	export let open = false;
+	export let showAttendeeCount = true;
 	export let publicGuestListEnabled = false;
 	export let postEventFeedbackEnabled = false;
 	export let waitlistEnabled = false;
@@ -36,11 +37,20 @@
 	 */
 	$: toggleCards = [
 		{
+			icon: 'mdi:account-multiple-check-outline',
+			iconBg: 'bg-indigo-100',
+			iconColor: 'text-indigo-600',
+			title: 'Show Attendee Count',
+			description: 'Display “N Attending” count on the public event page',
+			key: 'showAttendeeCount',
+			get enabled() { return showAttendeeCount; }
+		},
+		{
 			icon: 'mdi:account-group',
 			iconBg: 'bg-purple-200',
 			iconColor: 'text-purple-600',
 			title: 'Public Guest List',
-			description: 'Show Public Guest List',
+			description: 'Show attendee names publicly on the event page',
 			key: 'publicGuestListEnabled',
 			get enabled() { return publicGuestListEnabled; }
 		},
@@ -128,7 +138,8 @@
 	];
 
 	function toggle(key: string) {
-		if (key === 'publicGuestListEnabled') publicGuestListEnabled = !publicGuestListEnabled;
+		if (key === 'showAttendeeCount') showAttendeeCount = !showAttendeeCount;
+		else if (key === 'publicGuestListEnabled') publicGuestListEnabled = !publicGuestListEnabled;
 		else if (key === 'postEventFeedbackEnabled') postEventFeedbackEnabled = !postEventFeedbackEnabled;
 		else if (key === 'waitlistEnabled') waitlistEnabled = !waitlistEnabled;
 		else if (key === 'donationsEnabled') donationsEnabled = !donationsEnabled;

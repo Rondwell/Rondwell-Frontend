@@ -130,8 +130,8 @@
 			{/each}
 		</div>
 
-		<!-- Active Events + Growth -->
-		<div class="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
+		<!-- Active Events + Growth + NPS Pulse -->
+		<div class="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
 			<div class="flex items-center gap-4 rounded-2xl border border-gray-100 bg-white p-5">
 				<div class="flex h-12 w-12 items-center justify-center rounded-full bg-[#E3F4E1]">
 					<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="4" fill="#3CBD2C"/><circle cx="12" cy="12" r="8" stroke="#3CBD2C" stroke-width="1.5" stroke-dasharray="3 3"/></svg>
@@ -150,6 +150,38 @@
 					<p class="text-xs text-gray-500">New Events This Month</p>
 				</div>
 			</div>
+			<a
+				href="/hq/feedback"
+				class="flex items-center justify-between gap-4 rounded-2xl border border-gray-100 bg-white p-5 transition hover:border-[#513BE2]/30 hover:shadow-sm sm:col-span-2 lg:col-span-1"
+			>
+				<div class="flex items-center gap-4">
+					<div class="flex h-12 w-12 items-center justify-center rounded-full bg-[#EFEAFE] text-sm font-bold text-[#513BE2]">
+						{#if stats?.npsPulse && stats.npsPulse.nps !== null}
+							{stats.npsPulse.nps > 0 ? `+${stats.npsPulse.nps}` : stats.npsPulse.nps}
+						{:else}
+							NPS
+						{/if}
+					</div>
+					<div>
+						<p class="text-sm font-semibold text-gray-900">
+							Platform NPS (90d)
+							{#if (stats?.npsPulse?.openDetractors ?? 0) > 0}
+								<span class="ml-1.5 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+									{stats.npsPulse.openDetractors} open
+								</span>
+							{/if}
+						</p>
+						<p class="text-xs text-gray-500">
+							{#if stats?.npsPulse?.totalResponses}
+								{stats.npsPulse.totalResponses} responses · {stats.npsPulse.promoterPct}% promoters
+							{:else}
+								Collect &amp; triage user feedback
+							{/if}
+						</p>
+					</div>
+				</div>
+				<span class="text-xs font-medium text-[#513BE2]">Open →</span>
+			</a>
 		</div>
 
 		<!-- Recent Activity -->

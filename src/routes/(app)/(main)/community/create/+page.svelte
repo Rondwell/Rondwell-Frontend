@@ -12,6 +12,7 @@
 		type CommunityVisibility
 	} from '$lib/services/community.services';
 	import { toast } from '$lib/stores/toast.store';
+	import { trackUserAction } from '$lib/stores/nps.store';
 	import { colors, themeSwatch, type Color } from '$lib/utils/colors';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
 	import Icon from '@iconify/svelte';
@@ -309,6 +310,7 @@
 					? `Launched "${created.name}" with ${tierDrafts.length} NGN membership plan${tierDrafts.length === 1 ? '' : 's'}!`
 					: `Launched "${created.name}"!`
 			);
+			void trackUserAction('community_created', { delayMs: 2500 });
 			goto(`/community/${created._id}`);
 		} catch (e: any) {
 			toast.error(e?.message || 'Failed to create community');

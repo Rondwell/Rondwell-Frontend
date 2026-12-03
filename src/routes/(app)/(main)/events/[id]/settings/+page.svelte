@@ -3,6 +3,7 @@
 	import { page } from '$app/stores';
 	import { getEventCache } from '$lib/stores/eventCache.store';
 	import { toast } from '$lib/stores/toast.store';
+	import { trackUserAction } from '$lib/stores/nps.store';
 	import { cleanErrorMessage } from '$lib/utils/errorMessage';
 	import Icon from '@iconify/svelte';
 	import Nav from '../../../../components/Nav.svelte';
@@ -274,8 +275,14 @@
 	let showAttendeeCount = true;
 	let showAttendeeNames = false;
 	let showCoOrganizers = true;
+	let lastSeededEventId: string | null = null;
 	let pageSettingsSeeded = false;
 	let pageSettingsSaving = false;
+
+	$: if ((eventId ?? null) !== lastSeededEventId) {
+		lastSeededEventId = eventId ?? null;
+		pageSettingsSeeded = false;
+	}
 
 	$: if (rawEvent && !pageSettingsSeeded) {
 		const psd = rawEvent.pageSettings ?? {};
@@ -291,8 +298,10 @@
 			const { updateEvent } = await import('$lib/services/event.services');
 			await updateEvent(eventId!, {
 				pageSettings: { showAttendeeCount, showAttendeeNames, showCoOrganizers },
+				publicAttendeeListEnabled: showAttendeeNames,
 			} as any);
 			toast.success('Event page settings saved.');
+			void trackUserAction('event_updated', { delayMs: 2000 });
 		} catch (e: any) {
 			toast.error(cleanErrorMessage(e.message || 'Failed to save event page settings'));
 		} finally {
@@ -416,6 +425,7 @@
 			// next render reflects whatever the server normalised.
 			celebrationSeeded = false;
 			toast.success('Event features saved.');
+			void trackUserAction('event_updated', { delayMs: 2000 });
 		} catch (e: any) {
 			toast.error(cleanErrorMessage(e.message || 'Failed to save event features'));
 		} finally {
@@ -1108,7 +1118,7 @@
 				<div>
 					<p class="text-sm font-medium text-gray-900">Show attendee count</p>
 					<p class="mt-0.5 text-xs text-gray-500">
-						Display “{showAttendeeCount ? 'N Attending' : 'Attending'}” with the number of people going.
+						Display “{showAttendeeCount ? 'N Attending' : 'Attending'}” with the number of people going. Turn off (with attendee names off) to hide the Attending section completely.
 					</p>
 				</div>
 				<button

@@ -7,6 +7,9 @@
 		type PaginatedAttendeesResponse
 	} from '$lib/services/event.services';
 	import { getEventCache } from '$lib/stores/eventCache.store';
+	import { trackUserAction } from '$lib/stores/nps.store';
+	import { toast } from '$lib/stores/toast.store';
+	import { cleanErrorMessage } from '$lib/utils/errorMessage';
 	import { clickOutside } from '$lib/utils/constant';
 	import { downloadCsv, exportFilename, toCsv, type CsvColumn } from '$lib/utils/csv';
 	import Icon from '@iconify/svelte';
@@ -37,6 +40,17 @@
 	$: collectionId = rawEvent?.collectionId ?? '';
 	$: maxAttendees = rawEvent?.maxAttendees ?? 0;
 	$: eventData = rawEvent;
+	$: showAttendeeCount = eventData?.pageSettings?.showAttendeeCount !== false;
+	$: showAttendeeNames = eventData?.pageSettings?.showAttendeeNames === true;
+	$: attendeeVisibilityLabel =
+		showAttendeeCount && showAttendeeNames
+			? 'Count & Names Shown'
+			: showAttendeeCount
+				? 'Count Shown'
+				: showAttendeeNames
+					? 'Names Shown'
+					: 'Hidden on Event Page';
+	let savingVisibility = false;
 
 	let guestsLoading = true;
 
@@ -246,6 +260,7 @@
 			const suffix =
 				useFilters && (statusFilter !== 'ALL' || searchQuery) ? 'attendees-filtered' : 'attendees';
 			downloadCsv(exportFilename(rawEvent?.title ?? 'event', suffix), csv);
+			void trackUserAction('report_exported', { delayMs: 2000 });
 		} catch (err: any) {
 			exportError = err?.message ?? 'Export failed. Please try again.';
 		} finally {
@@ -338,13 +353,40 @@
 		return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 	}
 
-	async function handleToggleGuestList(show: boolean) {
-		if (!eventData) return;
+	async function handleUpdateAttendeeVisibility(next: {
+		showAttendeeCount: boolean;
+		showAttendeeNames: boolean;
+	}) {
+		if (!eventData || savingVisibility) return;
+		savingVisibility = true;
+		const showCoOrganizers = eventData?.pageSettings?.showCoOrganizers !== false;
+		const nextPageSettings = {
+			showAttendeeCount: next.showAttendeeCount,
+			showAttendeeNames: next.showAttendeeNames,
+			showCoOrganizers
+		};
 		try {
-			await updateEvent(eventId, { publicGuestListEnabled: show });
-			eventData.publicGuestListEnabled = show;
-		} catch {
-			// silently fail
+			await updateEvent(eventId, {
+				pageSettings: nextPageSettings,
+				publicAttendeeListEnabled: next.showAttendeeNames
+			});
+			eventData = {
+				...eventData,
+				publicAttendeeListEnabled: next.showAttendeeNames,
+				pageSettings: {
+					...(eventData.pageSettings ?? {}),
+					...nextPageSettings
+				}
+			};
+			toast.success(
+				!next.showAttendeeCount && !next.showAttendeeNames
+					? 'Attending section hidden from public event page.'
+					: 'Event page attendee visibility updated.'
+			);
+		} catch (e: any) {
+			toast.error(cleanErrorMessage(e?.message || 'Failed to update attendee visibility'));
+		} finally {
+			savingVisibility = false;
 		}
 	}
 </script>
@@ -547,14 +589,17 @@
 						<div>
 							<p>Attendees List</p>
 							<p class="text-xs text-[#B8BABA]">
-								{eventData?.publicGuestListEnabled ? 'Shown to Attendees' : 'Hidden from Attendees'}
+								{attendeeVisibilityLabel}
 							</p>
 						</div>
 					</button>
 					<ShowAttendeeList
 						bind:open={openShowAttendeeList}
-						isPublic={eventData?.publicGuestListEnabled ?? false}
-						onToggle={handleToggleGuestList}
+						{eventId}
+						{showAttendeeCount}
+						{showAttendeeNames}
+						saving={savingVisibility}
+						onUpdate={handleUpdateAttendeeVisibility}
 					/>
 				</div>
 			</div>

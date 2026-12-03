@@ -6,6 +6,7 @@
 		uploadCollectionProfilePicture
 	} from '$lib/services/event.services';
 	import { colors, themeSwatch, type Color } from '$lib/utils/colors';
+	import { trackUserAction } from '$lib/stores/nps.store';
 	import Icon from '@iconify/svelte';
 	import PlaceholderExtension from '@tiptap/extension-placeholder';
 	import StarterKit from '@tiptap/starter-kit';
@@ -89,6 +90,7 @@
 			if (profileFile) uploads.push(uploadCollectionProfilePicture(id, profileFile));
 			if (coverFile) uploads.push(uploadCollectionCoverBanner(id, coverFile));
 			if (uploads.length) await Promise.all(uploads);
+			void trackUserAction('collection_created', { delayMs: 2500 });
 			goto(`/collection/${id}/events`);
 		} catch (e: any) {
 			submitError = e.message ?? 'Failed to create collection';

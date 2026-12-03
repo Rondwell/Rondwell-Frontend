@@ -4,6 +4,7 @@
 	import { page } from '$app/stores';
 	import { bulkReplaceEventDays, createEvent, getMyCollections, uploadEventPhoto, type EventDayPayload } from '$lib/services/event.services';
 	import { authState, isAuthenticated } from '$lib/stores/auth.store';
+	import { trackUserAction } from '$lib/stores/nps.store';
 	import { stockImageToFile, triggerStockImageDownload } from '$lib/services/stockImages.services';
 	import { setEventTheme } from '$lib/stores/eventTheme';
 	import { applyThemeColor } from '$lib/stores/themeColor';
@@ -151,6 +152,7 @@
 	 */
 	let expectedGuestCount: number | null = null;
 	let roughBudget: number | null = null;
+	let showAttendeeCount = true;
 	let publicGuestListEnabled = false;
 	let postEventFeedbackEnabled = false;
 	let donationsEnabled = false;
@@ -637,6 +639,11 @@
 				waitlistEnabled,
 				donationsEnabled,
 				publicGuestListEnabled,
+				pageSettings: {
+					showAttendeeCount,
+					showAttendeeNames: publicGuestListEnabled,
+					showCoOrganizers: true,
+				},
 				postEventFeedbackEnabled,
 				collectionId: selectedCollectionId || undefined,
 				isMultiDay,
@@ -670,6 +677,7 @@
 
 			const result = await createEvent(payload);
 			const eventId = result.eventId;
+			void trackUserAction('event_created', { delayMs: 2500 });
 
 			if (communityEnabled) {
 				try {
@@ -1009,6 +1017,7 @@
 					</button>
 					<SettingsModal
 						open={showSettingsModal}
+						bind:showAttendeeCount
 						bind:publicGuestListEnabled
 						bind:postEventFeedbackEnabled
 						bind:waitlistEnabled
@@ -1899,6 +1908,7 @@
 					</button>
 					<SettingsModal
 						open={showSettingsModal}
+						bind:showAttendeeCount
 						bind:publicGuestListEnabled
 						bind:postEventFeedbackEnabled
 						bind:waitlistEnabled

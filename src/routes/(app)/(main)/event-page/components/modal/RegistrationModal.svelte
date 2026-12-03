@@ -15,6 +15,7 @@
 		contributionErrorCopy,
 	} from '$lib/services/contribution.services';
 	import { isAuthenticated } from '$lib/stores/auth.store';
+	import { trackUserAction } from '$lib/stores/nps.store';
 	import { getEventTheme } from '$lib/stores/eventTheme';
 	import type { Color } from '$lib/utils/colors';
 	import { colors } from '$lib/utils/colors';
@@ -834,6 +835,7 @@
 	 * reserve maths and per-ticket refunds intact.
 	 */
 	function nextStepAfterRegistration(): 'contribute' | 'confirmation' {
+		void trackUserAction('event_registered', { delayMs: 3000 });
 		return contributionsOn && !contributionDone ? 'contribute' : 'confirmation';
 	}
 

@@ -107,7 +107,7 @@
 			event = data.event;
 			ticketTypes = data.ticketTypes;
 			organizers = data.organizers;
-			attendeeCount = data.attendeeCount;
+			attendeeCount = data.attendeeCount ?? 0;
 			attendingSample = data.attendingSample;
 			if (data.pageSettings) pageSettings = { ...pageSettings, ...data.pageSettings };
 			collectionInfo = data.collection;

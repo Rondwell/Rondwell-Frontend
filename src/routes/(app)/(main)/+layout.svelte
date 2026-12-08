@@ -4,7 +4,7 @@
 	import { page } from '$app/stores';
 	import { isAuthenticated } from '$lib/stores/auth.store';
 	import { activeEventPageTheme } from '$lib/stores/eventTheme';
-	import { resetThemeColor, themeColor } from '$lib/stores/themeColor';
+	import { applyThemeColor, resetThemeColor, themeColor } from '$lib/stores/themeColor';
 	import { activeSubItem, showSubMenu, subMenuItems } from '$lib/stores/uiStore.js';
 	import { setPostAuthRedirect } from '$lib/utils/redirect';
 	import { themeChrome } from '$lib/utils/colors';
@@ -96,11 +96,12 @@
 		return 'default';
 	}
 
-	// Update browser chrome color based on current page
+	// Update browser chrome color based on current page (uses applyThemeColor on
+	// event pages so sub-tab navigation within the same event never resets chrome).
 	$: {
 		if (browser) {
 			if (isEventPage && $activeEventPageTheme) {
-				themeColor.set(themeChrome($activeEventPageTheme));
+				applyThemeColor($activeEventPageTheme);
 			} else {
 				const key = getThemeKeyForRoute($page.url.pathname);
 				themeColor.set(gradientTopColors[key] ?? gradientTopColors.default);
@@ -117,7 +118,7 @@
 {#if showContent}
 <div
 	class="relative flex min-h-screen flex-col text-sm font-medium md:flex-row"
-	style="background-image: {isEventPage ? 'none' : selectedTheme}; background-color: {isEventPage ? eventPageBg : 'transparent'};"
+	style="padding-top: env(safe-area-inset-top); background-image: {isEventPage ? 'none' : selectedTheme}; background-color: {isEventPage ? eventPageBg : 'transparent'};"
 >
 	<!-- Event page theme artwork (Default light rays, brand glows). Flat
 	     palettes have no backdrop and keep the plain background colour. -->
@@ -127,7 +128,7 @@
 
 	<!-- Sidebar -->
 	<div class="relative md:min-w-[117px]">
-		<Sidebar background_color={isEventPage ? eventPageBg : ''} />
+		<Sidebar background_color={isEventPage ? eventPageBg : ''} eventTheme={isEventPage ? $activeEventPageTheme : null} />
 	</div>
 
 	{#if isSubMenuVisible}

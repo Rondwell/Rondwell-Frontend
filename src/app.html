@@ -1,15 +1,15 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" style="background-color: %rondwell.themeColor%; color-scheme: %rondwell.colorScheme%;">
 	<head>
 		<meta charset="utf-8" />
 		<link rel="icon" href="%sveltekit.assets%/favicon.png" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-		<meta name="theme-color" id="theme-color-meta" content="#ffffff" />
-		<meta name="msapplication-navbutton-color" content="#ffffff" />
-		<meta name="apple-mobile-web-app-status-bar-style" id="apple-status-bar-meta" content="default" />
+		<meta name="theme-color" id="theme-color-meta" content="%rondwell.themeColor%" data-ssr-locked="%rondwell.ssrLocked%" />
+		<meta name="msapplication-navbutton-color" id="ms-navbutton-meta" content="%rondwell.themeColor%" />
+		<meta name="apple-mobile-web-app-status-bar-style" id="apple-status-bar-meta" content="%rondwell.appleBarStyle%" />
+		<meta name="color-scheme" id="color-scheme-meta" content="%rondwell.colorScheme%" />
 		<meta name="apple-mobile-web-app-capable" content="yes" />
 		<meta name="mobile-web-app-capable" content="yes" />
-		<meta name="msapplication-navbutton-color" content="#ffffff" />
 
 		<!-- Manifest -->
 		<link rel="manifest" href="%sveltekit.assets%/site.webmanifest" />
@@ -39,40 +39,67 @@
 					return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 				}
 
+				function isDarkColor(hex) {
+					var cleaned = (hex || '').trim().replace('#', '');
+					if (cleaned.length !== 3 && cleaned.length !== 6) return false;
+					var full = cleaned.length === 3
+						? cleaned.charAt(0) + cleaned.charAt(0) + cleaned.charAt(1) + cleaned.charAt(1) + cleaned.charAt(2) + cleaned.charAt(2)
+						: cleaned;
+					var r = parseInt(full.slice(0, 2), 16);
+					var g = parseInt(full.slice(2, 4), 16);
+					var b = parseInt(full.slice(4, 6), 16);
+					if (isNaN(r) || isNaN(g) || isNaN(b)) return false;
+					return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.45;
+				}
+
 				var theme = getTheme();
 				document.documentElement.classList.add(theme);
 
-				// Set initial theme-color based on the current path so the status bar
+				// Set initial theme-color based on SSR lock or current path so the status bar
 				// is tinted correctly even before Svelte hydrates
-				var path = window.location.pathname;
-				var color = '#ffffff'; // default
-				if (path === '/' || path === '') color = '#FBDBE7'; // homepage pink hero
-				else if (path.startsWith('/discover')) color = '#e6e6fa'; // discover lavender hero
-				else if (path.startsWith('/pricing') || path.startsWith('/help-center')) color = '#f5efec'; // warm beige marketing
-				else if (path.startsWith('/faq') || path.startsWith('/terms') || path.startsWith('/privacy')) color = '#F4F5F6'; // light gray marketing
-				else if (path.startsWith('/marketplace')) color = '#f8f5ff';
-				else if (path.startsWith('/intro')) color = '#070614';
-				else if (path.startsWith('/create-event')) color = '#f4f5f6';
-				else if (path.startsWith('/vendor') || path.startsWith('/v/')) color = '#d1e8f5';
-				else if (path.startsWith('/exhibitor')) color = '#DBD4F1';
-				else if (path.startsWith('/speaker')) color = '#d1e8f5';
-				else if (path.startsWith('/w/')) color = '#F4E1D2';
-				else if (path.startsWith('/communities/')) color = '#DBD4F1';
-				else if (path.startsWith('/community')) color = '#f4f5f6';
-				else if (path.startsWith('/events/') && path.indexOf('/registration') !== -1) color = '#DDD1E1';
-				else if (path.startsWith('/events/') || path.startsWith('/event-page/') || path.startsWith('/e/') || path.startsWith('/invitation')) color = '#DBD4F1';
-				else if (path.startsWith('/collections/') || path.startsWith('/collection/') || path.startsWith('/c/')) color = '#F4E1D2';
-				else if (path.startsWith('/overview') || path.startsWith('/events')) color = '#f4f5f6';
-				else if (path.startsWith('/auth')) color = '#ffffff';
-
 				var meta = document.getElementById('theme-color-meta');
-				if (meta) meta.setAttribute('content', color);
-				var msMeta = document.querySelector('meta[name="msapplication-navbutton-color"]');
-				if (msMeta) msMeta.setAttribute('content', color);
-				var appleMeta = document.getElementById('apple-status-bar-meta');
-				if (appleMeta) appleMeta.setAttribute('content', color === '#070614' ? 'black-translucent' : 'default');
+				var ssrLocked = meta && meta.getAttribute('data-ssr-locked') === 'true';
+				var schemeMeta = document.getElementById('color-scheme-meta');
+				var color = '#ffffff';
+				var scheme = 'light';
+
+				if (ssrLocked) {
+					color = meta.getAttribute('content') || '#ffffff';
+					scheme = (schemeMeta && schemeMeta.getAttribute('content')) || (isDarkColor(color) ? 'dark' : 'light');
+				} else {
+					var path = window.location.pathname;
+					if (path === '/' || path === '') color = '#FBDBE7'; // homepage pink hero
+					else if (path.startsWith('/discover')) color = '#e6e6fa'; // discover lavender hero
+					else if (path.startsWith('/pricing') || path.startsWith('/help-center')) color = '#f5efec'; // warm beige marketing
+					else if (path.startsWith('/faq') || path.startsWith('/terms') || path.startsWith('/privacy')) color = '#F4F5F6'; // light gray marketing
+					else if (path.startsWith('/marketplace')) color = '#f8f5ff';
+					else if (path.startsWith('/intro')) color = '#070614';
+					else if (path.startsWith('/create-event')) color = '#f4f5f6';
+					else if (path.startsWith('/vendor') || path.startsWith('/v/')) color = '#d1e8f5';
+					else if (path.startsWith('/exhibitor')) color = '#DBD4F1';
+					else if (path.startsWith('/speaker')) color = '#d1e8f5';
+					else if (path.startsWith('/w/')) color = '#F4E1D2';
+					else if (path.startsWith('/communities/')) color = '#DBD4F1';
+					else if (path.startsWith('/community')) color = '#f4f5f6';
+					else if (path.startsWith('/events/') && path.indexOf('/registration') !== -1) color = '#DDD1E1';
+					else if (path.startsWith('/events/') || path.startsWith('/event-page/') || path.startsWith('/e/') || path.startsWith('/invitation')) color = '#DBD4F1';
+					else if (path.startsWith('/collections/') || path.startsWith('/collection/') || path.startsWith('/c/')) color = '#F4E1D2';
+					else if (path.startsWith('/overview') || path.startsWith('/events')) color = '#f4f5f6';
+					else if (path.startsWith('/auth')) color = '#ffffff';
+
+					var dark = color === '#070614' || isDarkColor(color);
+					scheme = dark ? 'dark' : 'light';
+					if (meta) meta.setAttribute('content', color);
+					var msMeta = document.getElementById('ms-navbutton-meta') || document.querySelector('meta[name="msapplication-navbutton-color"]');
+					if (msMeta) msMeta.setAttribute('content', color);
+					var appleMeta = document.getElementById('apple-status-bar-meta');
+					if (appleMeta) appleMeta.setAttribute('content', dark ? 'black-translucent' : 'default');
+					if (schemeMeta) schemeMeta.setAttribute('content', scheme);
+				}
+
 				document.documentElement.style.setProperty('--theme-chrome', color);
 				document.documentElement.style.backgroundColor = color;
+				document.documentElement.style.colorScheme = scheme;
 			})();
 		</script>
 

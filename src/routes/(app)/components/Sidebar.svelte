@@ -13,9 +13,12 @@
 	import { getAllProfiles, switchProfile } from '$lib/services/profile.services';
 	import { authState, isAuthenticated, setActiveProfile } from '$lib/stores/auth.store';
 	import { unreadCount, startUnreadPolling, stopUnreadPolling } from '$lib/stores/notifications.store';
+	import type { Color } from '$lib/utils/colors';
 
 	export let background_color = '';
+	export let eventTheme: Color | null = null;
 	export let show = true;
+	$: isDarkEventTheme = eventTheme?.scheme === 'dark';
 	let showMenu = false;
 	let showNotifications = false;
 	let activeItem = '';
@@ -218,7 +221,10 @@
 						showMenu = !showMenu;
 					}}
 					aria-label="Open account menu"
-					class="relative flex h-[38px] w-[38px] items-center justify-center rounded-full border border-white/80 bg-white/75 p-0.5 shadow-[0_4px_14px_rgba(17,15,28,0.08)] ring-1 ring-black/8 backdrop-blur-xl transition active:scale-95"
+					class="relative flex h-[38px] w-[38px] items-center justify-center rounded-full border p-0.5 backdrop-blur-xl transition active:scale-95 {eventTheme ? '' : 'border-white/80 bg-white/75 shadow-[0_4px_14px_rgba(17,15,28,0.08)] ring-1 ring-black/8'}"
+					style={eventTheme
+						? `background-color: ${eventTheme.cover}CC; border-color: ${eventTheme.toggle}; color: ${eventTheme.text}; box-shadow: ${isDarkEventTheme ? '0 4px 16px rgba(0,0,0,0.45)' : '0 4px 14px rgba(17,15,28,0.08)'};`
+						: ''}
 				>
 					{#if !avatarBroken}
 						<img
@@ -228,7 +234,7 @@
 							on:error={() => (avatarBroken = true)}
 						/>
 					{:else}
-						<svg class="h-5 w-5 text-[#513BE2]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+						<svg class="h-5 w-5" style={eventTheme ? `color: ${eventTheme.button};` : 'color: #513BE2;'} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
 							<circle cx="12" cy="8" r="4" />
 							<path d="M5 20c0-3.5 3.1-6 7-6s7 2.5 7 6" stroke-linecap="round" />
 						</svg>
@@ -237,16 +243,26 @@
 				<ProfileMenu bind:showMenu className="fixed top-14 left-4 md:hidden" />
 			</div>
 			<button type="button" on:click={goHome} aria-label="Rondwell home" class="relative flex items-center justify-center">
-				<img src="/logo.svg" alt="Rondwell Logo" class="h-7 w-auto" />
+				<img
+					src="/logo.svg"
+					alt="Rondwell Logo"
+					class="h-7 w-auto transition-all {isDarkEventTheme ? 'brightness-125 drop-shadow-[0_1px_8px_rgba(255,255,255,0.28)]' : ''}"
+				/>
 			</button>
 			<div class="relative" use:clickOutside={() => (showNotifications = false)}>
 				<button
 					type="button"
 					on:click={() => (showNotifications = !showNotifications)}
-					class="relative flex h-[38px] w-[38px] items-center justify-center rounded-full border border-white/80 bg-white/75 shadow-[0_4px_14px_rgba(17,15,28,0.08)] ring-1 ring-black/8 backdrop-blur-xl transition active:scale-95"
+					class="relative flex h-[38px] w-[38px] items-center justify-center rounded-full border backdrop-blur-xl transition active:scale-95 {eventTheme ? '' : 'border-white/80 bg-white/75 shadow-[0_4px_14px_rgba(17,15,28,0.08)] ring-1 ring-black/8'}"
+					style={eventTheme
+						? `background-color: ${eventTheme.cover}CC; border-color: ${eventTheme.toggle}; color: ${eventTheme.text}; box-shadow: ${isDarkEventTheme ? '0 4px 16px rgba(0,0,0,0.45)' : '0 4px 14px rgba(17,15,28,0.08)'};`
+						: ''}
 					aria-label="Notifications"
 				>
-					<img src="/notification.svg" alt="Notifications" class="h-[18px] w-[18px]" />
+					<svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style={eventTheme ? `color: ${eventTheme.text};` : 'color: #171717;'}>
+						<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+						<path d="M13.73 21a2 2 0 0 1-3.46 0" />
+					</svg>
 					{#if $unreadCount > 0}
 						<span
 							class="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DB3EC6] px-1 text-[10px] font-semibold text-white"
@@ -260,21 +276,24 @@
 		</div>
 		<!-- Floating Glassmorphic Mobile Bottom Navigation -->
 		<nav
-			class="fixed right-3.5 left-3.5 z-50 mx-auto flex h-[60px] max-w-[396px] items-center justify-around rounded-full border border-white/75 px-2 py-1 shadow-[0_14px_36px_-6px_rgba(18,15,36,0.16),0_2px_8px_rgba(18,15,36,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-2xl transition-all duration-200 md:hidden"
-			style="bottom: calc(0.6rem + env(safe-area-inset-bottom)); background-color: color-mix(in srgb, {background_color || 'var(--theme-chrome, #ffffff)'} 68%, rgba(255, 255, 255, 0.72));"
+			class="fixed right-3.5 left-3.5 z-50 mx-auto flex h-[60px] max-w-[396px] items-center justify-around rounded-full border px-2 py-1 backdrop-blur-2xl transition-all duration-200 md:hidden {eventTheme ? '' : 'border-white/75 shadow-[0_14px_36px_-6px_rgba(18,15,36,0.16),0_2px_8px_rgba(18,15,36,0.06),inset_0_1px_0_rgba(255,255,255,0.9)]'}"
+			style={eventTheme
+				? `bottom: calc(0.6rem + env(safe-area-inset-bottom)); background-color: color-mix(in srgb, ${eventTheme.cover} 86%, transparent); border-color: ${eventTheme.toggle}; box-shadow: ${isDarkEventTheme ? '0 14px 36px -6px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35)' : '0 14px 36px -6px rgba(18, 15, 36, 0.16), 0 2px 8px rgba(18, 15, 36, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.6)'};`
+				: `bottom: calc(0.6rem + env(safe-area-inset-bottom)); background-color: color-mix(in srgb, ${background_color || 'var(--theme-chrome, #ffffff)'} 68%, rgba(255, 255, 255, 0.72));`}
 		>
 			<div class="flex h-full w-full items-center justify-around">
 				{#each mobileMenuItems as item}
 					<button
 						type="button"
-						class="flex h-full min-w-[54px] flex-col items-center justify-center gap-0.5 text-gray-500 transition-transform duration-150 active:scale-92"
+						class="flex h-full min-w-[54px] flex-col items-center justify-center gap-0.5 transition-transform duration-150 active:scale-92 {eventTheme ? '' : 'text-gray-500'}"
+						style={eventTheme ? `color: ${activeItem === item.id ? eventTheme.button : eventTheme.lightText};` : ''}
 						aria-label={item.label}
 						on:click={() => handleNavClick(item)}
 					>
 						{#if item.icon === 'plus'}
 							<div
-								class="relative flex h-[38px] w-[38px] items-center justify-center rounded-full text-white ring-2 ring-white/85 transition-transform duration-200 hover:scale-105 active:scale-90"
-								style="background: linear-gradient(135deg, #DB3EC6 0%, #963DD4 52%, #513BE2 100%); box-shadow: 0 6px 16px -2px rgba(150, 61, 212, 0.45), inset 0 1px 1px rgba(255, 255, 255, 0.45);"
+								class="relative flex h-[38px] w-[38px] items-center justify-center rounded-full text-white transition-transform duration-200 hover:scale-105 active:scale-90 {eventTheme ? '' : 'ring-2 ring-white/85'}"
+								style="background: linear-gradient(135deg, #DB3EC6 0%, #963DD4 52%, #513BE2 100%); box-shadow: 0 6px 16px -2px rgba(150, 61, 212, 0.45), inset 0 1px 1px rgba(255, 255, 255, 0.45); {eventTheme ? `box-shadow: 0 0 0 2px ${eventTheme.cover}, 0 6px 16px -2px rgba(150, 61, 212, 0.45);` : ''}"
 								title="Create Event"
 							>
 								<svg class="h-[17px] w-[17px]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -288,16 +307,22 @@
 							</div>
 						{:else}
 							<div
-								class="flex h-7 w-10 items-center justify-center rounded-full transition-all duration-200 {activeItem === item.id
+								class="flex h-7 w-10 items-center justify-center rounded-full transition-all duration-200 {!eventTheme && activeItem === item.id
 									? 'bg-[#513BE2]/12 text-[#513BE2] ring-1 ring-[#513BE2]/25'
-									: 'text-gray-500'}"
+									: !eventTheme ? 'text-gray-500' : ''}"
+								style={eventTheme
+									? activeItem === item.id
+										? `background-color: ${eventTheme.button}24; color: ${eventTheme.button}; box-shadow: inset 0 0 0 1px ${eventTheme.button}40;`
+										: `color: ${eventTheme.lightText};`
+									: ''}
 							>
 								<span class="flex items-center justify-center [&>svg]:h-[19px] [&>svg]:w-[19px]">{@html item.icon}</span>
 							</div>
 							<span
-								class="text-[10px] leading-none font-semibold tracking-tight {activeItem === item.id
+								class="text-[10px] leading-none font-semibold tracking-tight {!eventTheme && activeItem === item.id
 									? 'text-[#513BE2]'
-									: 'text-gray-500'} transition-colors">{item.label}</span
+									: !eventTheme ? 'text-gray-500' : ''} transition-colors"
+								style={eventTheme ? `color: ${activeItem === item.id ? eventTheme.button : eventTheme.lightText};` : ''}>{item.label}</span
 							>
 						{/if}
 					</button>
@@ -309,6 +334,9 @@
 	<!-- Desktop Sidebar -->
 	<aside
 		class="fixed top-0 left-0 z-30 hidden h-screen w-[117px] flex-col items-center justify-evenly gap-10 border-r py-10 md:flex"
+		style={eventTheme
+			? `background-color: ${eventTheme.bg}BF; border-color: ${eventTheme.toggle}; backdrop-filter: blur(12px);`
+			: ''}
 	>
 		<div class="flex flex-col items-center space-y-10">
 			<!-- Hamburger Menu -->
@@ -323,9 +351,9 @@
 					>
 						<path
 							d="M4.75 17.75H13.25C13.3163 17.75 13.3799 17.7764 13.4268 17.8232C13.4736 17.8701 13.5 17.9337 13.5 18C13.5 18.0663 13.4736 18.1299 13.4268 18.1768C13.3799 18.2236 13.3163 18.25 13.25 18.25H4.75C4.68369 18.25 4.62012 18.2236 4.57324 18.1768C4.52636 18.1299 4.5 18.0663 4.5 18C4.5 17.9337 4.52636 17.8701 4.57324 17.8232C4.62012 17.7764 4.68369 17.75 4.75 17.75ZM20.2354 7.76855C20.3001 7.7697 20.3624 7.79599 20.4082 7.8418C20.454 7.8876 20.4803 7.94988 20.4814 8.01465C20.4825 8.07929 20.4572 8.14215 20.4131 8.18945L17.1348 11.4688C17.0997 11.5037 17.0684 11.5421 17.041 11.583L16.9717 11.7129C16.9528 11.7584 16.9383 11.8055 16.9287 11.8535L16.915 12L16.9287 12.1465C16.9383 12.1945 16.9528 12.2416 16.9717 12.2871C17.0094 12.3781 17.0651 12.4607 17.1348 12.5303L20.4268 15.8232C20.4736 15.8701 20.5 15.9338 20.5 16C20.5 16.0484 20.4856 16.0964 20.458 16.1377L20.4258 16.1768C20.4026 16.1998 20.3749 16.218 20.3447 16.2305C20.3145 16.243 20.2818 16.25 20.249 16.25C20.2163 16.2499 20.1835 16.243 20.1533 16.2305C20.1232 16.2179 20.0954 16.1999 20.0723 16.1768L16.7793 12.8838C16.5451 12.6494 16.4141 12.3313 16.4141 12C16.4141 11.6687 16.5451 11.3506 16.7793 11.1162L20.0605 7.83594C20.1079 7.79186 20.1707 7.76751 20.2354 7.76855ZM4.75 11.75H13.25C13.3163 11.75 13.3799 11.7764 13.4268 11.8232C13.4736 11.8701 13.5 11.9337 13.5 12C13.5 12.0663 13.4736 12.1299 13.4268 12.1768C13.3799 12.2236 13.3163 12.25 13.25 12.25H4.75C4.6837 12.25 4.62013 12.2236 4.57324 12.1768C4.52636 12.1299 4.5 12.0663 4.5 12C4.5 11.9337 4.52636 11.8701 4.57324 11.8232C4.62013 11.7764 4.6837 11.75 4.75 11.75ZM4.75 5.75H13.25C13.3163 5.75 13.3799 5.77636 13.4268 5.82324C13.4736 5.87013 13.5 5.9337 13.5 6C13.5 6.0663 13.4736 6.12987 13.4268 6.17676C13.3799 6.22364 13.3163 6.25 13.25 6.25H4.75C4.6837 6.25 4.62013 6.22364 4.57324 6.17676C4.52636 6.12987 4.5 6.0663 4.5 6C4.5 5.9337 4.52636 5.87013 4.57324 5.82324C4.62013 5.77636 4.6837 5.75 4.75 5.75Z"
-							fill="#4A2E7F"
+							fill={eventTheme ? eventTheme.button : '#4A2E7F'}
 							fill-opacity="0.8"
-							stroke="#513BE2"
+							stroke={eventTheme ? eventTheme.button : '#513BE2'}
 						/>
 					</svg>
 				{:else}
@@ -338,7 +366,7 @@
 					>
 						<path
 							d="M0 0.75C0 0.551088 0.0790175 0.360322 0.21967 0.21967C0.360322 0.0790175 0.551088 0 0.75 0H19.25C19.4489 0 19.6397 0.0790175 19.7803 0.21967C19.921 0.360322 20 0.551088 20 0.75C20 0.948912 19.921 1.13968 19.7803 1.28033C19.6397 1.42098 19.4489 1.5 19.25 1.5H0.75C0.551088 1.5 0.360322 1.42098 0.21967 1.28033C0.0790175 1.13968 0 0.948912 0 0.75ZM0 13.75C0 13.5511 0.0790175 13.3603 0.21967 13.2197C0.360322 13.079 0.551088 13 0.75 13H19.25C19.4489 13 19.6397 13.079 19.7803 13.2197C19.921 13.3603 20 13.5511 20 13.75C20 13.9489 19.921 14.1397 19.7803 14.2803C19.6397 14.421 19.4489 14.5 19.25 14.5H0.75C0.551088 14.5 0.360322 14.421 0.21967 14.2803C0.0790175 14.1397 0 13.9489 0 13.75ZM0.75 6.5C0.551088 6.5 0.360322 6.57902 0.21967 6.71967C0.0790175 6.86032 0 7.05109 0 7.25C0 7.44891 0.0790175 7.63968 0.21967 7.78033C0.360322 7.92098 0.551088 8 0.75 8H19.25C19.4489 8 19.6397 7.92098 19.7803 7.78033C19.921 7.63968 20 7.44891 20 7.25C20 7.05109 19.921 6.86032 19.7803 6.71967C19.6397 6.57902 19.4489 6.5 19.25 6.5H0.75Z"
-							fill="#513BE2"
+							fill={eventTheme ? eventTheme.button : '#513BE2'}
 						/>
 					</svg>
 				{/if}
@@ -374,9 +402,8 @@
 			{#each menuItems.slice(1) as item}
 				<button
 					on:click={() => handleNavClick(item)}
-					class="flex w-full flex-col items-center justify-center gap-1 p-2 {activeItem === item.id
-						? 'text-[#513BE2]'
-						: 'text-gray-500'} transition-colors"
+					class="flex w-full flex-col items-center justify-center gap-1 p-2 {!eventTheme ? (activeItem === item.id ? 'text-[#513BE2]' : 'text-gray-500') : ''} transition-colors"
+					style={eventTheme ? `color: ${activeItem === item.id ? eventTheme.button : eventTheme.lightText};` : ''}
 					title={item.label}
 					aria-label={item.label}
 				>
@@ -396,7 +423,10 @@
 					class="relative cursor-pointer"
 					aria-label="Notifications"
 				>
-					<img src="/notification.svg" alt="Notifications" />
+					<svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style={eventTheme ? `color: ${eventTheme.text};` : 'color: #4B5563;'}>
+						<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+						<path d="M13.73 21a2 2 0 0 1-3.46 0" />
+					</svg>
 					{#if $unreadCount > 0}
 						<span
 							class="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DB3EC6] px-1 text-[10px] font-semibold text-white"

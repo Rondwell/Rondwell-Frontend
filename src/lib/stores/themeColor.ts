@@ -5,7 +5,7 @@ import { themeChrome, type Color } from '$lib/utils/colors';
 /** Default chrome hex used for neutral/marketing fallback routes. */
 export const DEFAULT_THEME_COLOR = '#ffffff';
 
-function isDarkHex(hex: string): boolean {
+export function isDarkHex(hex: string): boolean {
 	const cleaned = hex.trim().replace('#', '');
 	if (cleaned.length !== 3 && cleaned.length !== 6) return false;
 	const full =
@@ -74,27 +74,43 @@ export const themeColor = writable<string>(getInitialBrowserChrome());
 let explicitOverridePath: string | null = null;
 let syncedPath: string | null = null;
 
+function eventPageScope(path: string): string | null {
+	const m = path.match(/^\/(event-page|e)\/([^/]+)/);
+	return m ? `/${m[1]}/${m[2]}` : null;
+}
+
 function syncDocumentChrome(color: string) {
 	if (!browser) return;
+	const dark = isDarkHex(color);
+	const scheme = dark ? 'dark' : 'light';
 	const meta = document.getElementById('theme-color-meta') as HTMLMetaElement | null;
-	if (meta && meta.getAttribute('content') !== color) {
-		meta.setAttribute('content', color);
+	if (meta) {
+		if (meta.getAttribute('content') !== color) {
+			meta.setAttribute('content', color);
+		}
+		if (meta.getAttribute('data-ssr-locked') === 'true') {
+			meta.setAttribute('data-ssr-locked', 'false');
+		}
 	}
-	const msMeta = document.querySelector(
-		'meta[name="msapplication-navbutton-color"]'
-	) as HTMLMetaElement | null;
+	const msMeta = (document.getElementById('ms-navbutton-meta') ||
+		document.querySelector('meta[name="msapplication-navbutton-color"]')) as HTMLMetaElement | null;
 	if (msMeta && msMeta.getAttribute('content') !== color) {
 		msMeta.setAttribute('content', color);
 	}
 	const appleMeta = document.getElementById('apple-status-bar-meta') as HTMLMetaElement | null;
 	if (appleMeta) {
-		const nextAppleStyle = isDarkHex(color) ? 'black-translucent' : 'default';
+		const nextAppleStyle = dark ? 'black-translucent' : 'default';
 		if (appleMeta.getAttribute('content') !== nextAppleStyle) {
 			appleMeta.setAttribute('content', nextAppleStyle);
 		}
 	}
+	const schemeMeta = document.getElementById('color-scheme-meta') as HTMLMetaElement | null;
+	if (schemeMeta && schemeMeta.getAttribute('content') !== scheme) {
+		schemeMeta.setAttribute('content', scheme);
+	}
 	document.documentElement.style.setProperty('--theme-chrome', color);
 	document.documentElement.style.backgroundColor = color;
+	document.documentElement.style.colorScheme = scheme;
 	if (document.body) {
 		document.body.style.backgroundColor = color;
 	}
@@ -106,12 +122,23 @@ if (browser) {
 
 /**
  * Sync the default browser chrome when navigating between routes.
- * Respects any explicit `applyThemeColor()` set on the active route.
+ * Respects any explicit `applyThemeColor()` set on the active route,
+ * and preserves the event theme when switching between tabs of the same event.
  */
 export function syncRouteThemeColor(pathname: string) {
 	const normalized = (pathname || '/').split('?')[0];
 	if (syncedPath === normalized) return;
 	syncedPath = normalized;
+
+	if (explicitOverridePath) {
+		const prevScope = eventPageScope(explicitOverridePath);
+		const nextScope = eventPageScope(normalized);
+		if (prevScope && nextScope && prevScope === nextScope) {
+			explicitOverridePath = normalized;
+			return;
+		}
+	}
+
 	if (explicitOverridePath !== normalized) {
 		explicitOverridePath = null;
 		themeColor.set(resolveRouteDefaultChrome(normalized));

@@ -1,14 +1,16 @@
 import { error, redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
+import { env } from '$env/dynamic/private';
+import { SITE } from '$lib/seo';
 
-const API_BASE = 'https://api.rondwell.com';
+const API_BASE = env.PRIVATE_API_URL || env.VITE_API_URL || SITE.api;
 
 // The public event page renders under `/event-page/[id]/*`, but the browser
 // shows the pretty `/e/{slug}/{tab}` URL (rewritten client-side after
 // navigation). On a cold refresh the browser hits this route directly, so we
 // resolve the slug → eventId here and redirect to the canonical route. The
 // event-page layout then rewrites the visible URL back to `/e/{slug}/{tab}`.
-const VALID_TABS = new Set(['agenda', 'participant', 'media', 'community']);
+const VALID_TABS = new Set(['agenda', 'participant', 'media', 'community', 'gifts', 'memories']);
 
 export const load: PageServerLoad = async ({ params }) => {
 	const { slug, tab } = params;

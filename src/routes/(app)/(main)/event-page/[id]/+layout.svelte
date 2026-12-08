@@ -170,7 +170,7 @@
 	 * VIEWING — the page itself renders a "register to contribute" state, and
 	 * the server separately refuses uploads from non-attendees.
 	 */
-	const PUBLIC_SUB_PAGES = ['/gifts', '/memories', '/community'];
+	const PUBLIC_SUB_PAGES = ['/agenda', '/participant', '/media', '/gifts', '/memories', '/community'];
 	$: isPublicSubPage = PUBLIC_SUB_PAGES.some((suffix) =>
 		currentPath.startsWith(`/event-page/${eventId}${suffix}`)
 	);

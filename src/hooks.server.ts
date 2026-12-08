@@ -129,7 +129,20 @@ export const handle: Handle = async ({ event, resolve }) => {
 	const isEmbed = event.url.pathname.startsWith('/embed/');
 	const isCheckinEmbed = event.url.pathname.startsWith('/embed/checkin');
 
-	const response = await resolve(event);
+	const response = await resolve(event, {
+		transformPageChunk: ({ html }) => {
+			const chrome = event.locals.ssrThemeChrome;
+			const color = chrome?.color ?? '#ffffff';
+			const appleBarStyle = chrome?.isDark ? 'black-translucent' : 'default';
+			const colorScheme = chrome?.isDark ? 'dark' : 'light';
+			const ssrLocked = chrome ? 'true' : 'false';
+			return html
+				.replaceAll('%rondwell.themeColor%', color)
+				.replaceAll('%rondwell.appleBarStyle%', appleBarStyle)
+				.replaceAll('%rondwell.colorScheme%', colorScheme)
+				.replaceAll('%rondwell.ssrLocked%', ssrLocked);
+		}
+	});
 
 	/**
 	 * M-07 — the security headers a CSP does not cover.

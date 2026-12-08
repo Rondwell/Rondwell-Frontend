@@ -1,4 +1,5 @@
 import { authFetch } from '$lib/services/api.client';
+import { getToken } from '$lib/stores/auth.store';
 import { throwApiError } from '$lib/utils/errorMessage';
 import { invalidateEventCache, primeEventCache } from '$lib/stores/eventCache.store';
 
@@ -2851,5 +2852,151 @@ export async function acceptParticipantInvite(
 		}
 	);
 	if (!res.ok) await throwApiError(res, 'Failed to accept invitation');
+	return res.json();
+}
+
+// ==================== VIEWER STATUS, APPROVAL NUDGE & WAITLIST ====================
+
+export type ViewerRegistrationStatus =
+	| 'ATTENDING'
+	| 'CHECKED_IN'
+	| 'UNAPPROVED'
+	| 'PENDING'
+	| 'WAITLISTED'
+	| 'DECLINED'
+	| 'REFUNDED'
+	| 'UNREGISTERED';
+
+export interface ViewerAgendaTeaser {
+	hasAgenda: boolean;
+	sessionCount: number;
+	nextSession: {
+		id: string;
+		title: string;
+		startTime: string;
+		endTime: string;
+	} | null;
+}
+
+export interface ViewerEventStatus {
+	isAuthenticated: boolean;
+	isOwner: boolean;
+	isCoOrganizer: boolean;
+	isHost: boolean;
+	adminRole: string | null;
+	pendingApprovalCount: number;
+	participantRole: 'SPEAKER' | 'VENDOR' | 'EXHIBITOR' | null;
+	participantStatus: string | null;
+	promoterStatus: string | null;
+	promoterRefCode: string | null;
+	status: ViewerRegistrationStatus;
+	paymentStatus: 'PENDING' | 'COMPLETED' | 'REFUNDED' | null;
+	registrationId: string | null;
+	ticketTypeId: string | null;
+	ticketTypeName: string | null;
+	registeredAt: string | null;
+	checkedInAt: string | null;
+	seatNumber: string | null;
+	isGroupLead: boolean;
+	groupId: string | null;
+	lastNudgedAt: string | null;
+	canNudgeAt: string | null;
+	canNudgeNow: boolean;
+	nudgeCount: number;
+	maxNudges: number;
+	nudgeLimitReached: boolean;
+	waitlistPosition: number | null;
+	waitlistJoinedAt: string | null;
+	waitlistAutoPromote: boolean;
+	resumeRegistrationToken: string | null;
+	eventPasscode: string | null;
+	qrCodeData: string | null;
+	qrCodeUrl: string | null;
+	agenda: ViewerAgendaTeaser;
+}
+
+export interface NudgeOrganizerResult {
+	nudged: boolean;
+	lastNudgedAt: string;
+	canNudgeAt: string | null;
+	nudgeCount: number;
+	maxNudges: number;
+	nudgeLimitReached: boolean;
+}
+
+function optionalBearerHeaders(extra: Record<string, string> = {}): Record<string, string> {
+	const token = getToken();
+	if (!token) return extra;
+	return { ...extra, Authorization: `Bearer ${token}` };
+}
+
+export async function getViewerEventStatus(eventId: string): Promise<ViewerEventStatus | null> {
+	try {
+		const res = await fetch(`${EVENT_URL}/api/v1/events/${eventId}/viewer-status`, {
+			headers: optionalBearerHeaders()
+		});
+		if (!res.ok) return null;
+		const payload = await res.json();
+		return payload?.data ?? null;
+	} catch {
+		return null;
+	}
+}
+
+export async function nudgeOrganizerForApproval(eventId: string): Promise<NudgeOrganizerResult> {
+	const res = await authFetch(
+		`${EVENT_URL}/api/v1/events/${eventId}/registrations/nudge-organizer`,
+		{
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' }
+		}
+	);
+	if (!res.ok) await throwApiError(res, 'Could not nudge organizer');
+	const payload = await res.json();
+	return payload.data;
+}
+
+export async function selfWithdrawRegistration(
+	eventId: string
+): Promise<{ withdrawn: boolean; registrationId: string }> {
+	const res = await authFetch(
+		`${EVENT_URL}/api/v1/events/${eventId}/registrations/self-withdraw`,
+		{
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' }
+		}
+	);
+	if (!res.ok) await throwApiError(res, 'Could not withdraw registration');
+	const payload = await res.json();
+	return payload.data;
+}
+
+export async function joinEventWaitlist(
+	eventId: string,
+	guestDetails: { email: string; firstName: string; lastName: string }
+): Promise<{ message: string; waitlistEntry: any }> {
+	const res = await fetch(
+		`${EVENT_URL}/api/v1/events/${eventId}/registrations/${eventId}/join-waitlist`,
+		{
+			method: 'POST',
+			headers: optionalBearerHeaders({ 'Content-Type': 'application/json' }),
+			body: JSON.stringify({ guestDetails })
+		}
+	);
+	if (!res.ok) await throwApiError(res, 'Could not join waitlist');
+	return res.json();
+}
+
+export async function uploadRegistrationAttachment(
+	eventId: string,
+	file: File
+): Promise<{ url: string; fileName: string; mimeType: string; size: number }> {
+	const formData = new FormData();
+	formData.append('file', file);
+	const res = await fetch(`${EVENT_URL}/api/v1/events/${eventId}/public/registration-upload`, {
+		method: 'POST',
+		body: formData
+	});
+	if (!res.ok) await throwApiError(res, 'Failed to upload file');
 	return res.json();
 }

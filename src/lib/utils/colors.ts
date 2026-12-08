@@ -62,6 +62,7 @@ export const colors: Color[] = [
 		 */
 		name: DEFAULT_THEME_NAME,
 		bg: '#F2F4F6',
+		chrome: '#F2F4F6',
 		text: '#141414',
 		lightText: '#5C5C5C',
 		cover: '#FBFAF9',
@@ -83,6 +84,7 @@ export const colors: Color[] = [
 		 */
 		name: 'Orchid',
 		bg: '#FCF3F9',
+		chrome: '#FBEAF6',
 		text: '#2A1033',
 		lightText: '#6B4E73',
 		cover: '#FFFFFF',
@@ -102,6 +104,7 @@ export const colors: Color[] = [
 		 */
 		name: 'Midnight',
 		bg: '#0E0B1E',
+		chrome: '#0E0B1E',
 		text: '#F5F3FF',
 		lightText: '#C3BCE6',
 		cover: '#191430',

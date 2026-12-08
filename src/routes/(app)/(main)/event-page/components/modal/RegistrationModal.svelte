@@ -3,7 +3,12 @@
 	import { sanitizeHtml } from '$lib/security/sanitizeHtml';
 	import { safeHref } from '$lib/security/safeUrl';
 	import { page } from '$app/stores';
-	import { getPublicEventPage, getPublicSeats, getGroupRegistrationMembers } from '$lib/services/event.services';
+	import {
+		getPublicEventPage,
+		getPublicSeats,
+		getGroupRegistrationMembers,
+		uploadRegistrationAttachment
+	} from '$lib/services/event.services';
 	import {
 		attendeePaymentInitiate,
 		verifyAndSettleTicketPayment,
@@ -14,7 +19,7 @@
 		verifyAndSettleContribution,
 		contributionErrorCopy,
 	} from '$lib/services/contribution.services';
-	import { isAuthenticated } from '$lib/stores/auth.store';
+	import { authState, getToken, isAuthenticated } from '$lib/stores/auth.store';
 	import { trackUserAction } from '$lib/stores/nps.store';
 	import { getEventTheme } from '$lib/stores/eventTheme';
 	import type { Color } from '$lib/utils/colors';
@@ -37,6 +42,13 @@
 	export let embedMode: boolean = false;
 	export let themeOverride: Color | null = null;
 	export let onRegistrationSuccess: ((payload: any) => void) | null = null;
+	export let resumeRegistration: {
+		registrationId: string;
+		ticketTypeId?: string;
+		registrationToken?: string | null;
+		isGroupLead?: boolean;
+		groupId?: string | null;
+	} | null = null;
 	/**
 	 * Celebration-layer flags RESOLVED by the server (`/public` → `features`).
 	 *
@@ -104,7 +116,37 @@
 	let solAddress = '';
 	let answers: Record<string, any> = {};
 	let errors: Record<string, string> = {};
+	let uploadingFields: Record<string, boolean> = {};
+	let uploadedFileNames: Record<string, string> = {};
+	let uploadErrors: Record<string, string> = {};
+	$: anyUploading = Object.values(uploadingFields).some(Boolean);
 	let submitting = false;
+
+	function authJsonHeaders(): Record<string, string> {
+		const token = getToken();
+		return token
+			? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+			: { 'Content-Type': 'application/json' };
+	}
+
+	async function handleFileFieldChange(fid: string, file: File | undefined) {
+		if (!file || !eventId) return;
+		uploadErrors = { ...uploadErrors, [fid]: '' };
+		if (file.size > 5 * 1024 * 1024) {
+			uploadErrors = { ...uploadErrors, [fid]: 'File size must be 5 MB or smaller.' };
+			return;
+		}
+		uploadingFields = { ...uploadingFields, [fid]: true };
+		try {
+			const uploaded = await uploadRegistrationAttachment(eventId, file);
+			answers = { ...answers, [fid]: uploaded.url };
+			uploadedFileNames = { ...uploadedFileNames, [fid]: uploaded.fileName || file.name };
+		} catch (err: any) {
+			uploadErrors = { ...uploadErrors, [fid]: err?.message || 'File upload failed. Please try again.' };
+		} finally {
+			uploadingFields = { ...uploadingFields, [fid]: false };
+		}
+	}
 	let submitError = '';
 	/**
 	 * True when the payment went through but the seat has not been confirmed
@@ -287,6 +329,14 @@
 		solAddress = '';
 		answers = {};
 		errors = {};
+		uploadingFields = {};
+		uploadedFileNames = {};
+		uploadErrors = {};
+		couponInput = '';
+		appliedCouponCode = '';
+		couponPreview = null;
+		couponError = '';
+		couponLoading = false;
 		submitting = false;
 		submitError = '';
 		dateOfBirth = '';
@@ -318,15 +368,36 @@
 		groupQrIndex = 0;
 	}
 
-	$: if (open) {
+	let prevOpen = false;
+	$: if (open && !prevOpen) {
 		resetForm();
-		// Check if this ticket type has a seat layout
-		if (eventId && selectedTicketId) {
+		if ($isAuthenticated && $authState.user) {
+			const u = $authState.user;
+			const fullName = ($authState.activeProfile?.name || '').trim();
+			const parts = fullName.split(/\s+/).filter(Boolean);
+			firstName = parts[0] || '';
+			lastName = parts.slice(1).join(' ') || '';
+			email = (u.email || '').trim();
+			phone = (u.phoneNumber || '').trim();
+		}
+		if (resumeRegistration?.registrationId) {
+			registrationResult = {
+				registration_id: resumeRegistration.registrationId,
+				registrationToken: resumeRegistration.registrationToken ?? undefined,
+				ticketTypeId: resumeRegistration.ticketTypeId ?? selectedTicketId,
+				group_id: resumeRegistration.groupId ?? undefined,
+			};
+			if (resumeRegistration.registrationToken) {
+				step = 'payment';
+			}
+		} else if (eventId && selectedTicketId) {
+			// Check if this ticket type has a seat layout
 			getPublicSeats(eventId, selectedTicketId).then(data => {
 				hasSeatLayout = !!(data.layout && data.layout.elements?.length > 0);
 			}).catch(() => { hasSeatLayout = false; });
 		}
 	}
+	$: prevOpen = open;
 
 	/**
 	 * FE-P3-05 — load every member registration for a group purchase. Best-
@@ -433,6 +504,10 @@
 	}
 
 	async function handleSubmit() {
+		if (anyUploading) {
+			submitError = 'Please wait for file uploads to finish before continuing.';
+			return;
+		}
 		if (!validate()) return;
 
 		// If group registration, go to group members step
@@ -567,7 +642,7 @@
 			// Step 1: Create attendee entry
 			const attendeeRes = await fetch(`${EVENT_URL}/api/v1/events/${eventId}/attendees/register`, {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
+				headers: authJsonHeaders(),
 				body: JSON.stringify({
 					email: email.trim().toLowerCase(),
 					firstName: firstName.trim(),
@@ -599,7 +674,7 @@
 			if (isGroupRegistration && groupMembers.length > 0) {
 				const groupRegRes = await fetch(`${EVENT_URL}/api/v1/events/${eventId}/registrations/register/group`, {
 					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
+					headers: authJsonHeaders(),
 					body: JSON.stringify({
 						eventId,
 						// The lead's attendeeId is read from these signed claims server-side.
@@ -682,7 +757,7 @@
 			// SINGLE REGISTRATION PATH (unchanged)
 			const regRes = await fetch(`${EVENT_URL}/api/v1/events/${eventId}/registrations/register`, {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
+				headers: authJsonHeaders(),
 				body: JSON.stringify({
 					eventId,
 					// The attendeeId is read from these signed claims server-side.
@@ -734,7 +809,7 @@
 			} else {
 				const finalizeRes = await fetch(
 					`${EVENT_URL}/api/v1/events/${eventId}/registrations/finalize/${registrationResult.registration_id}`,
-					{ method: 'POST', headers: { 'Content-Type': 'application/json' } }
+					{ method: 'POST', headers: authJsonHeaders() }
 				);
 				if (finalizeRes.ok) {
 					registrationResult.attendee_status = selectedTicket?.requiresApproval ? 'UNAPPROVED' : 'ATTENDING';
@@ -1095,7 +1170,7 @@
 										// Group: activates the lead AND every member seat.
 										? await fetch(`${EVENT_URL}/api/v1/events/${eventId}/registrations/payment/success`, {
 											method: 'POST',
-											headers: { 'Content-Type': 'application/json' },
+											headers: authJsonHeaders(),
 											body: JSON.stringify({
 												groupId: registrationResult.group_id,
 												registrationId: registrationResult.registration_id,
@@ -1104,7 +1179,7 @@
 											}),
 										})
 										: await fetch(`${EVENT_URL}/api/v1/events/${eventId}/registrations/finalize/${registrationResult.registration_id}`, {
-											method: 'POST', headers: { 'Content-Type': 'application/json' }
+											method: 'POST', headers: authJsonHeaders()
 										});
 
 									if (finalizeRes.ok) {
@@ -1144,6 +1219,24 @@
 					// Non-Paystack gateways — redirect to checkout URL
 					window.location.href = paymentData.checkoutUrl;
 				}
+			} else if (
+				Number(paymentData.totalAmount ?? -1) === 0 ||
+				(paymentData as any).status === 'COMPLETED' ||
+				couponPreview?.finalPrice === 0
+			) {
+				const EVENT_URL = import.meta.env.VITE_EVENT_API_URL;
+				const finalizeRes = await fetch(
+					`${EVENT_URL}/api/v1/events/${eventId}/registrations/finalize/${registrationResult.registration_id}`,
+					{ method: 'POST', headers: authJsonHeaders() }
+				);
+				if (!finalizeRes.ok) {
+					const errBody = await finalizeRes.json().catch(() => ({}));
+					throw new Error(errBody?.message || 'Failed to finalize registration.');
+				}
+				registrationResult.attendee_status = selectedTicket?.requiresApproval ? 'UNAPPROVED' : 'ATTENDING';
+				pendingConfirmation = false;
+				emitRegistrationSuccess(registrationResult);
+				step = nextStepAfterRegistration();
 			} else {
 				throw new Error('No checkout URL received from payment gateway');
 			}
@@ -1174,14 +1267,14 @@
 </script>
 
 {#if open}
-<div class="fixed inset-0 z-50 flex items-center justify-center">
+<div class="fixed inset-0 z-[70] flex items-center justify-center">
 	<div class="animate-fadeIn h-full w-full flex flex-col items-center justify-start px-5 overflow-y-auto"
-		style="background-color: {themeColor.bg}CC; backdrop-filter: blur(24px);">
+		style="background-color: {themeColor.bg}CC; backdrop-filter: blur(24px); padding-top: max(1rem, env(safe-area-inset-top)); padding-bottom: max(2rem, env(safe-area-inset-bottom));">
 
 		<!-- Close button -->
 		<button
-			class="absolute right-5 top-6 flex h-8 w-8 items-center justify-center rounded-full transition-colors"
-			style="background-color: {themeColor.smallCover}; color: {themeColor.text};"
+			class="absolute right-5 flex h-8 w-8 items-center justify-center rounded-full transition-colors"
+			style="top: calc(1.25rem + env(safe-area-inset-top)); background-color: {themeColor.smallCover}; color: {themeColor.text};"
 			on:click={() => (open = false)}
 			aria-label="Close registration"
 		>
@@ -1216,12 +1309,33 @@
 				</div>
 				{/if}
 				<hr style="border-color: {themeColor.toggle};" />
-				<div class="flex justify-between items-center">
-					<p class="text-base" style="color: {themeColor.lightText};">Total</p>
-					<p class="text-xl font-semibold" style="color: {themeColor.text};">
-						{formatTicketTotalForQty(selectedTicket, isGroupRegistration ? ticketQuantity : 1)}
-					</p>
-				</div>
+				{#if couponPreview && appliedCouponCode}
+					<div class="flex justify-between items-center text-sm">
+						<p style="color: {themeColor.lightText};">Original price</p>
+						<p class="line-through" style="color: {themeColor.lightText};">
+							{formatTicketTotalForQty(selectedTicket, isGroupRegistration ? ticketQuantity : 1)}
+						</p>
+					</div>
+					<div class="flex justify-between items-center text-sm">
+						<p style="color: {themeColor.lightText};">Discount ({appliedCouponCode})</p>
+						<p class="font-medium text-green-600">
+							− {formatMoney(couponPreview.discountAmount, selectedTicket?.currency ?? 'NGN', { minimumFractionDigits: 0 })}
+						</p>
+					</div>
+					<div class="flex justify-between items-center">
+						<p class="text-base font-medium" style="color: {themeColor.text};">Total</p>
+						<p class="text-xl font-semibold" style="color: {themeColor.text};">
+							{formatMoney(couponPreview.finalPrice, selectedTicket?.currency ?? 'NGN', { minimumFractionDigits: 0 })}
+						</p>
+					</div>
+				{:else}
+					<div class="flex justify-between items-center">
+						<p class="text-base" style="color: {themeColor.lightText};">Total</p>
+						<p class="text-xl font-semibold" style="color: {themeColor.text};">
+							{formatTicketTotalForQty(selectedTicket, isGroupRegistration ? ticketQuantity : 1)}
+						</p>
+					</div>
+				{/if}
 				{#if isGroupRegistration}
 				<div class="flex items-center gap-2 rounded-lg px-3 py-2" style="background-color: {themeColor.smallCover};">
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" stroke="{themeColor.button}" stroke-width="1.5" stroke-linecap="round"/><circle cx="9" cy="7" r="4" stroke="{themeColor.button}" stroke-width="1.5"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" stroke="{themeColor.button}" stroke-width="1.5" stroke-linecap="round"/></svg>
@@ -1470,8 +1584,24 @@
 							</div>
 
 						{:else if field.fieldType === 'UPLOAD'}
-							<input type="file" class="mt-2 w-full text-sm" style="color: {themeColor.lightText};"
-								on:change={(e) => { const f = e.currentTarget?.files?.[0]; if (f) answers[fid] = f.name; }} />
+							<div class="mt-2">
+								<input
+									type="file"
+									accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx"
+									class="w-full text-sm"
+									style="color: {themeColor.lightText};"
+									disabled={uploadingFields[fid]}
+									on:change={(e) => handleFileFieldChange(fid, e.currentTarget?.files?.[0])}
+								/>
+								{#if uploadingFields[fid]}
+									<p class="mt-1 text-xs" style="color: {themeColor.lightText};">Uploading file...</p>
+								{:else if uploadedFileNames[fid] && answers[fid]}
+									<p class="mt-1 text-xs text-emerald-600">Uploaded: {uploadedFileNames[fid]}</p>
+								{/if}
+								{#if uploadErrors[fid]}
+									<p class="mt-1 text-xs text-red-500">{uploadErrors[fid]}</p>
+								{/if}
+							</div>
 
 						{:else if field.fieldType === 'SIGNATURE'}
 							<input bind:value={answers[fid]} type="text" placeholder="Type your signature"
@@ -1489,7 +1619,7 @@
 					{/each}
 
 					<!-- Submit -->
-					<button type="submit" disabled={submitting}
+					<button type="submit" disabled={submitting || anyUploading}
 						class="w-full rounded-lg py-3 text-base font-medium transition-all disabled:opacity-60"
 						style="background-color: {themeColor.button}; color: {themeColor.buttonText};">
 						{#if submitting}

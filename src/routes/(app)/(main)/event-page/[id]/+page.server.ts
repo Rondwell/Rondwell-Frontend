@@ -1,12 +1,15 @@
 import type { PageServerLoad } from './$types';
 import { SITE, buildEventSeo, fallbackSeo, fetchSeoJson } from '$lib/seo';
 
-export const load: PageServerLoad = async ({ params }) => {
+export const load: PageServerLoad = async ({ params, parent }) => {
 	const { id } = params;
 	const path = `/event-page/${id}`;
 
 	try {
-		const data = await fetchSeoJson(`${SITE.api}/api/v1/events/${id}/public`);
+		const parentData = await parent();
+		const data =
+			parentData?.publicEventData ??
+			(await fetchSeoJson(`${SITE.api}/api/v1/events/${id}/public`));
 		const event = data?.event;
 		if (!event) return { seo: fallbackSeo(path) };
 

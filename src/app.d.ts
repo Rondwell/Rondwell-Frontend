@@ -19,6 +19,10 @@ declare global {
 				name?: string;
 				role?: string;
 			};
+			ssrThemeChrome?: {
+				color: string;
+				isDark: boolean;
+			};
 		}
 		// interface PageData {}
 		// interface PageState {}

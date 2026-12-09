@@ -2,25 +2,32 @@
 	import { page } from '$app/stores';
 	import {
 		getStandaloneCommunity,
-		type StandaloneCommunity
+		type StandaloneCommunity,
+		type StandaloneCommunityMember
 	} from '$lib/services/community.services';
+	import { verifyAndSettleCommunityMembership } from '$lib/services/payment.services';
 	import { toast } from '$lib/stores/toast.store';
 	import { activeSubItem, showSubMenu, subMenuItems } from '$lib/stores/uiStore';
+	import { clearPaymentCallbackFromUrl, parsePaymentCallback } from '$lib/utils/paymentCallback';
 	import Icon from '@iconify/svelte';
 	import { onDestroy, onMount, setContext } from 'svelte';
 	import { writable } from 'svelte/store';
 
 	const communityStore = writable<{
 		community: StandaloneCommunity | null;
+		viewerMembership: StandaloneCommunityMember | null;
 		viewerRole: string;
 		viewerFollowing: boolean;
 		requiresPayment: boolean;
+		activatingMembership: boolean;
 		reload: () => Promise<void>;
 	}>({
 		community: null,
+		viewerMembership: null,
 		viewerRole: 'NONE',
 		viewerFollowing: false,
 		requiresPayment: false,
+		activatingMembership: false,
 		reload: async () => {}
 	});
 	setContext('standaloneCommunity', communityStore);
@@ -33,19 +40,89 @@
 	$: community = $communityStore.community;
 	$: path = $page.url.pathname;
 
+	function sleep(ms: number) {
+		return new Promise((resolve) => setTimeout(resolve, ms));
+	}
+
+	function setStoreSnapshot(
+		res: Awaited<ReturnType<typeof getStandaloneCommunity>>,
+		activatingMembership = false
+	) {
+		communityStore.set({
+			community: res.community,
+			viewerMembership: res.viewerMembership ?? res.community?.viewerMembership ?? null,
+			viewerRole: res.viewerRole,
+			viewerFollowing: res.viewerFollowing,
+			requiresPayment: res.requiresPayment,
+			activatingMembership,
+			reload: loadCommunity
+		});
+	}
+
 	async function loadCommunity() {
 		if (!communityId) return;
 		loading = true;
 		loadError = '';
 		try {
 			const res = await getStandaloneCommunity(communityId);
-			communityStore.set({
-				community: res.community,
-				viewerRole: res.viewerRole,
-				viewerFollowing: res.viewerFollowing,
-				requiresPayment: res.requiresPayment,
-				reload: loadCommunity
-			});
+			setStoreSnapshot(res, false);
+
+			if (typeof window !== 'undefined' && res.community?._id) {
+				const cid = res.community._id;
+				const cname = res.community.name;
+				const cb = parsePaymentCallback(window.location.search);
+				if (cb.status === 'success') {
+					setStoreSnapshot(res, true);
+					loading = false;
+					try {
+						const raw = sessionStorage.getItem(`community_pay_tx_${cid}`);
+						if (raw) {
+							const parsed = JSON.parse(raw);
+							const ref = cb.reference || parsed.reference;
+							if (ref && parsed.verificationToken) {
+								await verifyAndSettleCommunityMembership(ref, parsed.verificationToken).catch(() => null);
+							}
+							sessionStorage.removeItem(`community_pay_tx_${cid}`);
+						}
+					} catch {
+						/* callback settlement fallback handled server-side */
+					}
+					clearPaymentCallbackFromUrl();
+					let settled = false;
+					const immediate = await getStandaloneCommunity(communityId).catch(() => null);
+					if (immediate) {
+						settled =
+							!immediate.requiresPayment &&
+							(immediate.viewerMembership?.status === 'ACTIVE' ||
+								immediate.community?.viewerMemberStatus === 'ACTIVE' ||
+								immediate.viewerRole !== 'NONE');
+						setStoreSnapshot(immediate, !settled);
+					}
+					if (!settled) {
+						for (const ms of [400, 600, 800, 1000, 1000, 1200, 1200, 1500]) {
+							await sleep(ms);
+							const polled = await getStandaloneCommunity(communityId).catch(() => null);
+							if (!polled) continue;
+							settled =
+								!polled.requiresPayment &&
+								(polled.viewerMembership?.status === 'ACTIVE' ||
+									polled.community?.viewerMemberStatus === 'ACTIVE' ||
+									polled.viewerRole !== 'NONE');
+							setStoreSnapshot(polled, !settled);
+							if (settled) break;
+						}
+					}
+					communityStore.update((s) => ({ ...s, activatingMembership: false }));
+					if (settled) {
+						toast.success(`Membership unlocked! Welcome to ${cname}.`);
+					} else {
+						toast.info('Payment received — confirming your membership. Refresh shortly if spaces are still locked.');
+					}
+				} else if (cb.status === 'failed') {
+					clearPaymentCallbackFromUrl();
+					toast.error('Membership checkout did not complete.');
+				}
+			}
 		} catch (e: any) {
 			loadError = e?.message || 'Community not found';
 		} finally {

@@ -180,7 +180,9 @@ export async function getContextOverview(
   contextType: CommunityContextType,
   contextId: string
 ): Promise<CommunityOverview> {
-  const res = await optionalAuthFetch(`${contextPathPrefix(contextType, contextId)}/overview`);
+  const res = await optionalAuthFetch(`${contextPathPrefix(contextType, contextId)}/overview`, {
+    cache: 'no-store',
+  });
   if (res.status === 401 || res.status === 403 || res.status === 404) {
     const body = await res.json().catch(() => ({}));
     const defaultMsg =
@@ -1098,20 +1100,25 @@ export async function listPublicCommunities(opts: {
   if (opts.page) params.set('page', String(opts.page));
   if (opts.limit) params.set('limit', String(opts.limit));
   const res = await optionalAuthFetch(
-    `${COMMUNITY_URL}/api/v1/community/communities?${params.toString()}`
+    `${COMMUNITY_URL}/api/v1/community/communities?${params.toString()}`,
+    { cache: 'no-store' }
   );
   if (!res.ok) await throwApiError(res, 'Failed to fetch communities');
   return res.json();
 }
 
 export async function listMyCommunities(): Promise<StandaloneCommunity[]> {
-  const res = await authFetch(`${COMMUNITY_URL}/api/v1/community/communities/mine`);
+  const res = await authFetch(`${COMMUNITY_URL}/api/v1/community/communities/mine`, {
+    cache: 'no-store',
+  });
   if (!res.ok) await throwApiError(res, 'Failed to load your communities');
   return (await res.json()).communities ?? [];
 }
 
 export async function listJoinedCommunities(): Promise<StandaloneCommunity[]> {
-  const res = await authFetch(`${COMMUNITY_URL}/api/v1/community/communities/joined`);
+  const res = await authFetch(`${COMMUNITY_URL}/api/v1/community/communities/joined`, {
+    cache: 'no-store',
+  });
   if (!res.ok) await throwApiError(res, 'Failed to load joined communities');
   return (await res.json()).communities ?? [];
 }
@@ -1130,7 +1137,8 @@ export async function getStandaloneCommunity(slugOrId: string): Promise<{
   requiresPayment: boolean;
 }> {
   const res = await optionalAuthFetch(
-    `${COMMUNITY_URL}/api/v1/community/communities/${encodeURIComponent(slugOrId)}`
+    `${COMMUNITY_URL}/api/v1/community/communities/${encodeURIComponent(slugOrId)}`,
+    { cache: 'no-store' }
   );
   if (!res.ok) await throwApiError(res, 'Community not found');
   return res.json();

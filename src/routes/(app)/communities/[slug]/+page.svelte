@@ -7,7 +7,8 @@
 	import {
 		CommunityAccessGateModal,
 		CommunityFallbackBanner,
-		CommunityWorkspace
+		CommunityWorkspace,
+		ConfirmModal
 	} from '$lib/components/community';
 	import {
 		followStandaloneCommunity,
@@ -19,7 +20,8 @@
 		unfollowStandaloneCommunity,
 		type CommunityLink,
 		type CommunityTier,
-		type StandaloneCommunity
+		type StandaloneCommunity,
+		type StandaloneCommunityMember
 	} from '$lib/services/community.services';
 	import { verifyAndSettleCommunityMembership } from '$lib/services/payment.services';
 	import { isAuthenticated } from '$lib/stores/auth.store';
@@ -36,11 +38,14 @@
 	let community: StandaloneCommunity | null = data?.initialCommunity ?? null;
 	let loading = !community;
 	let notFound = false;
+	let viewerMembership: StandaloneCommunityMember | null = null;
 	let viewerRole = 'NONE';
 	let viewerFollowing = false;
 	let requiresPayment = false;
 	let themeColor: Color = community ? resolveTheme(community.themeColor) : DEFAULT_THEME;
 	let actionBusy = false;
+	let activatingMembership = false;
+	let showLeaveConfirm = false;
 	let copied = false;
 	let linkedItems: CommunityLink[] = data?.initialLinks ?? [];
 	let tiers: CommunityTier[] = data?.initialTiers ?? [];
@@ -51,10 +56,42 @@
 
 	$: slug = $page.params.slug ?? '';
 	$: initialRoomId = $page.url.searchParams.get('room') ?? undefined;
+	$: memberStatus = viewerMembership?.status ?? community?.viewerMemberStatus ?? null;
 	$: isStaff = viewerRole === 'OWNER' || viewerRole === 'ADMIN' || viewerRole === 'MODERATOR';
-	$: isMember = viewerRole !== 'NONE' && Boolean(community?.viewerMemberStatus === 'ACTIVE' || isStaff);
-	$: isPending = community?.viewerMemberStatus === 'PENDING';
+	$: isMember = isStaff || (!requiresPayment && (memberStatus === 'ACTIVE' || viewerRole !== 'NONE'));
+	$: isPending = !isMember && memberStatus === 'PENDING';
 	$: activeTiers = tiers.filter((t) => t.isActive !== false);
+
+	function applyDetailSnapshot(res: Awaited<ReturnType<typeof getStandaloneCommunity>>) {
+		community = res.community;
+		viewerMembership = res.viewerMembership ?? res.community?.viewerMembership ?? null;
+		viewerRole = res.viewerRole;
+		viewerFollowing = res.viewerFollowing;
+		requiresPayment = res.requiresPayment;
+	}
+
+	function sleep(ms: number) {
+		return new Promise((resolve) => setTimeout(resolve, ms));
+	}
+
+	async function pollSettledMembership(slugOrId: string) {
+		const delays = [400, 600, 800, 1000, 1000, 1200, 1200, 1500];
+		for (const ms of delays) {
+			await sleep(ms);
+			const refreshed = await getStandaloneCommunity(slugOrId).catch(() => null);
+			if (!refreshed) continue;
+			applyDetailSnapshot(refreshed);
+			if (
+				!refreshed.requiresPayment &&
+				(refreshed.viewerMembership?.status === 'ACTIVE' ||
+					refreshed.community?.viewerMemberStatus === 'ACTIVE' ||
+					refreshed.viewerRole !== 'NONE')
+			) {
+				return true;
+			}
+		}
+		return false;
+	}
 
 	async function loadCommunity(silent = false) {
 		if (!slug) {
@@ -70,16 +107,13 @@
 		notFound = false;
 		try {
 			const res = await getStandaloneCommunity(slug);
-			community = res.community;
-			viewerRole = res.viewerRole;
-			viewerFollowing = res.viewerFollowing;
-			requiresPayment = res.requiresPayment;
-			themeColor = resolveTheme(community.themeColor);
+			applyDetailSnapshot(res);
+			themeColor = resolveTheme(res.community.themeColor);
 			applyThemeColor(themeColor);
 
-			listCommunityLinks(community._id).then((items) => (linkedItems = items)).catch(() => {});
-			if (community.visibility === 'PAID') {
-				listCommunityTiers(community._id)
+			listCommunityLinks(res.community._id).then((items) => (linkedItems = items)).catch(() => {});
+			if (res.community.visibility === 'PAID') {
+				listCommunityTiers(res.community._id)
 					.then((resTiers) => {
 						tiers = resTiers ?? [];
 					})
@@ -93,30 +127,46 @@
 				tiersLoaded = true;
 			}
 
-			if (typeof window !== 'undefined' && community?._id) {
+			if (typeof window !== 'undefined' && res.community?._id) {
+				const communityId = res.community._id;
+				const communityName = res.community.name;
 				const cb = parsePaymentCallback(window.location.search);
 				if (cb.status === 'success') {
+					activatingMembership = true;
+					loading = false;
 					try {
-						const raw = sessionStorage.getItem(`community_pay_tx_${community._id}`);
+						const raw = sessionStorage.getItem(`community_pay_tx_${communityId}`);
 						if (raw) {
 							const parsed = JSON.parse(raw);
 							const ref = cb.reference || parsed.reference;
 							if (ref && parsed.verificationToken) {
 								await verifyAndSettleCommunityMembership(ref, parsed.verificationToken).catch(() => null);
 							}
-							sessionStorage.removeItem(`community_pay_tx_${community._id}`);
+							sessionStorage.removeItem(`community_pay_tx_${communityId}`);
 						}
 					} catch {
 						/* callback settlement fallback handled server-side */
 					}
 					clearPaymentCallbackFromUrl();
-					const refreshed = await getStandaloneCommunity(slug).catch(() => null);
-					if (refreshed) {
-						community = refreshed.community;
-						viewerRole = refreshed.viewerRole;
-						requiresPayment = refreshed.requiresPayment;
+					const immediate = await getStandaloneCommunity(slug).catch(() => null);
+					let settled = false;
+					if (immediate) {
+						applyDetailSnapshot(immediate);
+						settled =
+							!immediate.requiresPayment &&
+							(immediate.viewerMembership?.status === 'ACTIVE' ||
+								immediate.community?.viewerMemberStatus === 'ACTIVE' ||
+								immediate.viewerRole !== 'NONE');
 					}
-					toast.success(`Membership unlocked! Welcome to ${community.name}.`);
+					if (!settled) {
+						settled = await pollSettledMembership(slug);
+					}
+					activatingMembership = false;
+					if (settled) {
+						toast.success(`Membership unlocked! Welcome to ${communityName}.`);
+					} else {
+						toast.info('Payment received — confirming your membership. Refresh shortly if spaces are still locked.');
+					}
 				} else if (cb.status === 'failed') {
 					clearPaymentCallbackFromUrl();
 					toast.error('Membership checkout did not complete.');
@@ -173,8 +223,8 @@
 	}
 
 	async function handleJoin() {
-		if (!ensureAuth() || !community || actionBusy) return;
-		if (community.visibility === 'PAID' || requiresPayment) {
+		if (!ensureAuth() || !community || actionBusy || isMember || activatingMembership) return;
+		if (requiresPayment || (community.visibility === 'PAID' && !isMember)) {
 			openTierModal('');
 			return;
 		}
@@ -197,13 +247,14 @@
 		}
 	}
 
-	async function handleLeave() {
+	async function confirmLeaveCommunity() {
 		if (!community || actionBusy) return;
 		actionBusy = true;
 		try {
 			await leaveStandaloneCommunity(community._id);
+			showLeaveConfirm = false;
 			toast.success(`Left ${community.name}`);
-			await loadCommunity();
+			await loadCommunity(true);
 		} catch (e: any) {
 			toast.error(e?.message || 'Failed to leave community');
 		} finally {
@@ -384,14 +435,21 @@
 							</button>
 
 							{#if viewerRole !== 'OWNER'}
-								{#if isMember}
+								{#if activatingMembership}
+									<span class="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#513BE2]/25 bg-[#513BE2]/10 px-4 py-2 text-xs font-semibold text-[#513BE2]">
+										<Icon icon="mdi:loading" width="15" class="animate-spin" />
+										Activating...
+									</span>
+								{:else if isMember}
 									<button
 										type="button"
 										disabled={actionBusy}
-										on:click={handleLeave}
-										class="min-h-[42px] whitespace-nowrap rounded-xl border border-black/10 bg-[#F4F5F6] px-4 py-2 text-xs font-semibold text-[#4B4958] hover:bg-red-50 hover:text-red-600"
+										on:click={() => (showLeaveConfirm = true)}
+										class="inline-flex min-h-[42px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-700 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+										title="Active member — tap to manage membership"
 									>
-										Joined · Leave
+										<Icon icon="mdi:check-circle" width="15" />
+										Joined
 									</button>
 								{:else if isPending}
 									<span class="flex min-h-[42px] items-center justify-center rounded-xl bg-amber-100 px-4 py-2 text-xs font-semibold text-amber-800">
@@ -484,7 +542,15 @@
 
 			<!-- Live Community Forum / Flagship Paid Membership Showcase -->
 			<div class="mt-5 sm:mt-6">
-				{#if requiresPayment && !isStaff}
+				{#if activatingMembership}
+					<div class="rounded-2xl border border-[#513BE2]/20 bg-white/95 p-8 text-center shadow-sm backdrop-blur-md sm:rounded-3xl">
+						<Icon icon="mdi:loading" width="32" class="mx-auto mb-3 animate-spin text-[#513BE2]" />
+						<h2 class="text-base font-bold text-[#17161E] sm:text-lg">Confirming Your Membership...</h2>
+						<p class="mx-auto mt-1 max-w-md text-xs text-[#6B6878]">
+							Payment received! Unlocking your access to {community.name} spaces.
+						</p>
+					</div>
+				{:else if requiresPayment && !isStaff}
 					<div class="space-y-5">
 						<div class="rounded-2xl border border-black/8 bg-white/95 p-5 shadow-sm backdrop-blur-md sm:rounded-3xl sm:p-7">
 							<div class="flex flex-col justify-between gap-3 border-b border-black/6 pb-4 sm:flex-row sm:items-center">
@@ -627,7 +693,22 @@
 		{viewerFollowing}
 		initialTierId={selectedTierForModal}
 		onFollow={handleFollowToggle}
+		onAlreadyMember={() => loadCommunity(true)}
 		onClose={() => (showPayModal = false)}
 		onAuthRequired={() => goto(`/auth?redirect=${encodeURIComponent($page.url.pathname)}`)}
+	/>
+
+	<ConfirmModal
+		open={showLeaveConfirm}
+		title={`Leave ${community.name}?`}
+		message={community.visibility === 'PAID'
+			? 'Leaving this community will end your current membership access. You may need to subscribe again to regain entry.'
+			: `Are you sure you want to leave ${community.name}?`}
+		confirmLabel="Leave Community"
+		danger={true}
+		busy={actionBusy}
+		{themeColor}
+		onConfirm={confirmLeaveCommunity}
+		onCancel={() => (showLeaveConfirm = false)}
 	/>
 {/if}

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
-	import { CommunityAccessGateModal, CommunityWorkspace } from '$lib/components/community';
+	import { CommunityAccessGateModal, CommunityWorkspace, ConfirmModal } from '$lib/components/community';
 	import {
 		followStandaloneCommunity,
 		joinStandaloneCommunity,
@@ -11,7 +11,8 @@
 		unfollowStandaloneCommunity,
 		type CommunityLink,
 		type CommunityTier,
-		type StandaloneCommunity
+		type StandaloneCommunity,
+		type StandaloneCommunityMember
 	} from '$lib/services/community.services';
 	import { toast } from '$lib/stores/toast.store';
 	import { resolveTheme } from '$lib/utils/colors';
@@ -22,14 +23,17 @@
 	const communityStore = getContext<
 		Writable<{
 			community: StandaloneCommunity | null;
+			viewerMembership: StandaloneCommunityMember | null;
 			viewerRole: string;
 			viewerFollowing: boolean;
 			requiresPayment: boolean;
+			activatingMembership: boolean;
 			reload: () => Promise<void>;
 		}>
 	>('standaloneCommunity');
 
 	let actionBusy = false;
+	let showLeaveConfirm = false;
 	let links: CommunityLink[] = [];
 	let tiers: CommunityTier[] = [];
 	let tiersLoaded = false;
@@ -57,12 +61,15 @@
 		}
 	}
 	$: activeTiers = tiers.filter((t) => t.isActive !== false);
+	$: viewerMembership = $communityStore.viewerMembership;
 	$: viewerRole = $communityStore.viewerRole;
 	$: viewerFollowing = $communityStore.viewerFollowing;
 	$: requiresPayment = $communityStore.requiresPayment;
+	$: activatingMembership = $communityStore.activatingMembership;
+	$: memberStatus = viewerMembership?.status ?? community?.viewerMemberStatus ?? null;
 	$: isStaff = viewerRole === 'OWNER' || viewerRole === 'ADMIN' || viewerRole === 'MODERATOR';
-	$: isMember = viewerRole !== 'NONE' && Boolean(community?.viewerMemberStatus === 'ACTIVE' || isStaff);
-	$: isPending = community?.viewerMemberStatus === 'PENDING';
+	$: isMember = isStaff || (!requiresPayment && (memberStatus === 'ACTIVE' || viewerRole !== 'NONE'));
+	$: isPending = !isMember && memberStatus === 'PENDING';
 	$: themeColor = resolveTheme(community?.themeColor);
 	$: initialRoomId = $page.url.searchParams.get('room') ?? undefined;
 
@@ -86,8 +93,8 @@
 	}
 
 	async function handleJoin() {
-		if (!community || actionBusy) return;
-		if (community.visibility === 'PAID' || requiresPayment) {
+		if (!community || actionBusy || isMember || activatingMembership) return;
+		if (requiresPayment || (community.visibility === 'PAID' && !isMember)) {
 			showPayModal = true;
 			return;
 		}
@@ -109,11 +116,12 @@
 		}
 	}
 
-	async function handleLeave() {
+	async function confirmLeaveCommunity() {
 		if (!community || actionBusy) return;
 		actionBusy = true;
 		try {
 			await leaveStandaloneCommunity(community._id);
+			showLeaveConfirm = false;
 			toast.success(`Left ${community.name}`);
 			await $communityStore.reload();
 		} catch (e: any) {
@@ -226,14 +234,21 @@
 						</button>
 
 						{#if viewerRole !== 'OWNER'}
-							{#if isMember}
+							{#if activatingMembership}
+								<span class="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#513BE2]/25 bg-[#513BE2]/10 px-3.5 py-2 text-xs font-semibold text-[#513BE2]">
+									<Icon icon="mdi:loading" width="15" class="animate-spin" />
+									Activating...
+								</span>
+							{:else if isMember}
 								<button
 									type="button"
 									disabled={actionBusy}
-									on:click={handleLeave}
-									class="min-h-[40px] whitespace-nowrap rounded-xl border border-black/10 bg-[#F4F5F6] px-3.5 py-2 text-xs font-semibold text-[#4B4958] transition hover:bg-red-50 hover:text-red-600"
+									on:click={() => (showLeaveConfirm = true)}
+									class="inline-flex min-h-[40px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-700 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+									title="Active member — tap to manage membership"
 								>
-									Leave
+									<Icon icon="mdi:check-circle" width="15" />
+									Joined
 								</button>
 							{:else if isPending}
 								<span class="flex min-h-[40px] items-center justify-center rounded-xl bg-amber-100 px-3.5 py-2 text-xs font-semibold text-amber-800">
@@ -246,7 +261,11 @@
 									on:click={handleJoin}
 									class="min-h-[40px] whitespace-nowrap rounded-xl bg-gradient-to-r from-[#513BE2] to-[#DB3EC6] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-95"
 								>
-									{community.joinPolicy === 'APPROVAL' ? 'Request to Join' : 'Join Community'}
+									{requiresPayment
+										? 'Unlock Paid Access'
+										: community.joinPolicy === 'APPROVAL'
+											? 'Request to Join'
+											: 'Join Community'}
 								</button>
 							{/if}
 						{/if}
@@ -349,7 +368,15 @@
 		{/if}
 
 		<!-- Community Workspace -->
-		{#if requiresPayment && !isStaff}
+		{#if activatingMembership}
+			<div class="rounded-2xl border border-[#513BE2]/20 bg-white p-8 text-center shadow-sm sm:rounded-3xl">
+				<Icon icon="mdi:loading" width="30" class="mx-auto mb-3 animate-spin text-[#513BE2]" />
+				<h2 class="text-base font-bold text-[#17161E] sm:text-lg">Confirming Your Membership...</h2>
+				<p class="mx-auto mt-1 max-w-md text-xs text-[#6B6878]">
+					Payment received! Unlocking your access to {community.name} spaces.
+				</p>
+			</div>
+		{:else if requiresPayment && !isStaff}
 			<div class="rounded-2xl border border-amber-300/60 bg-gradient-to-br from-amber-50 to-white p-6 text-center shadow-sm sm:rounded-3xl sm:p-8">
 				<div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-400/20 text-amber-700">
 					<Icon icon="mdi:crown-outline" width="26" />
@@ -386,7 +413,22 @@
 		{isStaff}
 		{viewerFollowing}
 		onFollow={handleFollowToggle}
+		onAlreadyMember={() => $communityStore.reload()}
 		onClose={() => (showPayModal = false)}
 		onAuthRequired={() => goto(`/auth?redirect=${encodeURIComponent($page.url.pathname)}`)}
+	/>
+
+	<ConfirmModal
+		open={showLeaveConfirm}
+		title={`Leave ${community.name}?`}
+		message={community.visibility === 'PAID'
+			? 'Leaving this community will end your current membership access. You may need to subscribe again to regain entry.'
+			: `Are you sure you want to leave ${community.name}?`}
+		confirmLabel="Leave Community"
+		danger={true}
+		busy={actionBusy}
+		{themeColor}
+		onConfirm={confirmLeaveCommunity}
+		onCancel={() => (showLeaveConfirm = false)}
 	/>
 {/if}

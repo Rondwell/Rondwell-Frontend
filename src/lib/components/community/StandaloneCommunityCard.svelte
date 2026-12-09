@@ -159,7 +159,12 @@
 					{community.viewerFollowing ? 'Following' : 'Follow'}
 				</button>
 			{/if}
-			{#if !showManage && onJoin && community.viewerMemberStatus !== 'ACTIVE' && community.viewerMemberStatus !== 'PENDING'}
+			{#if !showManage && community.viewerMemberStatus === 'ACTIVE'}
+				<span class="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-700">
+					<Icon icon="mdi:check-circle" width="14" />
+					Joined
+				</span>
+			{:else if !showManage && onJoin && community.viewerMemberStatus !== 'ACTIVE' && community.viewerMemberStatus !== 'PENDING'}
 				<button
 					type="button"
 					onclick={() => onJoin?.(community)}

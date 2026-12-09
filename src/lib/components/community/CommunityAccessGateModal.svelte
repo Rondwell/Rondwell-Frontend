@@ -22,6 +22,7 @@
 		onClose: () => void;
 		onAuthRequired?: () => void;
 		onFollow?: () => void;
+		onAlreadyMember?: () => void;
 	}
 
 	let {
@@ -32,7 +33,8 @@
 		initialTierId = '',
 		onClose,
 		onAuthRequired,
-		onFollow
+		onFollow,
+		onAlreadyMember
 	}: Props = $props();
 
 	let loading = $state(false);
@@ -109,6 +111,15 @@
 				toast.error('Checkout session returned without URL.');
 			}
 		} catch (e: any) {
+			if (
+				e?.status === 409 ||
+				/already have an active membership/i.test(String(e?.message || ''))
+			) {
+				toast.info('You already have an active membership for this community.');
+				onAlreadyMember?.();
+				onClose();
+				return;
+			}
 			toast.error(e?.message || 'Unable to start membership checkout');
 		} finally {
 			checkingOut = false;

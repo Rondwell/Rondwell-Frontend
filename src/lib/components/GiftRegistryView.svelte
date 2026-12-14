@@ -23,6 +23,8 @@
 	import type { Color } from '$lib/utils/colors';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
 	import { toast } from '$lib/stores/toast.store';
+	import { modal } from '$lib/actions/modal';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import {
 		claimWishlistItem,
 		type PublicWishlistView,
@@ -67,7 +69,9 @@
 				wall = w.data;
 				wallSummary = w.summary;
 			})
-			.catch(() => {});
+			// The wall stays hidden (it only renders with entries), so a failure
+			// never shows as "0 well-wishers" — but it is still worth a trace.
+			.catch((err) => reportNonFatal('gift-registry:wall', err, { registryId: registry?.id }));
 	}
 
 	// ── Cash gift sheet ───────────────────────────────────────────────────
@@ -79,6 +83,17 @@
 	let fundAnonymous = false;
 	let fundBusy = false;
 	let fundError = '';
+
+	/** Held open while the payment starts and while Paystack's window is up. */
+	function closeFund() {
+		if (fundBusy) return;
+		fundItem = null;
+	}
+
+	function closeClaim() {
+		if (claimBusy) return;
+		claimItem_ = null;
+	}
 
 	function openFund(item: WishlistItem) {
 		fundItem = item;
@@ -136,12 +151,14 @@
 					// authoritative raised amount is net of whatever the gateway
 					// actually captured, and guessing it here would show the payer
 					// a number that then changes under them.
-					verifyAndSettleContribution(res.reference, res.verificationToken).finally(() => {
-						fundBusy = false;
-						fundItem = null;
-						toast.success('Thank you — your gift is on its way! 🎁');
-						dispatch('funded');
-					});
+					verifyAndSettleContribution(res.reference, res.verificationToken)
+						.catch((err) => reportNonFatal('gift-registry:verify', err, { reference: res.reference }))
+						.finally(() => {
+							fundBusy = false;
+							fundItem = null;
+							toast.success('Thank you — your gift is on its way! 🎁');
+							dispatch('funded');
+						});
 				},
 				onClose: () => {
 					fundError = 'Payment window closed. You can try again.';
@@ -367,6 +384,7 @@
 						<div class="mt-auto pt-3">
 							{#if fulfilled || !registry.isOpen}
 								<button
+									type="button"
 									disabled
 									class="w-full cursor-not-allowed rounded-lg py-2.5 text-sm font-medium opacity-50"
 									style="background-color: {themeColor.smallCover}; color: {themeColor.lightText};"
@@ -375,6 +393,7 @@
 								</button>
 							{:else if isCash(item)}
 								<button
+									type="button"
 									on:click={() => openFund(item)}
 									class="w-full rounded-lg py-2.5 text-sm font-medium transition-opacity hover:opacity-90"
 									style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
@@ -393,6 +412,7 @@
 										Buy it
 									</a>
 									<button
+										type="button"
 										on:click={() => openClaim(item)}
 										class="rounded-lg px-3 py-2.5 text-sm font-medium"
 										style="background-color: {themeColor.smallCover}; color: {themeColor.text};"
@@ -402,6 +422,7 @@
 								</div>
 							{:else}
 								<button
+									type="button"
 									on:click={() => openClaim(item)}
 									class="w-full rounded-lg py-2.5 text-sm font-medium transition-opacity hover:opacity-90"
 									style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
@@ -447,14 +468,31 @@
 
 <!-- ── Cash gift sheet ─────────────────────────────────────────────────── -->
 {#if fundItem}
-	<div class="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4">
+	<!-- `disabled` while busy also lifts the focus trap, which would otherwise
+	     pull focus back out of Paystack's payment iframe. -->
+	<div
+		use:modal={{ onClose: closeFund, closeOnEscape: !fundBusy, disabled: fundBusy }}
+		class="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="gift-fund-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={fundBusy}
+			on:click={closeFund}
+		></button>
 		<div
-			class="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl p-6 sm:rounded-2xl"
+			class="relative z-10 max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl p-6 sm:rounded-2xl"
 			style="background-color: {themeColor.bg};"
 		>
 			<div class="mb-4 flex items-start justify-between gap-3">
 				<div>
-					<h3 class="text-lg font-semibold" style="color: {themeColor.text};">
+					<h3 id="gift-fund-title" class="text-lg font-semibold" style="color: {themeColor.text};">
 						Contribute to {fundItem.title}
 					</h3>
 					{#if fundItem.targetAmountKobo}
@@ -463,7 +501,14 @@
 						</p>
 					{/if}
 				</div>
-				<button on:click={() => (fundItem = null)} aria-label="Close" style="color: {themeColor.lightText};">
+				<button
+					type="button"
+					on:click={closeFund}
+					disabled={fundBusy}
+					aria-label="Close"
+					class="-m-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-full disabled:opacity-50"
+					style="color: {themeColor.lightText};"
+				>
 					<Icon icon="mdi:close" class="text-xl" />
 				</button>
 			</div>
@@ -530,6 +575,7 @@
 			</div>
 
 			<button
+				type="button"
 				on:click={submitFund}
 				disabled={fundBusy}
 				class="mt-5 w-full rounded-lg py-3 text-base font-medium transition-opacity hover:opacity-90 disabled:opacity-60"
@@ -543,9 +589,24 @@
 
 <!-- ── Claim sheet ─────────────────────────────────────────────────────── -->
 {#if claimItem_}
-	<div class="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4">
+	<div
+		use:modal={{ onClose: closeClaim, closeOnEscape: !claimBusy, disabled: claimBusy }}
+		class="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="gift-claim-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={claimBusy}
+			on:click={closeClaim}
+		></button>
 		<div
-			class="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl p-6 sm:rounded-2xl"
+			class="relative z-10 max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl p-6 sm:rounded-2xl"
 			style="background-color: {themeColor.bg};"
 		>
 			{#if claimResult}
@@ -553,7 +614,7 @@
 					<div class="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full" style="background-color: {themeColor.smallCover};">
 						<Icon icon="mdi:check" class="text-2xl" style="color: {themeColor.button};" />
 					</div>
-					<h3 class="text-lg font-semibold" style="color: {themeColor.text};">It's yours to bring</h3>
+					<h3 id="gift-claim-title" class="text-lg font-semibold" style="color: {themeColor.text};">It's yours to bring</h3>
 					<p class="mt-2 text-sm" style="color: {themeColor.lightText};">
 						We've emailed you a link to mark it as bought — or release it if your plans change. Nobody
 						else can claim it in the meantime.
@@ -570,7 +631,8 @@
 						</a>
 					{/if}
 					<button
-						on:click={() => (claimItem_ = null)}
+						type="button"
+						on:click={closeClaim}
 						class="mt-2 w-full rounded-lg py-2.5 text-sm font-medium"
 						style="background-color: {themeColor.cover}; color: {themeColor.text};"
 					>
@@ -579,10 +641,17 @@
 				</div>
 			{:else}
 				<div class="mb-4 flex items-start justify-between gap-3">
-					<h3 class="text-lg font-semibold" style="color: {themeColor.text};">
+					<h3 id="gift-claim-title" class="text-lg font-semibold" style="color: {themeColor.text};">
 						I'll get {claimItem_.title}
 					</h3>
-					<button on:click={() => (claimItem_ = null)} aria-label="Close" style="color: {themeColor.lightText};">
+					<button
+						type="button"
+						on:click={closeClaim}
+						disabled={claimBusy}
+						aria-label="Close"
+						class="-m-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-full disabled:opacity-50"
+						style="color: {themeColor.lightText};"
+					>
 						<Icon icon="mdi:close" class="text-xl" />
 					</button>
 				</div>
@@ -641,6 +710,7 @@
 				</div>
 
 				<button
+					type="button"
 					on:click={submitClaim}
 					disabled={claimBusy}
 					class="mt-5 w-full rounded-lg py-3 text-base font-medium transition-opacity hover:opacity-90 disabled:opacity-60"

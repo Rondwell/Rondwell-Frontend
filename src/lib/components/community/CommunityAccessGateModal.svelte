@@ -6,11 +6,14 @@
 		type CommunityTier,
 		type StandaloneCommunity
 	} from '$lib/services/community.services';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { initiateCommunityMembership } from '$lib/services/payment.services';
 	import { isAuthenticated } from '$lib/stores/auth.store';
 	import { toast } from '$lib/stores/toast.store';
 	import { formatMoney } from '$lib/utils/money';
 	import { portal } from '$lib/utils/portal';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 
 	interface Props {
@@ -38,6 +41,8 @@
 	}: Props = $props();
 
 	let loading = $state(false);
+	/** Set when the plans request failed — never shown as "no plans published". */
+	let loadFailed = $state(false);
 	let tiers = $state<CommunityTier[]>([]);
 	let selectedTierId = $state('');
 	let checkingOut = $state(false);
@@ -52,15 +57,26 @@
 
 	async function loadTiers() {
 		loading = true;
+		loadFailed = false;
 		try {
 			const res = await listCommunityTiers(community._id);
 			tiers = res.filter((t) => t.isActive !== false);
 			if (tiers.length > 0 && (!selectedTierId || !tiers.some((t) => t._id === selectedTierId))) {
 				selectedTierId = tiers[0]._id;
 			}
+		} catch (e) {
+			reportNonFatal('community-gate:tiers', e, { communityId: community._id });
+			tiers = [];
+			loadFailed = true;
 		} finally {
 			loading = false;
 		}
+	}
+
+	/** Single close path for the backdrop, the × and Escape; held while checkout starts. */
+	function close() {
+		if (checkingOut) return;
+		onClose();
 	}
 
 	const selectedTier = $derived(tiers.find((t) => t._id === selectedTierId) ?? tiers[0] ?? null);
@@ -148,18 +164,12 @@
 		}
 	}
 
-	function handleKeydown(e: KeyboardEvent) {
-		if (open && e.key === 'Escape' && !checkingOut) {
-			onClose();
-		}
-	}
 </script>
-
-<svelte:window onkeydown={handleKeydown} />
 
 {#if open}
 	<div
 		use:portal
+		use:modal={{ onClose: close, closeOnEscape: !checkingOut, disabled: checkingOut }}
 		class="fixed inset-0 z-[900] flex items-end justify-center p-0 sm:items-center sm:p-4"
 		role="dialog"
 		aria-modal="true"
@@ -167,9 +177,12 @@
 	>
 		<button
 			type="button"
+			data-modal-backdrop
+			tabindex="-1"
 			class="absolute inset-0 bg-black/55 backdrop-blur-sm"
 			aria-label="Close modal"
-			onclick={onClose}
+			disabled={checkingOut}
+			onclick={close}
 		></button>
 		<div class="relative z-10 flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-[28px] border border-black/10 bg-white shadow-2xl sm:rounded-[26px]">
 			<div class="mx-auto mt-2.5 h-1 w-10 rounded-full bg-black/15 sm:hidden" aria-hidden="true"></div>
@@ -190,8 +203,9 @@
 				</div>
 				<button
 					type="button"
-					onclick={onClose}
-					class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#6B6878] hover:bg-black/5"
+					onclick={close}
+					disabled={checkingOut}
+					class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#6B6878] hover:bg-black/5 disabled:opacity-50"
 					aria-label="Close modal"
 				>
 					<Icon icon="mdi:close" width="20" />
@@ -205,6 +219,8 @@
 							<div class="h-24 animate-pulse rounded-2xl bg-[#F4F5F6]"></div>
 						{/each}
 					</div>
+				{:else if loadFailed}
+					<InlineRetry message="Membership plans couldn't be loaded." onRetry={loadTiers} />
 				{:else if tiers.length === 0}
 					<div class="rounded-2xl border border-black/8 bg-gradient-to-b from-[#F8F7FF] to-white p-6 text-center">
 						<div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#513BE2]/10 text-[#513BE2]">

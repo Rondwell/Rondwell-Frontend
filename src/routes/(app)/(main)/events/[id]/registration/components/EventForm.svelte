@@ -8,7 +8,10 @@
 		updateRegistrationField as updateFieldApi,
 		updateRegistrationFormSettings
 	} from '$lib/services/event.services';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { toast } from '$lib/stores/toast.store';
 	import { clickOutside } from '$lib/utils/constant';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import QuestionTypeList from './modal/QuestionTypeList.svelte';
@@ -26,6 +29,11 @@
 	let customQuestions: any[] = [];
 	let tickets: any[] = [];
 	let loading = true;
+	/** Set when the questions themselves failed to load — never shown as "none yet". */
+	let loadError = '';
+	/** Ticket types feed the filter and the per-ticket chips; their failure is survivable. */
+	let ticketsError = false;
+	let ticketsLoading = false;
 
 	// Edit modal state
 	let editingQuestion: any = null;
@@ -139,20 +147,43 @@
 			.filter(Boolean);
 	}
 
-	onMount(async () => {
+	async function loadQuestions() {
+		loading = true;
+		loadError = '';
 		try {
-			const [fields, ticketList] = await Promise.all([
-				getRegistrationFields(eventId),
-				getTicketTypes(eventId).catch(() => [])
-			]);
-			customQuestions = fields;
-			tickets = ticketList;
+			customQuestions = await getRegistrationFields(eventId);
 		} catch (e: any) {
-			console.error('Failed to load registration fields:', e.message);
+			reportNonFatal('event-form:registration-fields', e, { eventId });
+			loadError = e?.message || 'Could not load your registration questions.';
 		} finally {
 			loading = false;
 		}
+	}
+
+	async function loadTickets() {
+		ticketsLoading = true;
+		ticketsError = false;
+		try {
+			tickets = await getTicketTypes(eventId);
+		} catch (e) {
+			// The questions still load; only the ticket filter and chips go missing,
+			// so say that instead of rendering an empty ticket list as if it were real.
+			reportNonFatal('event-form:ticket-types', e, { eventId });
+			ticketsError = true;
+		} finally {
+			ticketsLoading = false;
+		}
+	}
+
+	onMount(() => {
+		loadQuestions();
+		loadTickets();
 	});
+
+	// Escape closes whichever inline menu is open. Modals stop the key first.
+	function handleWindowKeydown(e: KeyboardEvent) {
+		if (e.key === 'Escape' && menuOpen !== null && !e.defaultPrevented) menuOpen = null;
+	}
 
 	async function handleFormSettingChange(field: string, value: string) {
 		const apiValue = optionToApiValue(value);
@@ -170,6 +201,7 @@
 			menuOpen = null;
 		} catch (e: any) {
 			console.error('Failed to update form setting:', e.message);
+			toast.error(e?.message || 'Could not update that field. Try again.');
 		}
 	}
 
@@ -181,6 +213,8 @@
 			customQuestions = [...customQuestions, created];
 		} catch (e: any) {
 			console.error('Failed to create question:', e.message);
+			// The dialog has already closed, so this is the only sign the add failed.
+			toast.error(e?.message || 'Could not add that question. Try again.');
 		}
 	}
 
@@ -190,7 +224,14 @@
 			customQuestions = customQuestions.filter((q: any) => q.id !== fieldId);
 		} catch (e: any) {
 			console.error('Failed to delete question:', e.message);
+			toast.error(e?.message || 'Could not delete that question. Try again.');
 		}
+	}
+
+	// The edit dialogs' Delete button dispatches the field id; without this
+	// listener it closed the dialog and deleted nothing.
+	function handleDeleteFromEditModal(e: CustomEvent) {
+		if (e.detail) handleDeleteCustomQuestion(e.detail);
 	}
 
 	// Helper: resolve ticket IDs back to ticket names (modals work with names)
@@ -341,11 +382,15 @@
 			);
 		} catch (err: any) {
 			console.error('Failed to update question:', err.message);
-			// Reload from server to stay in sync
+			toast.error(err?.message || 'Could not save your changes to that question.');
+			// Reload from server to stay in sync. The local list was not changed
+			// before the failed request, so if this also fails it is still accurate.
 			try {
 				const fields = await getRegistrationFields(eventId);
 				customQuestions = fields;
-			} catch (_) {}
+			} catch (reloadErr) {
+				reportNonFatal('event-form:reload-after-update', reloadErr, { eventId });
+			}
 		} finally {
 			closeEditModals();
 		}
@@ -386,6 +431,7 @@
 		}
 
 		// Reorder locally first for instant feedback
+		const previousOrder = customQuestions;
 		const items = [...customQuestions];
 		const [moved] = items.splice(dragIndex, 1);
 		items.splice(dropIndex, 0, moved);
@@ -403,11 +449,16 @@
 			await reorderRegistrationFields(eventId, fieldOrders);
 		} catch (e: any) {
 			console.error('Failed to reorder questions:', e.message);
-			// Reload from server on failure to stay in sync
+			toast.error(e?.message || 'Could not save the new order.');
+			// Reload so the list shows the order the server kept. If that fails
+			// too, put the old order back rather than show one that was never saved.
 			try {
 				const fields = await getRegistrationFields(eventId);
 				customQuestions = fields;
-			} catch (_) {}
+			} catch (reloadErr) {
+				reportNonFatal('event-form:reload-after-reorder', reloadErr, { eventId });
+				customQuestions = previousOrder;
+			}
 		} finally {
 			reordering = false;
 		}
@@ -487,6 +538,8 @@
 				);
 </script>
 
+<svelte:window on:keydown={handleWindowKeydown} />
+
 <div class="">
 	<!-- Registration Questions Section -->
 	<div class="mb-6">
@@ -537,6 +590,9 @@
 						</div>
 						<div>
 							<button
+								type="button"
+								aria-label="Phone: {apiValueToOption(phoneEnabled)}"
+								aria-expanded={menuOpen === 3}
 								on:click={() => (menuOpen = menuOpen === 3 ? null : 3)}
 								class="flex items-center gap-1"
 							>
@@ -547,6 +603,8 @@
 								<div class="triangle absolute top-13 left-0 z-10 mt-1 w-full rounded-md border border-gray-200 bg-white p-2 shadow-lg">
 									{#each options as option}
 										<button
+											type="button"
+											aria-pressed={option === apiValueToOption(phoneEnabled)}
 											class="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 {option === apiValueToOption(phoneEnabled) ? 'bg-[#F0F0F0]' : ''}"
 											on:click={() => handleFormSettingChange('phoneEnabled', option)}
 										>
@@ -584,6 +642,9 @@
 						</div>
 						<div>
 							<button
+								type="button"
+								aria-label="Eth address: {apiValueToOption(ethAddressEnabled)}"
+								aria-expanded={menuOpen === 4}
 								on:click={() => (menuOpen = menuOpen === 4 ? null : 4)}
 								class="flex items-center gap-1"
 							>
@@ -594,6 +655,8 @@
 								<div class="triangle absolute top-13 left-0 z-10 mt-1 w-full rounded-md border border-gray-200 bg-white p-2 shadow-lg">
 									{#each options as option}
 										<button
+											type="button"
+											aria-pressed={option === apiValueToOption(ethAddressEnabled)}
 											class="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 {option === apiValueToOption(ethAddressEnabled) ? 'bg-[#F0F0F0]' : ''}"
 											on:click={() => handleFormSettingChange('ethAddressEnabled', option)}
 										>
@@ -621,6 +684,9 @@
 						</div>
 						<div>
 							<button
+								type="button"
+								aria-label="SOL address: {apiValueToOption(solAddressEnabled)}"
+								aria-expanded={menuOpen === 5}
 								on:click={() => (menuOpen = menuOpen === 5 ? null : 5)}
 								class="flex items-center gap-1"
 							>
@@ -631,6 +697,8 @@
 								<div class="triangle absolute top-13 left-0 z-10 mt-1 w-full rounded-md border border-gray-200 bg-white p-2 shadow-lg">
 									{#each options as option}
 										<button
+											type="button"
+											aria-pressed={option === apiValueToOption(solAddressEnabled)}
 											class="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 {option === apiValueToOption(solAddressEnabled) ? 'bg-[#F0F0F0]' : ''}"
 											on:click={() => handleFormSettingChange('solAddressEnabled', option)}
 										>
@@ -655,19 +723,31 @@
 					<img src="/cq-icon.svg" alt="" />
 					<h3 class="font-medium">Custom Questions</h3>
 				</div>
-				<div class="flex items-center gap-2">
+				<div class="flex flex-wrap items-center gap-2">
+					{#if ticketsError}
+						<InlineRetry
+							compact
+							message="Ticket types unavailable"
+							retrying={ticketsLoading}
+							onRetry={loadTickets}
+						/>
+					{/if}
 					<div use:clickOutside={() => { if (menuOpen === 100) menuOpen = null; }} class="relative">
 						<button
+							type="button"
+							aria-expanded={menuOpen === 100}
 							on:click={() => (menuOpen = menuOpen === 100 ? null : 100)}
 							class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm"
 						>
-							<img src="/filter-edit.svg" alt="filter icon" class="h-5 w-5" />
+							<img src="/filter-edit.svg" alt="" class="h-5 w-5" />
 							{selectedTicketFilter === 'all' ? 'All Tickets' : tickets.find((t) => t.id === selectedTicketFilter)?.name ?? 'All Tickets'}
-							<img src="/arrow-down.svg" alt="Arrow Down" class="h-2 w-3" />
+							<img src="/arrow-down.svg" alt="" class="h-2 w-3" />
 						</button>
 						{#if menuOpen === 100}
 							<div class="absolute right-0 z-10 mt-1 w-48 rounded-md border border-gray-200 bg-white p-2 shadow-lg">
 								<button
+									type="button"
+									aria-pressed={selectedTicketFilter === 'all'}
 									on:click={() => { selectedTicketFilter = 'all'; menuOpen = null; }}
 									class="flex w-full items-center justify-between rounded-sm px-3 py-1.5 {selectedTicketFilter === 'all' ? 'bg-[#F0F0F0]' : ''}"
 								>
@@ -678,6 +758,8 @@
 								</button>
 								{#each tickets as ticket}
 									<button
+										type="button"
+										aria-pressed={selectedTicketFilter === ticket.id}
 										on:click={() => { selectedTicketFilter = ticket.id; menuOpen = null; }}
 										class="flex w-full items-center justify-between rounded-sm px-3 py-1.5 {selectedTicketFilter === ticket.id ? 'bg-[#F0F0F0]' : ''}"
 									>
@@ -692,6 +774,8 @@
 					</div>
 					<div use:clickOutside={() => (showAddQuestion = false)}>
 						<button
+							type="button"
+							aria-haspopup="dialog"
 							on:click={() => (showAddQuestion = !showAddQuestion)}
 							class="flex w-fit items-center gap-1 rounded-md bg-[#EBECED] px-3 py-2 text-xs font-medium text-[#616265] transition-colors hover:bg-gray-200 md:text-sm"
 						>
@@ -700,7 +784,6 @@
 						</button>
 						<QuestionTypeList
 							bind:open={showAddQuestion}
-							{eventId}
 							{tickets}
 							on:questionAdded={handleAddCustomQuestion}
 						/>
@@ -717,8 +800,16 @@
 						</div>
 					{/each}
 				</div>
+			{:else if loadError}
+				<!-- A failed load is not an empty form: saying "No custom questions"
+				     here would invite the organizer to rebuild questions that exist. -->
+				<InlineRetry
+					message="Couldn't load your registration questions"
+					detail={loadError}
+					onRetry={loadQuestions}
+				/>
 			{:else if filteredQuestions.length > 0}
-				<div class="flex flex-col gap-3">
+				<div class="flex flex-col gap-3" role="list">
 					{#each filteredQuestions as question, idx (question.id)}
 						<div
 							class="rounded-xl bg-[#FDFDFD] p-4 transition-all {dragOverIndex === idx ? 'border-2 border-dashed border-purple-300' : 'border-2 border-transparent'} {dragIndex === idx ? 'opacity-40' : ''}"
@@ -733,8 +824,8 @@
 							<div class="flex items-center justify-between gap-2">
 								<div class="flex items-center gap-2">
 									<!-- 6-dot drag handle -->
-									<button class="cursor-grab active:cursor-grabbing flex-shrink-0" aria-label="Drag to reorder">
-										<svg width="10" height="16" viewBox="0 0 10 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+									<button type="button" class="cursor-grab active:cursor-grabbing flex-shrink-0" aria-label="Drag to reorder">
+										<svg width="10" height="16" viewBox="0 0 10 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 											<circle cx="2" cy="2" r="1.5" fill="#C4C4C4"/>
 											<circle cx="8" cy="2" r="1.5" fill="#C4C4C4"/>
 											<circle cx="2" cy="8" r="1.5" fill="#C4C4C4"/>
@@ -771,11 +862,23 @@
 									</div>
 								</div>
 								<div class="flex items-center gap-2 self-start">
-									<button on:click={() => handleDeleteCustomQuestion(question.id)} title="Delete question">
-										<img src="/delete-icon.svg" alt="delete" class="h-[18px] w-[18px]" />
+									<button
+										type="button"
+										on:click={() => handleDeleteCustomQuestion(question.id)}
+										title="Delete question"
+										aria-label="Delete question: {question.fieldName}"
+										class="relative after:absolute after:-inset-3"
+									>
+										<img src="/delete-icon.svg" alt="" class="h-[18px] w-[18px]" />
 									</button>
-									<button on:click={() => startEditing(question)} title="Edit question">
-										<img src="/edit.svg" alt="edit" class="h-[15px] w-[15px]" />
+									<button
+										type="button"
+										on:click={() => startEditing(question)}
+										title="Edit question"
+										aria-label="Edit question: {question.fieldName}"
+										class="relative after:absolute after:-inset-3"
+									>
+										<img src="/edit.svg" alt="" class="h-[15px] w-[15px]" />
 									</button>
 								</div>
 							</div>
@@ -798,6 +901,7 @@
 	ticketOptions={ticketNames}
 	questionData={editTextData}
 	on:save={handleSaveEditedQuestion}
+	on:delete={handleDeleteFromEditModal}
 	on:close={closeEditModals}
 	on:return={closeEditModals}
 />
@@ -808,6 +912,7 @@
 	ticketOptions={ticketNames}
 	questionData={editCheckboxData}
 	on:save={handleSaveEditedQuestion}
+	on:delete={handleDeleteFromEditModal}
 	on:close={closeEditModals}
 	on:return={closeEditModals}
 />
@@ -818,6 +923,7 @@
 	ticketOptions={ticketNames}
 	questionData={editOptionsData}
 	on:save={handleSaveEditedQuestion}
+	on:delete={handleDeleteFromEditModal}
 	on:close={closeEditModals}
 	on:return={closeEditModals}
 />
@@ -828,6 +934,7 @@
 	ticketOptions={ticketNames}
 	questionData={editSocialData}
 	on:save={handleSaveEditedQuestion}
+	on:delete={handleDeleteFromEditModal}
 	on:close={closeEditModals}
 	on:return={closeEditModals}
 />
@@ -838,6 +945,7 @@
 	ticketOptions={ticketNames}
 	questionData={editWebsiteData}
 	on:save={handleSaveEditedQuestion}
+	on:delete={handleDeleteFromEditModal}
 	on:close={closeEditModals}
 	on:return={closeEditModals}
 />

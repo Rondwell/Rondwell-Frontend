@@ -2,10 +2,14 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import AddressAutocomplete from '$lib/components/AddressAutocomplete.svelte';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
 	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import UnsavedChangesGuard from '$lib/components/UnsavedChangesGuard.svelte';
 	import { bulkReplaceEventDays, getEventDays, updateEvent, uploadEventDescriptionImage, uploadEventPhoto, type EventDayPayload } from '$lib/services/event.services';
-	import { getEventCache, invalidateEventCache } from '$lib/stores/eventCache.store';
+	import { getEventCache, invalidateEventCache, refreshEventCache } from '$lib/stores/eventCache.store';
 	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { colors, DEFAULT_THEME, resolveTheme, themeSwatch, type Color } from '$lib/utils/colors';
 	import {
 		DEFAULT_FONT,
@@ -22,7 +26,7 @@
 	import Link from '@tiptap/extension-link';
 	import PlaceholderExtension from '@tiptap/extension-placeholder';
 	import StarterKit from '@tiptap/starter-kit';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { createEditor, Editor, EditorContent } from 'svelte-tiptap';
 	import type { Readable } from 'svelte/store';
 	import DatePickerModal from '../../../../create-event/components/DatePickerModal.svelte';
@@ -103,52 +107,84 @@
 		{ provider: 'ZOOM' as const, label: 'Zoom', icon: 'logos:zoom-icon' },
 		{ provider: 'OUTLOOK' as const, label: 'Teams', icon: 'logos:microsoft-teams' }
 	];
-	let connectedProviders: Array<'GOOGLE' | 'ZOOM' | 'OUTLOOK'> = [];
-	let provisioning: 'GOOGLE' | 'ZOOM' | 'OUTLOOK' | null = null;
+	type MeetingProviderKey = 'GOOGLE' | 'ZOOM' | 'OUTLOOK';
+	let connectedProviders: MeetingProviderKey[] = [];
+	let provisioning: MeetingProviderKey | null = null;
+	/** The connected-accounts check failed, so "Connect an account" would be the wrong advice. */
+	let providersError = false;
 
 	/**
 	 * Which providers are both configured on this deployment AND connected by
-	 * this organizer. Fetched quietly — a failure just leaves the buttons
-	 * disabled with their "connect first" tooltip, which is the correct
-	 * fallback and needs no error surface of its own.
+	 * this organizer. A failure leaves the buttons disabled (the safe fallback)
+	 * and swaps the "Connect an account" link for a retry, because the
+	 * organizer may well have connected accounts we simply could not read.
 	 */
 	async function loadConnectedProviders() {
+		providersError = false;
 		try {
 			const { listIntegrations } = await import('$lib/services/integration.services');
 			const res = await listIntegrations();
 			connectedProviders = res.integrations
 				.filter((i) => !i.needsRefresh && res.available[i.platform] !== false)
 				.map((i) => i.platform);
-		} catch {
+		} catch (e) {
 			connectedProviders = [];
+			providersError = true;
+			reportNonFatal('event-edit:integrations', e, { eventId });
 		}
 	}
 
-	async function handleProvision(
-		provider: 'GOOGLE' | 'ZOOM' | 'OUTLOOK',
-		label: string
-	) {
-		// Replacing a link attendees may already hold deserves a confirmation,
-		// not a silent overwrite — they would arrive at an empty room.
-		const replacing = Boolean(virtualLink.trim());
-		if (
-			replacing &&
-			!confirm(
-				`This event already has a meeting link. Replace it with a new ${label} meeting? ` +
-					`Anyone who already has the old link will not be able to join.`
-			)
-		) {
+	/**
+	 * P1-6 — the provider waiting on "replace the existing link?".
+	 * Replacing a link attendees may already hold deserves a confirmation,
+	 * not a silent overwrite — they would arrive at an empty room.
+	 */
+	let replaceMeetingTarget: { provider: MeetingProviderKey; label: string } | null = null;
+	let replaceMeetingError = '';
+
+	function handleProvision(provider: MeetingProviderKey, label: string) {
+		if (virtualLink.trim()) {
+			replaceMeetingError = '';
+			replaceMeetingTarget = { provider, label };
 			return;
 		}
+		void provisionMeetingLink(provider, label, false);
+	}
 
+	async function confirmReplaceMeeting() {
+		const target = replaceMeetingTarget;
+		if (!target) return;
+		replaceMeetingError = '';
+		if (await provisionMeetingLink(target.provider, target.label, true)) {
+			replaceMeetingTarget = null;
+		}
+	}
+
+	function cancelReplaceMeeting() {
+		replaceMeetingTarget = null;
+		replaceMeetingError = '';
+	}
+
+	/** Resolves false on failure so the confirm dialog can stay open with the error. */
+	async function provisionMeetingLink(
+		provider: MeetingProviderKey,
+		label: string,
+		replacing: boolean
+	): Promise<boolean> {
 		provisioning = provider;
 		try {
 			const { provisionMeeting } = await import('$lib/services/calendar.services');
 			const meeting = await provisionMeeting(eventId, provider, replacing);
 			virtualLink = meeting.joinUrl;
+			// P0-5 — the server stored this link itself, so it is not an unsaved edit.
+			acceptServerValues({ virtualLink: meeting.joinUrl });
 			toast.success(`${meeting.label} meeting created and saved to this event.`);
+			return true;
 		} catch (e: any) {
-			toast.error(e?.message ?? `Could not create the ${label} meeting`);
+			const msg = e?.message ?? `Could not create the ${label} meeting`;
+			if (replacing) replaceMeetingError = msg;
+			else toast.error(msg);
+			return false;
 		} finally {
 			provisioning = null;
 		}
@@ -175,6 +211,112 @@
 	let editDayDatePicker = -1;
 	let editDayStartTime = -1;
 	let editDayEndTime = -1;
+	/** The day schedule could not be read, so it must not be edited or replaced blind. */
+	let daysLoadError = false;
+
+	// ──────────────────────────────────────────────────────────────────────
+	// P0-5 — unsaved edits on this page used to vanish without a word: one tap
+	// on the mobile nav or a back gesture and every change was gone.
+	//
+	// `editSnapshot` is everything `saveChanges` sends. It is an object
+	// LITERAL inside `$:` on purpose: legacy reactivity tracks what the
+	// statement references, not what a helper reads internally, so every
+	// field is named here (helpers only receive values as arguments).
+	//
+	// `editBaseline` is the server's copy as loaded. It is captured only once
+	// the event AND its days have hydrated, so async loading never counts as
+	// an edit; values the server stores on its own (a provisioned meeting
+	// link, days fetched on retry) are folded in via `acceptServerValues`.
+	//
+	// No local draft here, unlike /create-event: the server is the source of
+	// truth, and restoring a stale local copy over newer server data (another
+	// admin's edit, a provisioned link) would be its own kind of data loss.
+	// ──────────────────────────────────────────────────────────────────────
+
+	type EditSnapshot = {
+		name: string;
+		descriptionHtml: string;
+		themeColor: string;
+		themeFont: string;
+		publicUrl: string;
+		links: Record<SocialLinkKey, string>;
+		timezone: string;
+		startDate: number;
+		endDate: number;
+		startTime: string;
+		endTime: string;
+		isMultiDay: boolean;
+		eventDays: Array<{ dayNumber: number; label: string; date: number; startTime: string; endTime: string }>;
+		eventType: string;
+		virtualLink: string;
+		meetingLinkVisibility: string;
+		revealMinutesBefore: number;
+		physicalAddress: string;
+		venueName: string;
+		resolvedLat: number;
+		resolvedLng: number;
+		visibility: string;
+	};
+
+	/** `Date` → epoch ms, tolerating an Invalid Date instead of throwing. */
+	function snapshotTime(value: Date): number {
+		const t = value instanceof Date ? value.getTime() : NaN;
+		return Number.isNaN(t) ? 0 : t;
+	}
+
+	function snapshotDays(days: typeof eventDays): EditSnapshot['eventDays'] {
+		return days.map((d) => ({
+			dayNumber: d.dayNumber,
+			label: d.label,
+			date: snapshotTime(d.date),
+			startTime: d.startTime,
+			endTime: d.endTime
+		}));
+	}
+
+	let editBaseline: EditSnapshot | null = null;
+	let eventHydrated = false;
+	let daysHydrated = false;
+
+	$: editSnapshot = {
+		name,
+		descriptionHtml,
+		themeColor: selectedColor.name,
+		themeFont: selectedFont.id,
+		publicUrl,
+		links: { ...links },
+		timezone,
+		startDate: snapshotTime(startDate),
+		endDate: snapshotTime(endDate),
+		startTime,
+		endTime,
+		isMultiDay,
+		eventDays: snapshotDays(eventDays),
+		eventType,
+		virtualLink,
+		meetingLinkVisibility,
+		revealMinutesBefore,
+		physicalAddress,
+		venueName,
+		resolvedLat,
+		resolvedLng,
+		visibility
+	} satisfies EditSnapshot;
+
+	$: isDirty =
+		editBaseline !== null && JSON.stringify(editSnapshot) !== JSON.stringify(editBaseline);
+
+	/** Fold values the SERVER now holds into the baseline, so they never read as edits. */
+	function acceptServerValues(patch: Partial<EditSnapshot>) {
+		if (editBaseline) editBaseline = { ...editBaseline, ...patch };
+	}
+
+	async function captureBaselineOnceHydrated() {
+		if (editBaseline || !eventHydrated || !daysHydrated) return;
+		// Let the hydration assignments flow into `editSnapshot` first.
+		await tick();
+		if (!editBaseline) editBaseline = { ...editSnapshot };
+	}
 
 	// Rich text editor
 	let editorReady = false;
@@ -258,17 +400,26 @@
 		showDescLinkInput = false;
 	}
 
-	onMount(async () => {
+	/** A transient load failure (403/404 are handled by the event layout). */
+	let loadError = '';
+	let cacheUnsubscribers: Array<() => void> = [];
+
+	onMount(() => {
 		// Which conferencing accounts this organizer has connected, so the
 		// "create one for me" buttons are only enabled when they can work.
 		void loadConnectedProviders();
 
-		// Use cached event data
-		const { event: eventStore, loading: loadingStore } = getEventCache(eventId);
-		
-		const unsubLoading = loadingStore.subscribe(() => {});
+		// Use cached event data. On a cache hit the store calls back
+		// synchronously; the old `const unsub = subscribe(() => unsub())` hit
+		// the temporal dead zone there and threw, which skipped loading the
+		// event's days. The `eventHydrated` guard now keeps a background
+		// refresh from overwriting the form instead.
+		const { event: eventStore, error: errorStore } = getEventCache(eventId);
+		const unsubError = errorStore.subscribe((msg) => {
+			loadError = eventHydrated ? '' : msg;
+		});
 		const unsubEvent = eventStore.subscribe((event) => {
-			if (!event) return;
+			if (!event || eventHydrated) return;
 			rawEvent = event;
 			name = event.title ?? '';
 			descriptionHtml = event.description ?? '';
@@ -336,20 +487,26 @@
 			initEditor(descriptionHtml);
 
 			loading = false;
-			
-			unsubEvent();
-			unsubLoading();
+			eventHydrated = true;
+			loadError = '';
+			// Days are converted with the event's own zone, so they load only
+			// once that zone is known (they used to race the event fetch).
+			void loadEventDays();
 		});
+		cacheUnsubscribers = [unsubEvent, unsubError];
 
 		// If event data was already cached (synchronous), editor is already initialized above.
 		// If not, create an empty editor now so the UI is ready.
 		if (!editorReady) {
 			initEditor(descriptionHtml);
 		}
+	});
 
-		// Load event days if multi-day
+	/** Load the multi-day schedule (also the retry after a failed load). */
+	async function loadEventDays() {
 		try {
 			const days = await getEventDays(eventId);
+			daysLoadError = false;
 			if (days.length > 0) {
 				const activeTz = resolveEventTimeZone();
 				eventDays = days.map((d: any) => ({
@@ -360,11 +517,22 @@
 					endTime: timeLabelInZone(d.endTime, activeTz) || '5:00 PM',
 				}));
 				isMultiDay = days.length > 1;
+				// A retry lands after the baseline exists; this is server data, not an edit.
+				acceptServerValues({ eventDays: snapshotDays(eventDays), isMultiDay });
 			}
-		} catch { /* no days yet */ }
-	});
+		} catch (e) {
+			// P1-10 — this used to pass as "no days yet": the editor showed an
+			// empty schedule, and "Add Day" + save replaced the real one.
+			daysLoadError = true;
+			reportNonFatal('event-edit:days', e, { eventId });
+		} finally {
+			daysHydrated = true;
+			void captureBaselineOnceHydrated();
+		}
+	}
 
 	onDestroy(() => {
+		for (const unsubscribe of cacheUnsubscribers) unsubscribe();
 		$descEditor?.destroy();
 	});
 
@@ -426,6 +594,12 @@
 	async function saveChanges() {
 		saving = true;
 		saveError = '';
+		// P0-5 — exactly what this request sends. Edits typed while it is in
+		// flight are not in it, so they must stay dirty after it succeeds.
+		const sent: EditSnapshot = { ...editSnapshot };
+		// A schedule that failed to load is never replaced: that would
+		// overwrite days nobody on this page has seen.
+		const saveDays = isMultiDay && eventDays.length > 0 && !daysLoadError;
 
 		// Validate required fields
 		if (!name || !name.trim()) {
@@ -478,7 +652,7 @@
 			let finalStartDateTime = buildDateTime(startDate, startTime);
 			let finalEndDateTime = buildDateTime(endDate, endTime);
 
-			if (isMultiDay && eventDays.length > 0) {
+			if (saveDays) {
 				const sortedDays = [...eventDays].sort((a, b) => a.date.getTime() - b.date.getTime());
 				finalStartDateTime = buildDateTime(sortedDays[0].date, sortedDays[0].startTime);
 				finalEndDateTime = buildDateTime(sortedDays[sortedDays.length - 1].date, sortedDays[sortedDays.length - 1].endTime);
@@ -507,7 +681,8 @@
 			} as any);
 
 			// Save multi-day data if applicable
-			if (isMultiDay && eventDays.length > 0) {
+			let daysSaved = true;
+			if (saveDays) {
 				try {
 					const dayPayloads: EventDayPayload[] = eventDays.map((d) => ({
 						dayNumber: d.dayNumber,
@@ -519,13 +694,28 @@
 					}));
 					await bulkReplaceEventDays(eventId, dayPayloads);
 				} catch (e) {
+					daysSaved = false;
 					console.warn('Failed to save event days:', e);
 				}
 			}
 
 			timezone = effectiveTimeZone;
 			initialTimezone = effectiveTimeZone;
-			toast.success('Changes saved successfully.');
+			// P0-5 — the server now holds `sent`. There is no post-save redirect
+			// for the guard to stand down for; re-baselining is what clears it.
+			// Days that were not written (a failed save, or a schedule that
+			// never loaded) keep their old baseline, so they still count as unsaved.
+			const daysPersisted = saveDays ? daysSaved : !daysLoadError;
+			editBaseline = {
+				...sent,
+				timezone: effectiveTimeZone,
+				...(daysPersisted ? {} : { eventDays: editBaseline?.eventDays ?? [] })
+			};
+			if (daysSaved) {
+				toast.success('Changes saved successfully.');
+			} else {
+				toast.warning('Event details saved, but the day-by-day schedule did not. Save again to retry.');
+			}
 			invalidateEventCache(eventId);
 		} catch (e: any) {
 			const msg = cleanErrorMessage(e.message ?? '');
@@ -676,11 +866,20 @@
 	</div>
 
 	{#if loading}
-		<div class="animate-pulse space-y-5">
-			<div class="h-60 rounded-3xl bg-gray-200"></div>
-			<div class="h-12 w-3/4 rounded-2xl bg-gray-200"></div>
-			<div class="h-40 rounded-2xl bg-gray-100"></div>
-		</div>
+		{#if loadError}
+			<!-- P1-10 — a failed load used to leave this skeleton up forever. -->
+			<InlineRetry
+				message="This event couldn't be loaded."
+				detail={loadError}
+				onRetry={() => refreshEventCache(eventId)}
+			/>
+		{:else}
+			<div class="animate-pulse space-y-5">
+				<div class="h-60 rounded-3xl bg-gray-200"></div>
+				<div class="h-12 w-3/4 rounded-2xl bg-gray-200"></div>
+				<div class="h-40 rounded-2xl bg-gray-100"></div>
+			</div>
+		{/if}
 	{:else}
 		<!-- Hero Cover & Event Identity Card -->
 		<div class="mb-6 overflow-visible rounded-3xl border border-gray-200/80 bg-white shadow-[0_8px_30px_-14px_rgba(23,22,30,0.1)]">
@@ -994,6 +1193,13 @@
 					</div>
 				</div>
 			</div>
+			{:else if daysLoadError}
+			<!-- An empty, editable list here would invite "Add Day" + save over the real schedule. -->
+			<InlineRetry
+				message="This event's day-by-day schedule couldn't be loaded."
+				detail="Other changes still save. The schedule stays as it is until it loads."
+				onRetry={loadEventDays}
+			/>
 			{:else}
 			<div class="space-y-3">
 				{#each eventDays as day, i}
@@ -1129,7 +1335,13 @@
 							{provisioning === option.provider ? 'Creating…' : option.label}
 						</button>
 					{/each}
-					{#if connectedProviders.length === 0}
+					{#if providersError}
+						<InlineRetry
+							compact
+							message="Couldn't check your connected accounts."
+							onRetry={loadConnectedProviders}
+						/>
+					{:else if connectedProviders.length === 0}
 						<a href="/settings" class="text-xs font-semibold text-[#513BE2] hover:underline">
 							Connect an account
 						</a>
@@ -1664,6 +1876,37 @@
 		</div>
 	{/if}
 </div>
+
+<!-- P1-6 — replaces the browser's native confirm dialog; the new link is saved server-side immediately. -->
+<ConfirmModal
+	open={replaceMeetingTarget !== null}
+	title="Replace the meeting link?"
+	message={`This event already has a meeting link. Rondwell will create a new ${replaceMeetingTarget?.label ?? ''} meeting and save it to the event straight away.`}
+	detail="Anyone who already has the old link will arrive at an empty room."
+	confirmLabel={replaceMeetingTarget ? `Replace with ${replaceMeetingTarget.label}` : 'Replace link'}
+	cancelLabel="Keep current link"
+	tone="warning"
+	busy={provisioning !== null}
+	errorMessage={replaceMeetingError}
+	onConfirm={confirmReplaceMeeting}
+	onCancel={cancelReplaceMeeting}
+/>
+
+<!--
+	P0-5 — in-app "leave without saving?" for SvelteKit navigation (Back to
+	Event, Cancel, sidebar, browser back) plus the browser's own prompt on
+	reload / tab close. It follows Rondwell's chrome, not the event palette
+	being edited.
+-->
+<UnsavedChangesGuard
+	dirty={isDirty}
+	enabled={!loading}
+	themeColor={DEFAULT_THEME}
+	title="Leave without saving?"
+	message="You have unsaved changes to this event. If you leave now, they will be lost."
+	stayLabel="Keep editing"
+	leaveLabel="Discard changes"
+/>
 
 <style>
 	:global(.desc-editor .ProseMirror) {

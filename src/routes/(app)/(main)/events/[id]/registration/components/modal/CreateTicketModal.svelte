@@ -1,7 +1,10 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { createTicketType, getEventDays, updateTicketType } from '$lib/services/event.services';
 	import { toast } from '$lib/stores/toast.store';
 	import { clickOutside } from '$lib/utils/constant';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import PlaceholderExtension from '@tiptap/extension-placeholder';
 	import StarterKit from '@tiptap/starter-kit';
@@ -31,7 +34,6 @@
 	export let waitlistEnabled: boolean = false;
 	export let existingTickets: any[] = [];
 	export let isMultiDay: boolean = false;
-	export let eventStartDate: Date | null = null;
 	export let eventEndDate: Date | null = null;
 
 	// Form state
@@ -53,6 +55,8 @@
 	let errorMsg = '';
 	let allowedEventDayIds: string[] = [];
 	let eventDays: any[] = [];
+	let eventDaysError = false;
+	let eventDaysLoading = false;
 	let showDayAccessDropdown = false;
 	// FE-P2-11-B (NEW-4.3): Early-bird editor.
 	let isEarlyBird = false;
@@ -88,11 +92,27 @@
 		});
 	}
 
+	/**
+	 * Day access only renders once the event's days are known. A failed fetch
+	 * used to hide the section with no trace, so a multi-day ticket could not be
+	 * restricted and nobody knew why; it now shows a retry in its place.
+	 */
+	async function loadEventDays() {
+		eventDaysLoading = true;
+		eventDaysError = false;
+		try {
+			eventDays = await getEventDays(eventId);
+		} catch (e) {
+			reportNonFatal('create-ticket:event-days', e, { eventId });
+			eventDaysError = true;
+		} finally {
+			eventDaysLoading = false;
+		}
+	}
+
 	onMount(() => {
 		initEditor('');
-		if (isMultiDay) {
-			getEventDays(eventId).then((days) => { eventDays = days; }).catch(() => {});
-		}
+		if (isMultiDay) loadEventDays();
 	});
 
 	onDestroy(() => {
@@ -306,41 +326,79 @@
 	}
 
 	$: canSubmit = name.trim() && salesStartDate && salesEndDate && !saving;
+
+	function close() {
+		if (!saving) open = false;
+	}
+
+	/**
+	 * Escape folds an open date/time picker before it closes the whole form;
+	 * marking the event handled tells use:modal to leave the dialog open.
+	 */
+	function handleDialogKeydown(e: KeyboardEvent) {
+		if (e.key !== 'Escape') return;
+		const pickerOpen =
+			openSalesStartDatePicker ||
+			openSalesEndDatePicker ||
+			openSalesStartTimePicker ||
+			openSalesEndTimePicker ||
+			openEarlyBirdDatePicker ||
+			openEarlyBirdTimePicker;
+		if (!pickerOpen) return;
+		e.preventDefault();
+		openSalesStartDatePicker = false;
+		openSalesEndDatePicker = false;
+		openSalesStartTimePicker = false;
+		openSalesEndTimePicker = false;
+		openEarlyBirdDatePicker = false;
+		openEarlyBirdTimePicker = false;
+	}
 </script>
 
 {#if open}
 	<div
+		use:modal={{ onClose: close, closeOnEscape: !saving, disabled: saving, initialFocus: '#create-ticket-name' }}
+		on:keydown={handleDialogKeydown}
 		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3 backdrop-blur-sm"
-		on:click={() => (open = false)}
-		on:keydown={(e) => { if (e.key === 'Escape') open = false; }}
 		role="dialog"
 		aria-modal="true"
+		aria-labelledby="create-ticket-title"
+		tabindex="-1"
 	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={saving}
+			on:click={close}
+		></button>
 		<div
-			class="flex h-full max-h-[85vh] w-full max-w-2xl flex-col rounded-lg bg-white shadow-lg"
-			on:click|stopPropagation
-			on:keydown|stopPropagation
-			role="document"
+			class="relative z-10 flex h-full max-h-[85vh] w-full max-w-2xl flex-col rounded-lg bg-white shadow-lg"
 		>
 			<!-- Header -->
 			<div class="flex items-center justify-between border-b border-gray-200 px-5 py-3">
 				<div class="flex items-center gap-3">
 					<div class="flex h-10 w-10 items-center justify-center rounded-lg bg-[#EFF0F0]">
-						<svg width="24" height="24" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+						<svg width="24" height="24" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 							<path opacity="0.4" d="M34.2712 21.6511C34.9125 21.6511 35.4222 21.1249 35.4222 20.4672V19.0203C35.4222 12.5583 33.449 10.6016 27.0035 10.6016H16.6445V14.5972C17.2858 14.5972 17.812 15.1233 17.812 15.7646V20.1713C17.812 20.8125 17.2858 21.3387 16.6445 21.3387V25.4658C17.2858 25.4658 17.812 25.992 17.812 26.6333V31.0399C17.812 31.6812 17.2858 32.2074 16.6445 32.2074V36.1701H27.0035C33.449 36.1701 35.4222 34.1969 35.4222 27.7514C35.4222 27.1101 34.9125 26.5839 34.2712 26.5839C32.89 26.5839 31.7883 25.4823 31.7883 24.1175C31.7883 22.7528 32.89 21.6511 34.2712 21.6511Z" fill="#737577"/>
 							<path d="M15.4785 15.7716V20.1783C15.4785 20.8195 16.0047 21.3457 16.6459 21.3457V25.4728C16.0047 25.4728 15.4785 25.999 15.4785 26.6403V31.0469C15.4785 31.6882 16.0047 32.2144 16.6459 32.2144V36.1771H12.4695C6.02391 36.1771 4.05078 34.2039 4.05078 27.7584V27.0513C4.05078 26.3936 4.56051 25.8839 5.20178 25.8839C6.58297 25.8839 7.68463 24.7658 7.68463 23.401C7.68463 22.0363 6.58297 20.9182 5.20178 20.9182C4.56051 20.9182 4.05078 20.4085 4.05078 19.7507V19.0437C4.05078 12.5817 6.02391 10.625 12.4695 10.625H16.6295V14.6206C16.0047 14.6206 15.4785 15.1468 15.4785 15.7716Z" fill="#737577"/>
 						</svg>
 					</div>
 					<div>
-						<h2 class="font-semibold text-gray-800">{modalTitle}</h2>
+						<h2 id="create-ticket-title" class="font-semibold text-gray-800">{modalTitle}</h2>
 						<p class="text-xs text-[#A5A6A6]">
 							{isEditing ? 'Existing ticket holders won\'t be affected' : `Create a ticket for ${eventTitle}`}
 						</p>
 					</div>
 				</div>
 				<button
-					class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[#EBECED] text-xl leading-none text-gray-700"
-					on:click={() => (open = false)}
+					type="button"
+					aria-label="Close"
+					disabled={saving}
+					class="relative flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[#EBECED] text-xl leading-none text-gray-700 after:absolute after:-inset-1.5"
+					on:click={close}
 				>
 					<Icon icon="mdi:close" class="text-lg font-bold" />
 				</button>
@@ -354,8 +412,9 @@
 
 				<!-- Ticket Name -->
 				<div class="mb-4">
-					<label class="mb-1.5 block text-xs font-medium text-[#666769]">Ticket Name</label>
+					<label for="create-ticket-name" class="mb-1.5 block text-xs font-medium text-[#666769]">Ticket Name</label>
 					<input
+						id="create-ticket-name"
 						type="text"
 						bind:value={name}
 						placeholder="e.g. Friends & Family, VIP Pass"
@@ -366,7 +425,8 @@
 				<!-- Description -->
 				{#if !showDescription}
 					<button
-						class="mb-4 flex items-center text-sm text-gray-500 hover:text-gray-700"
+						type="button"
+						class="mb-4 flex min-h-[44px] items-center text-sm text-gray-500 hover:text-gray-700"
 						on:click={() => (showDescription = true)}
 					>
 						<Icon icon="mdi:plus" class="mr-1 h-4 w-4" />
@@ -375,12 +435,21 @@
 				{:else}
 					<div class="mb-4">
 						<div class="mb-1.5 flex items-center justify-between">
-							<label class="text-xs font-medium text-[#666769]">Description</label>
-							<button class="text-gray-400 hover:text-gray-600" on:click={() => { showDescription = false; description = ''; $descEditor?.commands.clearContent(); }}>
+							<span id="create-ticket-description" class="text-xs font-medium text-[#666769]">Description</span>
+							<button
+								type="button"
+								aria-label="Remove description"
+								class="relative text-gray-400 hover:text-gray-600 after:absolute after:-inset-3"
+								on:click={() => { showDescription = false; description = ''; $descEditor?.commands.clearContent(); }}
+							>
 								<Icon icon="mdi:close" class="h-4 w-4" />
 							</button>
 						</div>
-						<div class="ticket-editor overflow-hidden rounded-md border border-gray-200">
+						<div
+							role="group"
+							aria-labelledby="create-ticket-description"
+							class="ticket-editor overflow-hidden rounded-md border border-gray-200"
+						>
 							<!-- Toolbar -->
 							<div class="flex flex-wrap items-center gap-0.5 border-b border-gray-100 bg-[#F8F9FA] px-2 py-1">
 								{#if $descEditor}
@@ -391,21 +460,21 @@
 										on:click={() => $descEditor.chain().focus().toggleItalic().run()}
 										class="rounded px-2 py-1 text-sm italic hover:bg-gray-200 {$descEditor.isActive('italic') ? 'bg-gray-800 text-white' : 'text-gray-700'}">I</button>
 									<div class="mx-1 h-4 w-px bg-gray-300"></div>
-									<button type="button" title="Bullet list"
+									<button type="button" title="Bullet list" aria-label="Bullet list"
 										on:click={() => $descEditor.chain().focus().toggleBulletList().run()}
 										class="rounded px-2 py-1 text-xs hover:bg-gray-200 {$descEditor.isActive('bulletList') ? 'bg-gray-800 text-white' : 'text-gray-700'}">
 										<Icon icon="mdi:format-list-bulleted" class="text-base" />
 									</button>
-									<button type="button" title="Ordered list"
+									<button type="button" title="Ordered list" aria-label="Ordered list"
 										on:click={() => $descEditor.chain().focus().toggleOrderedList().run()}
 										class="rounded px-2 py-1 text-xs hover:bg-gray-200 {$descEditor.isActive('orderedList') ? 'bg-gray-800 text-white' : 'text-gray-700'}">
 										<Icon icon="mdi:format-list-numbered" class="text-base" />
 									</button>
 									<div class="mx-1 h-4 w-px bg-gray-300"></div>
-									<button type="button" title="Undo"
+									<button type="button" title="Undo" aria-label="Undo"
 										on:click={() => $descEditor.chain().focus().undo().run()}
 										class="rounded px-2 py-1 text-sm text-gray-700 hover:bg-gray-200">↩</button>
-									<button type="button" title="Redo"
+									<button type="button" title="Redo" aria-label="Redo"
 										on:click={() => $descEditor.chain().focus().redo().run()}
 										class="rounded px-2 py-1 text-sm text-gray-700 hover:bg-gray-200">↪</button>
 								{/if}
@@ -426,8 +495,11 @@
 							<p class="text-xs text-gray-400">Toggle off to set a price for this ticket</p>
 						</div>
 						<button
-							aria-label="toggle free"
-							class="relative h-6 w-10 rounded-full transition-colors duration-300"
+							type="button"
+							role="switch"
+							aria-checked={isFree}
+							aria-label="Free ticket"
+							class="relative h-6 w-10 rounded-full transition-colors duration-300 after:absolute after:-inset-2.5"
 							class:bg-gray-300={!isFree}
 							class:bg-gray-800={isFree}
 							on:click={() => (isFree = !isFree)}
@@ -442,8 +514,9 @@
 					{#if !isFree}
 						<div class="mt-3 flex gap-3">
 							<div class="w-1/3">
-								<label class="mb-1 block text-xs font-medium text-[#666769]">Currency</label>
+								<label for="create-ticket-currency" class="mb-1 block text-xs font-medium text-[#666769]">Currency</label>
 								<select
+									id="create-ticket-currency"
 									bind:value={currency}
 									class="h-[40px] w-full rounded-md border border-gray-200 bg-white px-2 text-sm focus:outline-none"
 								>
@@ -453,8 +526,9 @@
 								</select>
 							</div>
 							<div class="flex-1">
-								<label class="mb-1 block text-xs font-medium text-[#666769]">Price</label>
+								<label for="create-ticket-price" class="mb-1 block text-xs font-medium text-[#666769]">Price</label>
 								<input
+									id="create-ticket-price"
 									type="number"
 									min="0"
 									step="0.01"
@@ -476,8 +550,10 @@
 								</div>
 								<button
 									type="button"
-									aria-label="Toggle early-bird"
-									class="relative h-6 w-10 rounded-full transition-colors duration-300"
+									role="switch"
+									aria-checked={isEarlyBird}
+									aria-label="Early-bird discount"
+									class="relative h-6 w-10 rounded-full transition-colors duration-300 after:absolute after:-inset-2.5"
 									class:bg-gray-300={!isEarlyBird}
 									class:bg-pink-600={isEarlyBird}
 									on:click={() => (isEarlyBird = !isEarlyBird)}
@@ -490,10 +566,11 @@
 							</div>
 							{#if isEarlyBird}
 								<div class="mt-3">
-									<label class="mb-1 block text-xs font-medium text-[#666769]">
+									<label for="create-ticket-early-bird-pct" class="mb-1 block text-xs font-medium text-[#666769]">
 										Discount percentage (1–100)
 									</label>
 									<input
+										id="create-ticket-early-bird-pct"
 										type="number"
 										min="1"
 										max="100"
@@ -503,10 +580,10 @@
 									/>
 								</div>
 								<div class="mt-3">
-									<label class="mb-1 block text-xs font-medium text-[#666769]">
+									<span id="create-ticket-early-bird-ends" class="mb-1 block text-xs font-medium text-[#666769]">
 										Early-bird ends
-									</label>
-									<div class="flex gap-2">
+									</span>
+									<div class="flex gap-2" role="group" aria-labelledby="create-ticket-early-bird-ends">
 										<div class="relative flex-1" use:clickOutside={() => (openEarlyBirdDatePicker = false)}>
 											<button type="button"
 												on:click={() => (openEarlyBirdDatePicker = !openEarlyBirdDatePicker)}
@@ -537,17 +614,23 @@
 
 				<!-- Tags (available for all ticket types) -->
 				<div class="mb-4">
-					<label class="mb-1.5 block text-xs font-medium text-[#666769]">Tags (optional)</label>
+					<label for="create-ticket-tag" class="mb-1.5 block text-xs font-medium text-[#666769]">Tags (optional)</label>
 					<div class="flex flex-wrap items-center gap-2 rounded-md border border-gray-200 bg-[#F8F8F9] px-3 py-2">
 						{#each tags as tag}
 							<span class="flex items-center gap-1 rounded-full bg-[#F8EFDD] px-2 py-0.5 text-xs font-medium text-[#D69814]">
 								{tag}
-								<button on:click={() => removeTag(tag)} class="text-[#D69814] hover:text-red-500">
+								<button
+									type="button"
+									aria-label="Remove tag {tag}"
+									on:click={() => removeTag(tag)}
+									class="text-[#D69814] hover:text-red-500"
+								>
 									<Icon icon="mdi:close" class="h-3 w-3" />
 								</button>
 							</span>
 						{/each}
 						<input
+							id="create-ticket-tag"
 							type="text"
 							bind:value={newTag}
 							on:keydown={handleTagKeydown}
@@ -565,8 +648,11 @@
 						<p class="text-xs text-gray-400">Organizer must approve attendees before they become "Attending"</p>
 					</div>
 					<button
-						aria-label="toggle approval"
-						class="relative h-6 w-10 rounded-full transition-colors duration-300"
+						type="button"
+						role="switch"
+						aria-checked={requiresApproval}
+						aria-label="Require approval"
+						class="relative h-6 w-10 rounded-full transition-colors duration-300 after:absolute after:-inset-2.5"
 						class:bg-gray-300={!requiresApproval}
 						class:bg-gray-800={requiresApproval}
 						on:click={() => (requiresApproval = !requiresApproval)}
@@ -579,7 +665,15 @@
 				</div>
 
 				<!-- Day Access (Multi-Day Events Only) -->
-				{#if isMultiDay && eventDays.length > 0}
+				{#if isMultiDay && eventDaysError}
+					<InlineRetry
+						class="mb-4"
+						message="Day access options couldn't load"
+						detail="Until they do, this ticket keeps its current day access (all days for a new ticket)."
+						retrying={eventDaysLoading}
+						onRetry={loadEventDays}
+					/>
+				{:else if isMultiDay && eventDays.length > 0}
 				<div class="mb-4 rounded-lg border border-gray-200 bg-white p-4">
 					<div class="flex items-center justify-between">
 						<div>
@@ -590,6 +684,7 @@
 						</div>
 						<button
 							type="button"
+							aria-expanded={showDayAccessDropdown}
 							class="rounded-md border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
 							on:click={() => (showDayAccessDropdown = !showDayAccessDropdown)}
 						>
@@ -600,6 +695,7 @@
 					<div class="mt-3 space-y-2">
 						<button
 							type="button"
+							aria-pressed={allowedEventDayIds.length === 0}
 							class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-gray-50 {allowedEventDayIds.length === 0 ? 'bg-gray-100 font-medium' : ''}"
 							on:click={() => { allowedEventDayIds = []; }}
 						>
@@ -611,6 +707,7 @@
 						{@const isSelected = allowedEventDayIds.includes(dayId)}
 						<button
 							type="button"
+							aria-pressed={isSelected}
 							class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-gray-50 {isSelected ? 'bg-gray-100' : ''}"
 							on:click={() => {
 								if (isSelected) {
@@ -631,8 +728,8 @@
 
 				<!-- Sales Start Date -->
 				<div class="mb-4">
-					<label class="mb-1.5 block text-xs font-medium text-[#666769]">Sales Start</label>
-					<div class="flex gap-2">
+					<span id="create-ticket-sales-start" class="mb-1.5 block text-xs font-medium text-[#666769]">Sales Start</span>
+					<div class="flex gap-2" role="group" aria-labelledby="create-ticket-sales-start">
 						<div class="relative flex-1" use:clickOutside={() => (openSalesStartDatePicker = false)}>
 							<button type="button"
 								on:click={() => (openSalesStartDatePicker = !openSalesStartDatePicker)}
@@ -656,8 +753,8 @@
 
 				<!-- Sales End Date -->
 				<div class="mb-4">
-					<label class="mb-1.5 block text-xs font-medium text-[#666769]">Sales End</label>
-					<div class="flex gap-2">
+					<span id="create-ticket-sales-end" class="mb-1.5 block text-xs font-medium text-[#666769]">Sales End</span>
+					<div class="flex gap-2" role="group" aria-labelledby="create-ticket-sales-end">
 						<div class="relative flex-1" use:clickOutside={() => (openSalesEndDatePicker = false)}>
 							<button type="button"
 								on:click={() => (openSalesEndDatePicker = !openSalesEndDatePicker)}
@@ -681,8 +778,9 @@
 
 				<!-- Total Tickets -->
 				<div class="mb-4">
-					<label class="mb-1.5 block text-xs font-medium text-[#666769]">Total Tickets (optional)</label>
+					<label for="create-ticket-total" class="mb-1.5 block text-xs font-medium text-[#666769]">Total Tickets (optional)</label>
 					<input
+						id="create-ticket-total"
 						type="number"
 						min="1"
 						bind:value={totalTickets}
@@ -709,12 +807,15 @@
 				</span>
 				<div class="flex items-center gap-2">
 					<button
-						on:click={() => (open = false)}
-						class="flex items-center gap-1 rounded-md border bg-gray-100 px-4 py-2 text-sm text-[#626365]"
+						type="button"
+						on:click={close}
+						disabled={saving}
+						class="flex items-center gap-1 rounded-md border bg-gray-100 px-4 py-2 text-sm text-[#626365] disabled:opacity-50"
 					>
 						Cancel
 					</button>
 					<button
+						type="button"
 						on:click={handleSubmit}
 						disabled={!canSubmit}
 						class="flex items-center gap-2 rounded-md px-6 py-2 text-sm font-medium text-white {canSubmit ? 'bg-gray-800' : 'cursor-not-allowed bg-[#969798]'}"

@@ -41,6 +41,7 @@
 		type IntegrationPlatform
 	} from '$lib/services/integration.services';
 	import { toast } from '$lib/stores/toast.store';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
 
 	interface ProviderMeta {
 		id: IntegrationPlatform;
@@ -79,6 +80,34 @@
 	let loading = true;
 	let loadError = '';
 	let busy: string | null = null;
+
+	/**
+	 * Disconnect is confirmed in-app. What the server does differs by provider:
+	 * Google and Zoom tokens are revoked at the provider, Microsoft has no
+	 * revocation endpoint, and in every case the stored link is deleted while
+	 * calendar entries and meeting links already created are left in place.
+	 */
+	let disconnectTarget: { provider: ProviderMeta; entry: IntegrationEntry } | null = null;
+	let disconnecting = false;
+	let disconnectError = '';
+
+	const DISCONNECT_COPY: Record<IntegrationPlatform, { message: string; detail: string }> = {
+		GOOGLE: {
+			message:
+				'Rondwell stops adding your events to Google Calendar, deletes its stored access and asks Google to revoke it.',
+			detail: 'Calendar entries and meeting links that were already created stay as they are.'
+		},
+		OUTLOOK: {
+			message: 'Rondwell stops adding your events to your Outlook calendar and deletes its stored access.',
+			detail:
+				"Microsoft doesn't let apps revoke their own access, so also remove Rondwell under App permissions in your Microsoft account. Existing calendar entries and meeting links stay as they are."
+		},
+		ZOOM: {
+			message:
+				'Rondwell can no longer create Zoom meetings for you. It deletes its stored access and asks Zoom to revoke it.',
+			detail: 'Meeting links already added to your events stay as they are.'
+		}
+	};
 
 	onMount(async () => {
 		readCallbackResult();
@@ -149,22 +178,33 @@
 		}
 	}
 
-	async function handleDisconnect(provider: ProviderMeta, entry: IntegrationEntry) {
-		if (
-			!confirm(
-				`Disconnect ${provider.label}? Rondwell will stop adding events to this calendar.`
-			)
-		) {
-			return;
-		}
-		busy = provider.id;
+	function handleDisconnect(provider: ProviderMeta, entry: IntegrationEntry) {
+		disconnectError = '';
+		disconnectTarget = { provider, entry };
+	}
+
+	function cancelDisconnect() {
+		if (disconnecting) return;
+		disconnectTarget = null;
+		disconnectError = '';
+	}
+
+	async function confirmDisconnect() {
+		const target = disconnectTarget;
+		if (!target || disconnecting) return;
+		disconnecting = true;
+		busy = target.provider.id;
+		disconnectError = '';
 		try {
-			await disconnectIntegration(entry.id);
-			toast.success(`${provider.label} disconnected.`);
+			await disconnectIntegration(target.entry.id);
+			toast.success(`${target.provider.label} disconnected.`);
+			disconnectTarget = null;
 			await refresh();
 		} catch (e: any) {
-			toast.error(e?.message ?? 'Could not disconnect that account');
+			// Stay open with the reason so the user can retry.
+			disconnectError = e?.message ?? 'Could not disconnect that account';
 		} finally {
+			disconnecting = false;
 			busy = null;
 		}
 	}
@@ -319,10 +359,25 @@
 					<li>Never posts, never emails on your behalf, and never shares your calendar.</li>
 				</ul>
 				<p class="mt-2">
-					You can disconnect at any time here, which revokes Rondwell's access at the
-					provider too.
+					You can disconnect at any time here. For Google and Zoom that also revokes
+					Rondwell's access at the provider; for Microsoft, remove Rondwell under App
+					permissions in your Microsoft account.
 				</p>
 			</div>
 		</div>
 	</div>
 </section>
+
+<ConfirmModal
+	open={disconnectTarget !== null}
+	title={disconnectTarget ? `Disconnect ${disconnectTarget.provider.label}?` : 'Disconnect account?'}
+	message={disconnectTarget ? DISCONNECT_COPY[disconnectTarget.provider.id].message : ''}
+	detail={disconnectTarget ? DISCONNECT_COPY[disconnectTarget.provider.id].detail : ''}
+	confirmLabel={disconnecting ? 'Disconnecting…' : 'Disconnect'}
+	cancelLabel="Stay connected"
+	tone="warning"
+	busy={disconnecting}
+	errorMessage={disconnectError || null}
+	onConfirm={confirmDisconnect}
+	onCancel={cancelDisconnect}
+/>

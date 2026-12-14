@@ -549,6 +549,8 @@
 					<button
 						type="button"
 						class="flex h-full w-full items-center justify-between gap-2.5 rounded-2xl border border-white/90 bg-[#FDFDFD] p-2.5 text-left text-xs font-semibold text-[#17161E] shadow-xs transition hover:border-amber-200 hover:bg-white active:scale-[0.98] sm:text-sm"
+						aria-haspopup="dialog"
+						aria-expanded={openShowAttendeeList}
 						on:click={() => {
 							openShowAttendeeList = !openShowAttendeeList;
 						}}

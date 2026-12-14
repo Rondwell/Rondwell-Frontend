@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { isAuthenticated } from '$lib/stores/auth.store';
 	import { usageStore, loadUsage } from '$lib/stores/usage.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	export let open = false;
 	export let maxAttendees: number | null = null;
@@ -26,7 +29,9 @@
 	let guestInput: number | null = null;
 	let budgetInput: number | null = null;
 
-	onMount(() => { loadUsage().catch(() => {}); });
+	onMount(() => {
+		loadUsage().catch((e) => reportNonFatal('create-event:plan-usage', e));
+	});
 
 	// The per-event ATTENDEE cap from the organizer's plan. -1 / 999999 =
 	// unlimited. This mirrors the backend guard (`checkMaxAttendeesAgainstPlan`)
@@ -36,6 +41,12 @@
 	$: attendeeCap = $usageStore.limits?.maxParticipantsPerEvent ?? -1;
 	$: unlimited = attendeeCap < 0 || attendeeCap >= 999999;
 	$: overCap = !unlimited && Number(capacityInput) > attendeeCap;
+	// Every plan defines this key, so a signed-in organizer without it means the
+	// limits request failed — which must not read as "unlimited".
+	$: limitsUnknown =
+		$isAuthenticated &&
+		$usageStore.loaded &&
+		!('maxParticipantsPerEvent' in ($usageStore.limits ?? {}));
 
 	function toggleWaitlist() {
 		overCapacityWaitlist = !overCapacityWaitlist;
@@ -105,8 +116,9 @@
 			</p>
 
 			<!-- Capacity Input -->
-			<label for="capacity" class="mb-1 block text-sm font-medium text-gray-700">Capacity</label>
+			<label for="capacity-limit" class="mb-1 block text-sm font-medium text-gray-700">Capacity</label>
 			<input
+				id="capacity-limit"
 				type="number"
 				min="1"
 				max={unlimited ? undefined : attendeeCap}
@@ -115,7 +127,14 @@
 			/>
 
 			<!-- Plan attendee-cap hint / warning -->
-			{#if !unlimited}
+			{#if limitsUnknown}
+				<InlineRetry
+					compact
+					class="mt-2"
+					message="Couldn't check your plan's attendee limit."
+					onRetry={() => loadUsage(true)}
+				/>
+			{:else if !unlimited}
 				{#if overCap}
 					<p class="mt-2 text-xs text-red-600">
 						Your {tier} plan allows up to <strong>{attendeeCap}</strong> attendees per event.
@@ -131,11 +150,14 @@
 
 			<!-- Toggle -->
 			<div class="mt-4 flex items-center justify-between">
-				<label for="" class="text-sm font-medium text-gray-700">Over-Capacity Waitlist</label>
+				<span id="capacity-waitlist-label" class="text-sm font-medium text-gray-700">Over-Capacity Waitlist</span>
 
 				<!-- Custom Toggle Switch -->
 				<button
-					aria-label="toggle"
+					type="button"
+					role="switch"
+					aria-checked={overCapacityWaitlist}
+					aria-labelledby="capacity-waitlist-label"
 					class="relative h-6 w-10 rounded-full transition-colors duration-300"
 					class:bg-gray-300={!overCapacityWaitlist}
 					class:bg-gray-800={overCapacityWaitlist}
@@ -187,6 +209,7 @@
 			<!-- Buttons -->
 			<div class="mt-6 flex justify-between gap-4">
 				<button
+					type="button"
 					class="w-full rounded-lg bg-gray-900 py-2.5 font-medium text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-50"
 					disabled={overCap}
 					on:click={setLimit}
@@ -194,6 +217,7 @@
 					Set Limit
 				</button>
 				<button
+					type="button"
 					class="w-full rounded-lg bg-[#F0F0F0] py-2.5 font-medium text-[#636466] transition"
 					on:click={removeLimit}
 				>

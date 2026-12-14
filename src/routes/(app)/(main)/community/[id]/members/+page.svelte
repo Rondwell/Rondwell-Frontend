@@ -1,5 +1,6 @@
 <script lang="ts">
 	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { ConfirmModal } from '$lib/components/community';
 	import {
 		createCommunityInvites,
@@ -10,6 +11,7 @@
 		type StandaloneCommunityMember
 	} from '$lib/services/community.services';
 	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { getContext, onMount } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -32,6 +34,8 @@
 	let members: StandaloneCommunityMember[] = [];
 	let pendingMembers: StandaloneCommunityMember[] = [];
 	let bannedMembers: StandaloneCommunityMember[] = [];
+	// Per-list failure flags: a failed list must not read as "no members" / "(0)".
+	let failed = { ACTIVE: false, PENDING: false, BANNED: false };
 	let activeFilter: 'ACTIVE' | 'PENDING' | 'BANNED' = 'ACTIVE';
 	let searchQuery = '';
 	let busyMemberId = '';
@@ -53,21 +57,30 @@
 
 	async function loadMembers() {
 		if (!community?._id) return;
+		const communityId = community._id;
 		loading = true;
-		try {
-			const [activeRes, pendingRes, bannedRes] = await Promise.all([
-				listCommunityMembers(community._id, 'ACTIVE'),
-				isModeratorPlus ? listCommunityMembers(community._id, 'PENDING').catch(() => []) : Promise.resolve([]),
-				isModeratorPlus ? listCommunityMembers(community._id, 'BANNED').catch(() => []) : Promise.resolve([])
-			]);
-			members = activeRes ?? [];
-			pendingMembers = pendingRes ?? [];
-			bannedMembers = bannedRes ?? [];
-		} catch (e: any) {
-			toast.error(e?.message || 'Failed to load community members');
-		} finally {
-			loading = false;
-		}
+		const nextFailed = { ACTIVE: false, PENDING: false, BANNED: false };
+		const fetchList = (status: 'ACTIVE' | 'PENDING' | 'BANNED') =>
+			listCommunityMembers(communityId, status).catch((e): StandaloneCommunityMember[] => {
+				reportNonFatal(`community-members:${status.toLowerCase()}`, e, { communityId });
+				nextFailed[status] = true;
+				return [];
+			});
+		const [activeRes, pendingRes, bannedRes] = await Promise.all([
+			fetchList('ACTIVE'),
+			isModeratorPlus ? fetchList('PENDING') : Promise.resolve([]),
+			isModeratorPlus ? fetchList('BANNED') : Promise.resolve([])
+		]);
+		members = activeRes ?? [];
+		pendingMembers = pendingRes ?? [];
+		bannedMembers = bannedRes ?? [];
+		failed = nextFailed;
+		loading = false;
+	}
+
+	/** Tab badge: "—" when that list failed, never a misleading 0. */
+	function countLabel(list: StandaloneCommunityMember[], didFail: boolean): string {
+		return didFail ? '—' : String(list.length);
 	}
 
 	onMount(loadMembers);
@@ -252,7 +265,7 @@
 						? 'bg-[#17161E] text-white'
 						: 'border border-black/10 bg-white text-[#4B4958] hover:bg-black/5'}"
 				>
-					Active ({members.length})
+					Active ({countLabel(members, failed.ACTIVE)})
 				</button>
 				{#if isModeratorPlus}
 					<button
@@ -262,7 +275,7 @@
 							? 'bg-[#513BE2] text-white'
 							: 'border border-black/10 bg-white text-[#4B4958] hover:bg-black/5'}"
 					>
-						Pending Approval ({pendingMembers.length})
+						Pending Approval ({countLabel(pendingMembers, failed.PENDING)})
 					</button>
 					<button
 						type="button"
@@ -271,7 +284,7 @@
 							? 'bg-red-600 text-white'
 							: 'border border-black/10 bg-white text-[#4B4958] hover:bg-black/5'}"
 					>
-						Banned ({bannedMembers.length})
+						Banned ({countLabel(bannedMembers, failed.BANNED)})
 					</button>
 				{/if}
 			</div>
@@ -294,6 +307,17 @@
 					{#each [1, 2, 3, 4] as _}
 						<div class="h-14 animate-pulse rounded-xl bg-[#F4F5F6]"></div>
 					{/each}
+				</div>
+			{:else if failed[activeFilter]}
+				<div class="p-4 sm:p-5">
+					<InlineRetry
+						message={activeFilter === 'PENDING'
+							? "Couldn't load pending join requests."
+							: activeFilter === 'BANNED'
+								? "Couldn't load banned members."
+								: "Couldn't load members."}
+						onRetry={loadMembers}
+					/>
 				</div>
 			{:else if displayedMembers.length === 0}
 				<div class="p-10 text-center">

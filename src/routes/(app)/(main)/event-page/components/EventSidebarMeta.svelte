@@ -3,6 +3,7 @@
 	import type { PublicEventFeatures } from '$lib/services/event.services';
 	import type { Color } from '$lib/utils/colors';
 	import { stripTagsForPreview } from '$lib/utils/textPreview';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import OrganiserList from './OrganiserList.svelte';
 	import PromoterCard from './PromoterCard.svelte';
 
@@ -10,6 +11,9 @@
 	export let eventId: string;
 	export let collectionInfo: any = null;
 	export let linkedCommunities: StandaloneCommunity[] = [];
+	/** P1-10 — the community-links lookup failed; show Retry instead of nothing. */
+	export let linkedCommunitiesError = false;
+	export let onRetryLinkedCommunities: (() => void | Promise<unknown>) | null = null;
 	export let features: PublicEventFeatures | null = null;
 	export let organizerProfile: any = null;
 	export let organizers: any[] = [];
@@ -77,7 +81,16 @@
 	</div>
 {/if}
 
-{#if linkedCommunities.length > 0}
+{#if linkedCommunitiesError}
+	<div class="mt-3">
+		<InlineRetry
+			compact
+			message="Linked communities unavailable."
+			onRetry={onRetryLinkedCommunities ?? undefined}
+			{themeColor}
+		/>
+	</div>
+{:else if linkedCommunities.length > 0}
 	<div class="mt-3 space-y-2">
 		{#each linkedCommunities as comm (comm._id)}
 			<a

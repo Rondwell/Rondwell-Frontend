@@ -7,6 +7,11 @@
 		getAdminEventGroups
 	} from '$lib/services/admin.services';
 	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { clickOutside } from '$lib/utils/constant';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
+	import { toast } from '$lib/stores/toast.store';
 	import { onMount } from 'svelte';
 
 	$: canManageStatus = hasAdminPermission($adminRbac, 'events.manage_status');
@@ -18,6 +23,10 @@
 	let totalPages = 1;
 	let limit = 20;
 	let loading = true;
+	// Load failures render a retry instead of the "none found" empty states.
+	let listError = '';
+	let regsError = '';
+	let groupsError = '';
 
 	let searchQuery = '';
 	let searchTimeout: ReturnType<typeof setTimeout>;
@@ -85,6 +94,8 @@
 		groupsPage = 1;
 		groupsStatusFilter = 'ALL';
 		expandedGroup = '';
+		regsError = '';
+		groupsError = '';
 		loadStats();
 	}
 
@@ -104,6 +115,7 @@
 	async function loadRegistrations() {
 		if (!selectedEvent?._id) return;
 		regsLoading = true;
+		regsError = '';
 		try {
 			const data = await getAdminEventRegistrations(selectedEvent._id, {
 				page: regsPage,
@@ -116,7 +128,9 @@
 			regs = data.registrations ?? [];
 			regsTotal = data.total ?? 0;
 			regsTotalPages = data.totalPages ?? 1;
-		} catch {
+		} catch (e: any) {
+			reportNonFatal('hq-events:registrations', e, { eventId: selectedEvent?._id });
+			regsError = e?.message || 'Could not load registrations.';
 			regs = [];
 		} finally {
 			regsLoading = false;
@@ -126,6 +140,7 @@
 	async function loadGroups() {
 		if (!selectedEvent?._id) return;
 		groupsLoading = true;
+		groupsError = '';
 		try {
 			const data = await getAdminEventGroups(selectedEvent._id, {
 				page: groupsPage,
@@ -135,11 +150,25 @@
 			groups = data.groups ?? [];
 			groupsTotal = data.total ?? 0;
 			groupsTotalPages = data.totalPages ?? 1;
-		} catch {
+		} catch (e: any) {
+			reportNonFatal('hq-events:groups', e, { eventId: selectedEvent?._id });
+			groupsError = e?.message || 'Could not load group purchases.';
 			groups = [];
 		} finally {
 			groupsLoading = false;
 		}
+	}
+
+	function closeEvent() {
+		if (statusUpdating) return;
+		showModal = false;
+	}
+
+	function handleWindowKeydown(event: KeyboardEvent) {
+		// Anchored filter/sort menus: Escape closes whichever is open.
+		if (event.key !== 'Escape' || (!showStatusDropdown && !showSortDropdown)) return;
+		showStatusDropdown = false;
+		showSortDropdown = false;
 	}
 
 	function selectDetailTab(tab: DetailTab) {
@@ -242,6 +271,7 @@
 
 	async function fetchEvents() {
 		loading = true;
+		listError = '';
 		try {
 			const params: Record<string, string> = { page: currentPage.toString(), limit: limit.toString(), sortBy, sortOrder };
 			if (searchQuery) params.search = searchQuery;
@@ -250,7 +280,11 @@
 			events = data.events;
 			total = data.total;
 			totalPages = data.totalPages;
-		} catch { events = []; }
+		} catch (e: any) {
+			reportNonFatal('hq-events:list', e);
+			listError = e?.message || 'Could not load events.';
+			events = [];
+		}
 		finally { loading = false; }
 	}
 
@@ -275,7 +309,10 @@
 			const idx = events.findIndex((e) => e._id === eventId);
 			if (idx >= 0) events[idx].eventStatus = newStatus;
 			events = events;
-		} catch (e) { console.error(e); }
+		} catch (e: any) {
+			// The status badge stays unchanged; say why instead of failing silently.
+			toast.error(e?.message || 'Could not update the event status.');
+		}
 		finally { statusUpdating = false; }
 	}
 
@@ -304,6 +341,7 @@
 </script>
 
 <svelte:head><title>Events | Rondwell HQ</title></svelte:head>
+<svelte:window on:keydown={handleWindowKeydown} />
 
 <div>
 	<div class="mb-6">
@@ -313,23 +351,24 @@
 
 	<!-- Search -->
 	<div class="relative mb-4 w-full">
-		<input type="text" bind:value={searchQuery} on:input={handleSearch} placeholder="Search events..."
+		<input type="text" bind:value={searchQuery} on:input={handleSearch} placeholder="Search events..." aria-label="Search events"
 			class="h-[44px] w-full rounded-xl bg-white py-2 pr-4 pl-10 text-sm shadow-sm focus:ring-1 focus:ring-[#513BE2] focus:outline-none" />
 		<svg class="absolute top-3 left-3 h-5 w-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
 	</div>
 
 	<!-- Filters -->
 	<div class="mb-4 flex items-center justify-between">
-		<div class="relative">
-			<button on:click={() => { showStatusDropdown = !showStatusDropdown; showSortDropdown = false; }}
-				class="flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm text-[#616265] shadow-sm">
-				<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 4h12M4 8h8M6 12h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+		<div class="relative" use:clickOutside={() => (showStatusDropdown = false)}>
+			<button type="button" on:click={() => { showStatusDropdown = !showStatusDropdown; showSortDropdown = false; }}
+				aria-expanded={showStatusDropdown} aria-label="Filter by status: {selectedStatusLabel}"
+				class="flex min-h-[44px] items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm text-[#616265] shadow-sm md:min-h-0">
+				<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 4h12M4 8h8M6 12h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 				{selectedStatusLabel}
 			</button>
 			{#if showStatusDropdown}
 				<div class="absolute left-0 z-50 mt-2 w-44 rounded-xl border border-gray-100 bg-white p-1 shadow-lg">
 					{#each statusOptions as option}
-						<button on:click={() => selectStatus(option.value)}
+						<button type="button" on:click={() => selectStatus(option.value)} aria-current={statusFilter === option.value ? 'true' : undefined}
 							class="flex w-full rounded-lg px-3 py-2 text-left text-sm transition hover:bg-gray-50 {statusFilter === option.value ? 'font-medium text-[#513BE2]' : 'text-[#616265]'}">
 							{option.label}
 						</button>
@@ -337,15 +376,17 @@
 				</div>
 			{/if}
 		</div>
-		<div class="relative">
-			<button on:click={() => { showSortDropdown = !showSortDropdown; showStatusDropdown = false; }}
-				class="flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm text-[#616265] shadow-sm">
+		<div class="relative" use:clickOutside={() => (showSortDropdown = false)}>
+			<button type="button" on:click={() => { showSortDropdown = !showSortDropdown; showStatusDropdown = false; }}
+				aria-expanded={showSortDropdown}
+				aria-label="Sort by {selectedSortLabel}, {sortOrder === 'asc' ? 'ascending' : 'descending'}"
+				class="flex min-h-[44px] items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm text-[#616265] shadow-sm md:min-h-0">
 				{selectedSortLabel} {sortOrder === 'asc' ? '↑' : '↓'}
 			</button>
 			{#if showSortDropdown}
 				<div class="absolute right-0 z-50 mt-2 w-44 rounded-xl border border-gray-100 bg-white p-1 shadow-lg">
 					{#each sortOptions as option}
-						<button on:click={() => selectSort(option.value)}
+						<button type="button" on:click={() => selectSort(option.value)} aria-current={sortBy === option.value ? 'true' : undefined}
 							class="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition hover:bg-gray-50 {sortBy === option.value ? 'font-medium text-[#513BE2]' : 'text-[#616265]'}">
 							{option.label}
 						</button>
@@ -404,6 +445,8 @@
 				</div>
 			</div>
 		{/if}
+	{:else if listError}
+		<InlineRetry message="Events unavailable" detail={listError} onRetry={fetchEvents} />
 	{:else}
 		<div class="flex h-64 flex-col items-center justify-center gap-2 rounded-xl bg-white">
 			<p class="text-lg font-medium text-[#646568]">No Events Found</p>
@@ -414,14 +457,16 @@
 
 <!-- Event Detail Modal -->
 {#if showModal && selectedEvent}
-	<div on:click={() => (showModal = false)} on:keydown={(e) => e.key === 'Escape' && (showModal = false)}
+	<div
+		use:modal={{ onClose: closeEvent, closeOnEscape: !statusUpdating, disabled: statusUpdating }}
 		class="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-5 lg:justify-end lg:p-0 lg:pr-10"
-		role="dialog" aria-modal="true" tabindex="-1">
-		<div class="flex h-full w-full max-w-3xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-2xl lg:rounded-none"
-			role="document" on:click|stopPropagation on:keydown|stopPropagation>
+		role="dialog" aria-modal="true" aria-labelledby="events-detail-title">
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close event details" class="fixed inset-0 cursor-default" disabled={statusUpdating} on:click={closeEvent}></button>
+		<div class="relative z-10 flex h-full w-full max-w-3xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-2xl lg:rounded-none">
 			<div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-				<button on:click={() => (showModal = false)} class="text-gray-500 hover:text-gray-700">
-					<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M13 17l5-5-5-5M6 17l5-5-5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+				<button type="button" on:click={closeEvent} disabled={statusUpdating} aria-label="Close event details"
+					class="-m-3 flex min-h-[44px] min-w-[44px] items-center justify-center text-gray-500 hover:text-gray-700">
+					<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M13 17l5-5-5-5M6 17l5-5-5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
 				</button>
 				<span class="text-sm font-medium text-gray-500">Event Details</span>
 			</div>
@@ -436,7 +481,7 @@
 						</div>
 					{/if}
 					<div>
-						<h2 class="text-lg font-semibold text-gray-900">{selectedEvent.title}</h2>
+						<h2 id="events-detail-title" class="text-lg font-semibold text-gray-900">{selectedEvent.title}</h2>
 						<p class="text-sm text-gray-400">{selectedEvent.eventOrganizerName || 'Unknown Organizer'}</p>
 						<span class="mt-1 inline-block rounded-full px-2.5 py-0.5 text-xs font-medium {getStatusClass(selectedEvent.eventStatus)}">{selectedEvent.eventStatus}</span>
 					</div>
@@ -576,6 +621,7 @@
 				<div class="mt-4 space-y-3">
 					<input type="text" bind:value={regSearch} on:input={handleRegSearch}
 						placeholder="Search name, email, registration id or passcode..."
+						aria-label="Search registrations"
 						class="h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm focus:ring-1 focus:ring-[#513BE2] focus:outline-none" />
 
 					<div class="flex flex-wrap gap-2">
@@ -597,6 +643,8 @@
 						<div class="space-y-2">
 							{#each Array(6) as _}<div class="h-16 animate-pulse rounded-xl bg-gray-200"></div>{/each}
 						</div>
+					{:else if regsError}
+						<InlineRetry message="Registrations unavailable" detail={regsError} onRetry={loadRegistrations} />
 					{:else if regs.length === 0}
 						<div class="rounded-xl bg-white p-6 text-center text-sm text-gray-400">No registrations match these filters.</div>
 					{:else}
@@ -664,6 +712,8 @@
 
 					{#if groupsLoading}
 						<div class="space-y-2">{#each Array(4) as _}<div class="h-24 animate-pulse rounded-xl bg-gray-200"></div>{/each}</div>
+					{:else if groupsError}
+						<InlineRetry message="Group purchases unavailable" detail={groupsError} onRetry={loadGroups} />
 					{:else if groups.length === 0}
 						<div class="rounded-xl bg-white p-6 text-center text-sm text-gray-400">No group purchases for this event.</div>
 					{:else}

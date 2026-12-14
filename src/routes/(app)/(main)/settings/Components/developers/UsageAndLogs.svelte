@@ -1,20 +1,26 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Icon from '@iconify/svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { listApiLogs, getApiUsage } from '$lib/services/developer.services';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	let logs: any[] = [];
 	let daily: any[] = [];
 	let loading = true;
+	// Shown instead of "No API requests logged yet", which a failure would fake.
+	let loadError = false;
 
 	async function loadUsage() {
 		loading = true;
+		loadError = false;
 		try {
 			const [logsRes, usageRes] = await Promise.all([listApiLogs({ limit: 30 }), getApiUsage()]);
 			logs = logsRes?.data || [];
 			daily = usageRes?.daily || [];
-		} catch {
-			/* ignore */
+		} catch (e) {
+			loadError = true;
+			reportNonFatal('settings-developers:usage-logs', e);
 		} finally {
 			loading = false;
 		}
@@ -108,6 +114,8 @@
 
 		{#if loading}
 			<div class="mt-4 h-36 animate-pulse rounded-2xl bg-gray-100"></div>
+		{:else if loadError}
+			<InlineRetry class="mt-4" message="We couldn't load your API usage and logs." onRetry={loadUsage} />
 		{:else if logs.length === 0}
 			<div class="mt-4 rounded-2xl border border-dashed border-gray-200 bg-gray-50/50 p-8 text-center">
 				<p class="text-sm font-semibold text-gray-700">No API requests logged yet</p>

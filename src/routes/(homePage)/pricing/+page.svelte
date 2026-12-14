@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { isAuthenticated } from '$lib/stores/auth.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { onMount } from 'svelte';
 	import Header from './components/Header.svelte';
 
@@ -25,19 +27,30 @@
 		commissionStructure: { ticketFees: { NGN: 0.01, USD: 0.01 }, vendorBookingFee: 0.01, exhibitorBookingFee: 0.01, withdrawalFee: 0.03, usdSettlementFee: 0 }
 	};
 
-	onMount(async () => {
+	// Set when the live plans could not be fetched: the built-in figures below
+	// stay on screen, but are flagged as possibly out of date.
+	let plansError = false;
+
+	onMount(loadPlans);
+
+	async function loadPlans() {
+		plansError = false;
 		try {
 			const BASE_URL = import.meta.env.VITE_API_URL;
 			const res = await fetch(`${BASE_URL}/api/v1/payment/subscription/plans`);
+			if (!res.ok) throw new Error(`Plans request failed (${res.status})`);
 			const data = await res.json();
 			const plans = data.data ?? [];
 			for (const p of plans) {
-				if (p.planId === 'FREE') Object.assign(freePlan, p);
-				if (p.planId === 'PLUS') Object.assign(plusPlan, p);
+				if (p.planId === 'FREE') freePlan = Object.assign(freePlan, p);
+				if (p.planId === 'PLUS') plusPlan = Object.assign(plusPlan, p);
 			}
-		} catch { /* use defaults */ }
+		} catch (e) {
+			plansError = true;
+			reportNonFatal('pricing:plans', e);
+		}
 		plansLoaded = true;
-	});
+	}
 
 	$: freeNGN = Math.round(freePlan.commissionStructure.ticketFees.NGN * 100);
 	$: freeUSD = Math.round(freePlan.commissionStructure.ticketFees.USD * 100);
@@ -177,13 +190,13 @@
 					Use Rondwell for free with unlimited events and guests. Upgrade for more invites, 0% platform fee, and more.
 				</p>
 				<div class="mx-auto flex w-fit justify-center gap-2 rounded-full border-2 border-[#C0C1C1] p-1">
-					<button class={`rounded-full px-4 py-2 transition ${!isAnnual ? 'bg-white text-black shadow-sm' : 'text-gray-600'}`} on:click={() => (isAnnual = false)}>Monthly</button>
-					<button class={`rounded-full px-4 py-2 transition ${isAnnual ? 'bg-white text-black shadow-sm' : 'text-gray-600'}`} on:click={() => (isAnnual = true)}>Annual</button>
+					<button type="button" class={`rounded-full px-4 py-2 transition ${!isAnnual ? 'bg-white text-black shadow-sm' : 'text-gray-600'}`} on:click={() => (isAnnual = false)}>Monthly</button>
+					<button type="button" class={`rounded-full px-4 py-2 transition ${isAnnual ? 'bg-white text-black shadow-sm' : 'text-gray-600'}`} on:click={() => (isAnnual = true)}>Annual</button>
 				</div>
 				<!-- FE-P2-05: currency toggle (NGN / USD). Server picks the gateway from the chosen currency. -->
 				<div class="mx-auto flex w-fit justify-center gap-1 rounded-full bg-[#F0EFF1] p-1 text-xs">
-					<button class={`rounded-full px-3 py-1 transition ${currency === 'NGN' ? 'bg-white text-black shadow-sm' : 'text-gray-500'}`} on:click={() => (currency = 'NGN')}>NGN</button>
-					<button class={`rounded-full px-3 py-1 transition ${currency === 'USD' ? 'bg-white text-black shadow-sm' : 'text-gray-500'}`} on:click={() => (currency = 'USD')}>USD</button>
+					<button type="button" class={`rounded-full px-3 py-1 transition ${currency === 'NGN' ? 'bg-white text-black shadow-sm' : 'text-gray-500'}`} on:click={() => (currency = 'NGN')}>NGN</button>
+					<button type="button" class={`rounded-full px-3 py-1 transition ${currency === 'USD' ? 'bg-white text-black shadow-sm' : 'text-gray-500'}`} on:click={() => (currency = 'USD')}>USD</button>
 				</div>
 			</div>
 
@@ -198,12 +211,12 @@
 						</div>
 						<span class="text-gray-500">Free forever</span>
 					</div>
-					<button on:click={handleGetStarted} class="block w-full rounded-md bg-gray-800 py-2 text-center text-white transition hover:bg-gray-700">Get Started</button>
+					<button type="button" on:click={handleGetStarted} class="block w-full rounded-md bg-gray-800 py-2 text-center text-white transition hover:bg-gray-700">Get Started</button>
 					<p class="mt-3 text-sm text-gray-300">Use Rondwell for free with:</p>
 					<ul class="mt-2 space-y-3">
 						{#each freeFeatures as feature}
 							<li class="flex items-center gap-2 text-sm {feature.separator ? 'border-b border-gray-300 pb-3' : ''} {feature.highlight ? 'text-[#F31A7C]' : ''}">
-								<img src="/tick.png" alt="tick" class="h-4 w-4 flex-shrink-0 rounded-full" />
+								<img src="/tick.png" alt="" class="h-4 w-4 flex-shrink-0 rounded-full" />
 								<span>
 									{feature.text}
 									{#if feature.bold}<strong class="font-semibold">{feature.bold}</strong>{/if}
@@ -229,13 +242,21 @@
 						<span class="text-gray-500">
 							Per month{isAnnual ? ', billed annually' : ''} · {currency}
 						</span>
+						{#if plansError}
+							<InlineRetry
+								class="mt-2"
+								compact
+								message="Live prices didn't load, so these figures may be out of date."
+								onRetry={loadPlans}
+							/>
+						{/if}
 					</div>
-					<button on:click={handleGetPlus} class="block w-full rounded-md bg-pink-600 py-2 text-center text-white transition hover:bg-pink-700">Get Rondwell Plus</button>
+					<button type="button" on:click={handleGetPlus} class="block w-full rounded-md bg-pink-600 py-2 text-center text-white transition hover:bg-pink-700">Get Rondwell Plus</button>
 					<p class="mt-3 text-sm text-gray-300">{isAnnual ? 'Per month, billed annually' : 'Billed monthly'}</p>
 					<ul class="mt-6 space-y-3">
 						{#each plusFeatures as feature}
 							<li class="flex items-center gap-2 text-sm {feature.separator ? 'border-b border-gray-300 pb-3' : ''} {feature.highlight ? 'text-[#F31A7C]' : ''}">
-								<img src="/tick.png" alt="tick" class="h-4 w-4 flex-shrink-0 rounded-full" />
+								<img src="/tick.png" alt="" class="h-4 w-4 flex-shrink-0 rounded-full" />
 								<span class="{feature.isBold ? 'font-semibold' : ''}">
 									{feature.text}
 									{#if feature.bold && typeof feature.bold === 'string'}<strong class="font-semibold">{feature.bold}</strong>{/if}
@@ -265,8 +286,9 @@
 						</div>
 						<p class="bottom-0 mt-2 max-w-max text-center text-sm text-gray-500 md:absolute">You can always send unlimited marketing to event attendees.</p>
 					</div>
-					<div class="bg-[#F6F6F6] p-3">
-						<table class="w-full text-left text-sm text-gray-400">
+					<div class="min-w-0 bg-[#F6F6F6] p-3">
+						<div class="table-scroll">
+						<table class="w-full min-w-[260px] text-left text-sm text-gray-400">
 							<thead><tr><th class="pb-2 font-semibold">Weekly Send</th><th class="pb-2 text-right font-semibold">Price</th></tr></thead>
 							<tbody>
 								{#each addOns as addOn}
@@ -277,6 +299,7 @@
 								{/each}
 							</tbody>
 						</table>
+						</div>
 						<p class="mt-4 flex w-full justify-end text-xs text-gray-400 italic">Billed annually (save up to 18%)</p>
 					</div>
 				</div>
@@ -294,7 +317,7 @@
 					</div>
 					<div class="flex w-full justify-end md:w-fit md:justify-start">
 						<a class="flex cursor-pointer items-center gap-1 rounded-md bg-black px-4 md:px-6 py-2 text-white transition hover:bg-gray-800" href="/contact">
-							<img src="/direct-normal.png" alt="icon" class="h-5 w-5" /> Contact Us
+							<img src="/direct-normal.png" alt="" class="h-5 w-5" /> Contact Us
 						</a>
 					</div>
 				</div>

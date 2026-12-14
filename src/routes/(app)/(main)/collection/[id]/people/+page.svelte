@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { page } from '$app/stores';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getCollectionSubscribers } from '$lib/services/collection.services';
 	import { clickOutside } from '$lib/utils/constant';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { onMount } from 'svelte';
 	import SubscriberDetailModal from './SubscriberDetailModal.svelte';
 	import AddPeopleModal from './components/AddPeopleModal.svelte';
@@ -11,6 +13,8 @@
 	let subscribers: any[] = [];
 	let subscriberCount = 0;
 	let loading = true;
+	/** Set when the list request failed — never shown as "No Subscribers, yet". */
+	let loadError = false;
 	let searchQuery = '';
 	let searchTimeout: ReturnType<typeof setTimeout>;
 	let showAddPeopleModal = false;
@@ -50,6 +54,7 @@
 
 	async function loadSubscribers() {
 		loading = true;
+		loadError = false;
 		try {
 			const result = await getCollectionSubscribers(collectionId, {
 				search: searchQuery || undefined,
@@ -70,9 +75,11 @@
 				source: s.source ?? 'manual'
 			}));
 			subscriberCount = result?.total ?? subscribers.length;
-		} catch {
+		} catch (e) {
+			reportNonFatal('collection-people:list', e, { collectionId });
 			subscribers = [];
 			subscriberCount = 0;
+			loadError = true;
 		} finally {
 			loading = false;
 		}
@@ -110,6 +117,17 @@
 		selectedSubscriber = { ...subscriber, collectionId };
 	}
 
+	// Position of the open subscriber in the current page, for the panel's
+	// previous / next buttons (they stop at the page boundary).
+	$: selectedIndex = selectedSubscriber
+		? subscribers.findIndex((s) => s.id === selectedSubscriber.id)
+		: -1;
+
+	function stepSubscriber(delta: number) {
+		const target = subscribers[selectedIndex + delta];
+		if (selectedIndex !== -1 && target) openSubscriber(target);
+	}
+
 	function closeSubscriberModal() { selectedSubscriber = null; }
 
 	function handleSubscriberRefresh() {
@@ -129,7 +147,7 @@
 			<span>People</span>
 			<div class="relative inline-flex items-center justify-center">
 				<img src="/circle.svg" alt="" class="h-6 w-6" />
-				<span class="absolute text-xs">{subscriberCount}</span>
+				<span class="absolute text-xs">{loadError ? '—' : subscriberCount}</span>
 			</div>
 		</h2>
 		<button
@@ -234,6 +252,8 @@
 				</div>
 			{/each}
 		</div>
+	{:else if loadError}
+		<InlineRetry message="Couldn't load your subscribers." onRetry={loadSubscribers} />
 	{:else if subscriberCount === 0}
 		<div class="mt-20 flex flex-col items-center justify-center gap-4">
 			<img src="/noEvent.svg" alt="No Events" class="ml-4 h-60 w-60" />
@@ -301,7 +321,16 @@
 </section>
 
 {#if selectedSubscriber}
-	<SubscriberDetailModal subscriber={selectedSubscriber} collectionId={collectionId} on:close={closeSubscriberModal} on:refresh={handleSubscriberRefresh} />
+	<SubscriberDetailModal
+		subscriber={selectedSubscriber}
+		{collectionId}
+		hasPrevious={selectedIndex > 0}
+		hasNext={selectedIndex !== -1 && selectedIndex < subscribers.length - 1}
+		on:previous={() => stepSubscriber(-1)}
+		on:next={() => stepSubscriber(1)}
+		on:close={closeSubscriberModal}
+		on:refresh={handleSubscriberRefresh}
+	/>
 {/if}
 
 {#if showAddPeopleModal}

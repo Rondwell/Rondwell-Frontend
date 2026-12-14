@@ -19,6 +19,7 @@
 		type DiscoverTab
 	} from '$lib/stores/discover.store';
 	import { categoryEmoji, stripCategoryEmoji } from '$lib/constants/eventCategories';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	let stats: DiscoverStats | null = null;
 	let facets: DiscoverFacets = EMPTY_FACETS;
@@ -32,8 +33,9 @@
 	onMount(async () => {
 		try {
 			stats = await getDiscoverStats();
-		} catch {
-			// graceful fallback to placeholder metrics
+		} catch (e) {
+			// The chips fall back to non-numeric labels ("Live", "Global"), never fake counts.
+			reportNonFatal('discover-hero:stats', e);
 		}
 	});
 
@@ -50,8 +52,9 @@
 		try {
 			const next = await getEventFacets(params, { signal: facetController.signal });
 			if (id === facetRequestId) facets = next;
-		} catch {
-			// keep stale facets on transient cancel/error
+		} catch (e) {
+			// Keep the previous facets. An abort just means a newer request replaced this one.
+			if ((e as { name?: string })?.name !== 'AbortError') reportNonFatal('discover-hero:facets', e);
 		} finally {
 			if (id === facetRequestId) facetsLoading = false;
 		}

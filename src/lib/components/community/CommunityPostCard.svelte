@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import type { CommunityPost, CommunitySettings } from '$lib/services/community.services';
 	import { DEFAULT_THEME, type Color } from '$lib/utils/colors';
 	import { portal } from '$lib/utils/portal';
@@ -68,10 +69,8 @@
 		lightboxImage = { src, alt: alt || post.title || 'Community image' };
 	}
 
-	function handleWindowKeydown(e: KeyboardEvent) {
-		if (e.key === 'Escape' && lightboxImage) {
-			lightboxImage = null;
-		}
+	function closeLightbox() {
+		lightboxImage = null;
 	}
 
 	function formatTimeAgo(dateStr: string): string {
@@ -92,8 +91,6 @@
 		return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 	}
 </script>
-
-<svelte:window onkeydown={handleWindowKeydown} />
 
 <article
 	class="relative overflow-hidden rounded-2xl transition-all hover:shadow-md"
@@ -401,6 +398,7 @@
 {#if lightboxImage}
 	<div
 		use:portal
+		use:modal={{ onClose: closeLightbox }}
 		class="fixed inset-0 z-[960] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
 		role="dialog"
 		aria-modal="true"
@@ -408,14 +406,16 @@
 	>
 		<button
 			type="button"
+			data-modal-backdrop
+			tabindex="-1"
 			class="absolute inset-0"
 			aria-label="Close image preview"
-			onclick={() => (lightboxImage = null)}
+			onclick={closeLightbox}
 		></button>
 		<div class="relative z-10 flex max-h-[90vh] max-w-4xl flex-col items-center">
 			<button
 				type="button"
-				onclick={() => (lightboxImage = null)}
+				onclick={closeLightbox}
 				aria-label="Close preview"
 				class="absolute -top-3 -right-3 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#17161E] shadow-lg transition hover:scale-105"
 			>

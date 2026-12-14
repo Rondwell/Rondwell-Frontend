@@ -42,15 +42,23 @@
 	} from '$lib/stores/subscription.store';
 	import { authState } from '$lib/stores/auth.store';
 	import { loadUsage, usageStore } from '$lib/stores/usage.store';
+	import { toast } from '$lib/stores/toast.store';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
 	import { formatMoney } from '$lib/utils/money';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
+	// Cancel confirmation. The buttons only ever open the dialog — the
+	// `/subscription/cancel` call lives in `confirmCancel`, so a stray click
+	// can never schedule a cancellation on its own.
 	let cancelling = false;
-	let cancelError = '';
-	let cancelSuccess = '';
-	let showCancelConfirm = false;
+	let confirmOpen = false;
+	let confirmError: string | null = null;
+	/** Which cancel flow the open dialog is for; `null` whenever it's closed. */
+	let pendingCancel: 'PAID' | 'TRIAL' | null = null;
 	let upgradeSuccess = false;
 
 	// Upgrade flow state
@@ -74,14 +82,25 @@
 	let plusMonthlyUSD = 800; // cents fallback ($8)
 	let plusYearlyUSD = 8_000; // $80
 	let plansLoaded = false;
+	let plansError = false;
 
 	onMount(async () => {
 		await loadSubscription(true);
 		loadUsage();
-		// Fetch plans for pricing display
+		await loadPlans();
+	});
+
+	/**
+	 * Live PLUS pricing for the upgrade card. On failure the fallback figures
+	 * stay on screen, flagged as possibly out of date; the amount actually
+	 * charged always comes from the server at checkout.
+	 */
+	async function loadPlans() {
+		plansError = false;
 		try {
 			const BASE_URL = import.meta.env.VITE_API_URL;
 			const res = await fetch(`${BASE_URL}/api/v1/payment/subscription/plans`);
+			if (!res.ok) throw new Error(`Plans request failed (${res.status})`);
 			const data = await res.json();
 			const plans = data.data ?? [];
 			for (const p of plans) {
@@ -93,9 +112,27 @@
 					plusYearlyUSD = byCurrency?.USD?.yearly ?? 8_000;
 				}
 			}
-		} catch { /* use defaults */ }
+		} catch (e) {
+			plansError = true;
+			reportNonFatal('subscription:plans', e);
+		}
 		plansLoaded = true;
-	});
+	}
+
+	/** Arm the confirmation. Deliberately performs no mutation. */
+	function requestCancel(kind: 'PAID' | 'TRIAL') {
+		pendingCancel = kind;
+		confirmError = null;
+		confirmOpen = true;
+	}
+
+	function closeCancelConfirm() {
+		if (cancelling) return;
+		confirmOpen = false;
+		// Drop the target + error so a later confirm can't act on a stale one.
+		pendingCancel = null;
+		confirmError = null;
+	}
 
 	function formatDate(iso: string | null): string {
 		if (!iso) return '—';
@@ -179,19 +216,90 @@
 		});
 	}
 
-	async function handleCancel() {
+	/**
+	 * Cancel-confirmation copy.
+	 *
+	 * Every claim below is grounded in the backend contract, not guessed:
+	 *   - `POST /subscription/cancel` only sets `cancelAtPeriodEnd` — it never
+	 *     downgrades on the spot (`SubscriptionService.cancelSubscription`).
+	 *   - The lifecycle cron flips the account to FREE on the first tick after
+	 *     `currentPeriodEnd`, and auto-renewal only runs for subscriptions with
+	 *     `cancelAtPeriodEnd: false` — so there is no further charge.
+	 *   - Mid-cycle downgrades are explicitly no-refund
+	 *     (`downgradeSubscription`, "P2-04 — Mid-cycle downgrade does NOT refund").
+	 *   - A free trial is refused once `firstActivatedAt` is set, i.e. once the
+	 *     account has ever been on PLUS (`applyFreeTrial`).
+	 * Claims we can't source — whether today's price is held for a later
+	 * resubscribe, and what happens to events already published above the FREE
+	 * limits — are deliberately left out.
+	 */
+	$: cancelEndIso =
+		pendingCancel === 'TRIAL'
+			? $subscriptionStore.trialEndsAt || $subscriptionStore.currentPeriodEnd
+			: $subscriptionStore.currentPeriodEnd;
+	$: cancelEndLabel = cancelEndIso ? formatDate(cancelEndIso) : null;
+	$: cancelDaysSuffix =
+		$daysUntilRenewal !== null && $daysUntilRenewal > 0
+			? ` (${$daysUntilRenewal} more day${$daysUntilRenewal === 1 ? '' : 's'})`
+			: '';
+	$: cancelCycleWord = $subscriptionStore.billingCycle
+		? `${$subscriptionStore.billingCycle.toLowerCase()} period`
+		: 'period';
+
+	$: cancelCopy =
+		pendingCancel === 'TRIAL'
+			? {
+					title: 'Cancel your free trial?',
+					message: cancelEndLabel
+						? `Your PLUS features stay on for the rest of the trial, until ${cancelEndLabel}${cancelDaysSuffix}, and your account then moves to FREE. The trial is never charged, so there's nothing to refund.`
+						: `Your PLUS features stay on for the rest of the trial, and your account then moves to FREE. The trial is never charged, so there's nothing to refund.`,
+					detail:
+						"A free trial is one per account, so you won't be able to start another one later — getting PLUS back would mean a paid subscription.",
+					confirmLabel: 'Cancel my free trial',
+					cancelLabel: 'Keep my free trial',
+				}
+			: {
+					title: 'Cancel your Rondwell PLUS subscription?',
+					message: cancelEndLabel
+						? `Access doesn't stop today. You keep PLUS until ${cancelEndLabel}${cancelDaysSuffix} — the ${cancelCycleWord} you've already paid for — and you won't be charged again. There's no refund for the unused time.`
+						: `Access doesn't stop today. You keep PLUS to the end of the ${cancelCycleWord} you've already paid for, and you won't be charged again. There's no refund for the unused time.`,
+					detail: `${cancelEndLabel ? `On ${cancelEndLabel} your` : 'Your'} account moves to FREE: the platform fee goes from ${$subscriptionStore.feePercent}% back to the FREE rate of 4%, and the PLUS allowances (unlimited active paid events, unlimited attendees per event, 50 AI prompts a month, API access) end. You can subscribe again later, but not on a free trial — that's one per account.`,
+					confirmLabel: 'Cancel my subscription',
+					cancelLabel: 'Keep my subscription',
+				};
+
+	/** The only place that actually calls `/subscription/cancel`. */
+	async function confirmCancel() {
+		if (!pendingCancel) return;
+		const wasTrial = pendingCancel === 'TRIAL';
+		// Capture before the dialog resets — the toast names the same date.
+		const endsOn = cancelEndLabel;
 		cancelling = true;
-		cancelError = '';
-		cancelSuccess = '';
+		confirmError = null;
 		try {
 			const result = await cancelSubscription();
-			cancelSuccess =
-				result?.message ||
-				'Subscription will end at the end of your current period. You keep PLUS benefits until then.';
-			showCancelConfirm = false;
+			if (result?.status === false) {
+				throw new Error(result?.message || 'Cancellation could not be scheduled.');
+			}
+			confirmOpen = false;
+			pendingCancel = null;
+
+			let done: string;
+			if (wasTrial) {
+				done = endsOn
+					? `Free trial cancelled. PLUS features stay on until ${endsOn}.`
+					: 'Free trial cancelled. PLUS features stay on until the trial ends.';
+			} else {
+				done = endsOn
+					? `Cancellation scheduled. You keep PLUS until ${endsOn}, then your account moves to FREE.`
+					: 'Cancellation scheduled. You keep PLUS until the end of your current period.';
+			}
+			toast.success(done);
+
 			await loadSubscription(true);
 		} catch (e: any) {
-			cancelError = e?.message ?? 'Failed to cancel subscription. Please try again.';
+			// Stay open on failure so the user can retry from the same dialog.
+			confirmError = financialErrorMessage(e);
 		} finally {
 			cancelling = false;
 		}
@@ -398,7 +506,7 @@
 						Your trial ends on {formatDate($subscriptionStore.trialEndsAt)}. After that, your account moves to the FREE tier unless you upgrade.
 					</p>
 					<button
-						on:click={() => (showCancelConfirm = true)}
+						on:click={() => requestCancel('TRIAL')}
 						class="mt-3 rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
 					>
 						Cancel trial
@@ -459,6 +567,14 @@
 						<span class="rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-medium text-green-700">Save 17%</span>
 					{/if}
 				</div>
+				{#if plansError}
+					<InlineRetry
+						class="-mt-2 mb-4"
+						compact
+						message="Live prices didn't load, so this may be out of date. The exact amount is shown at checkout."
+						onRetry={loadPlans}
+					/>
+				{/if}
 
 				<ul class="mb-5 space-y-2 text-sm text-gray-700">
 					<li class="flex items-center gap-2"><Icon icon="mdi:check-circle" class="text-pink-500" /> 1% platform fee (vs 4%)</li>
@@ -499,7 +615,7 @@
 						Switch to {$subscriptionStore.billingCycle === 'YEARLY' ? 'monthly' : 'yearly'} billing
 					</button>
 					<button
-						on:click={() => (showCancelConfirm = true)}
+						on:click={() => requestCancel('PAID')}
 						class="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
 					>
 						Cancel at period end
@@ -548,13 +664,11 @@
 			</div>
 		{/if}
 
-		<!-- Inline messages -->
-		{#if cancelError}
-			<p class="mb-4 rounded-md bg-red-50 p-3 text-sm text-red-600">{cancelError}</p>
-		{/if}
-		{#if cancelSuccess}
-			<p class="mb-4 rounded-md bg-green-50 p-3 text-sm text-green-700">{cancelSuccess}</p>
-		{/if}
+		<!--
+			Cancel errors now surface inside the confirmation dialog, and the
+			scheduled-cancellation state is already shown by the amber
+			"Subscription expires in N days" banner above.
+		-->
 
 		<!-- Usage this period -->
 		{#if $usageStore.loaded && Object.keys($usageStore.limits).length > 0}
@@ -593,30 +707,22 @@
 	{/if}
 </div>
 
-<!-- Cancel confirmation modal -->
-{#if showCancelConfirm}
-	<div
-		on:click={() => (showCancelConfirm = false)}
-		on:keydown={(e) => e.key === 'Escape' && (showCancelConfirm = false)}
-		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3"
-		role="dialog"
-		aria-modal="true"
-		tabindex="-1"
-	>
-		<div class="w-full max-w-md rounded-xl bg-white p-6 shadow-xl" role="document" on:click|stopPropagation on:keydown|stopPropagation>
-			<div class="mb-3 flex items-center gap-2">
-				<Icon icon="mdi:alert-circle-outline" class="text-2xl text-amber-500" />
-				<h3 class="text-lg font-semibold">Cancel subscription?</h3>
-			</div>
-			<p class="mb-5 text-sm text-gray-600">
-				You'll keep PLUS benefits until <strong>{formatDate($subscriptionStore.currentPeriodEnd)}</strong>, then your account moves to FREE. No mid-cycle refund.
-			</p>
-			<div class="flex justify-end gap-2">
-				<button on:click={() => (showCancelConfirm = false)} class="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Keep subscription</button>
-				<button on:click={handleCancel} disabled={cancelling} class="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50">
-					{cancelling ? 'Cancelling…' : 'Yes, cancel'}
-				</button>
-			</div>
-		</div>
-	</div>
-{/if}
+<!--
+	One cancel dialog for the whole page, outside every `{#if}`/`{#each}` branch
+	and driven by `pendingCancel`, so the paid-cancel and trial-cancel buttons
+	share it. `tone="warning"`, not danger: cancelling schedules an end-of-period
+	downgrade, it doesn't cut access off now.
+-->
+<ConfirmModal
+	open={confirmOpen}
+	tone="warning"
+	title={cancelCopy.title}
+	message={cancelCopy.message}
+	detail={cancelCopy.detail}
+	confirmLabel={cancelCopy.confirmLabel}
+	cancelLabel={cancelCopy.cancelLabel}
+	busy={cancelling}
+	errorMessage={confirmError}
+	onConfirm={confirmCancel}
+	onCancel={closeCancelConfirm}
+/>

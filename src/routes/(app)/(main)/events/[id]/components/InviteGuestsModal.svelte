@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { page } from '$app/stores';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getCollectionSubscribers } from '$lib/services/collection.services';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import {
 		getEmailQuota,
 		getEventAttendees,
@@ -137,10 +140,11 @@
 			const quota = await getEmailQuota();
 			// An unresolved plan is "unknown", not "FREE with 250".
 			emailQuota = quota.resolved ? quota : null;
-		} catch {
-			// Leave the badge blank rather than inventing an allowance — a wrong
-			// number here is what sent organizers down the wrong path before.
+		} catch (e) {
+			// Leave the badge blank ("—") rather than inventing an allowance — a
+			// wrong number here is what sent organizers down the wrong path before.
 			emailQuota = null;
+			reportNonFatal('invite-guests:email-quota', e);
 		} finally {
 			quotaLoading = false;
 		}
@@ -151,10 +155,16 @@
 		try {
 			const attendees = await getEventAttendees(eventId);
 			existingAttendeeEmails = new Set(attendees.map((a: any) => a.email?.toLowerCase()));
-		} catch {
+		} catch (e) {
+			// Only the "In Event" badges depend on this; the server still refuses
+			// to invite someone who is already registered.
 			existingAttendeeEmails = new Set();
+			reportNonFatal('invite-guests:existing-attendees', e, { eventId });
 		}
 	}
+
+	/** Collections whose subscriber list failed to load: shown as "Unavailable — Retry", not as 0. */
+	let failedCollectionIds = new Set<string>();
 
 	async function loadCollections() {
 		if (!cachedCollections?.length) return;
@@ -168,6 +178,7 @@
 
 		// Load subscriber counts and "Everyone" (all subscribers across all collections)
 		let allSubscribers: EmailItem[] = [];
+		const failed = new Set<string>();
 		for (const col of collections) {
 			try {
 				const result = await getCollectionSubscribers(col.id, { limit: 200 });
@@ -212,10 +223,14 @@
 						];
 					}
 				}
-			} catch {
-				// skip failed collection
+			} catch (e) {
+				// P1-10 — the other collections still load, but this one's tab must
+				// not read "0" / "No Result found." as if it had no subscribers.
+				failed.add(col.id);
+				reportNonFatal('invite-guests:collection-subscribers', e, { collectionId: col.id });
 			}
 		}
+		failedCollectionIds = failed;
 
 		// Add collection-sourced subscribers to emailList
 		for (const sub of allSubscribers) {
@@ -542,33 +557,48 @@
 			handleSendInvites();
 		}
 	}
+
+	function closeModal() {
+		// An in-flight send keeps the dialog up so its result is not lost.
+		if (sending) return;
+		open = false;
+	}
 </script>
 
 {#if open}
-	<!-- svelte-ignore a11y-click-events-have-key-events -->
-	<!-- svelte-ignore a11y-no-static-element-interactions -->
 	<div
+		use:modal={{ onClose: closeModal, closeOnEscape: !sending, disabled: sending }}
 		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3"
-		on:click={() => (open = false)}
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="invite-guests-title"
 	>
-		<!-- svelte-ignore a11y-click-events-have-key-events -->
-		<!-- svelte-ignore a11y-no-static-element-interactions -->
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={sending}
+			on:click={closeModal}
+		></button>
 		<div
-			class="max-h-140 md:max-h-120 flex h-full w-full max-w-3xl flex-col rounded-lg bg-[#F8F8F9] shadow-lg"
-			on:click|stopPropagation
+			class="max-h-140 md:max-h-120 relative z-10 flex h-full w-full max-w-3xl flex-col rounded-lg bg-[#F8F8F9] shadow-lg"
 		>
 			<!-- Header -->
 			<div class="flex items-center justify-between gap-2 border-b border-gray-200 p-3">
 				<div class="flex min-w-0 flex-1 items-center justify-between gap-2">
-					<h2 class="truncate font-semibold">Invite Attendee</h2>
+					<h2 id="invite-guests-title" class="truncate font-semibold">Invite Attendee</h2>
 
 					{#if activeTab === 'limit_details'}
 						<div class="hidden items-center gap-2 md:flex">
 							<button
+								type="button"
+								aria-label="Back to suggestions"
 								on:click={() => (activeTab = 'suggestions')}
 								class="flex h-[29px] w-[29px] items-center justify-center rounded-full bg-[#EBECED] text-[#616265]"
 							>
-								<img src="/arrow-right.svg" alt="arrow back" />
+								<img src="/arrow-right.svg" alt="" />
 							</button>
 							Invite Limit
 						</div>
@@ -577,7 +607,7 @@
 
 				<div class="flex shrink-0 items-center gap-2.5 sm:gap-4">
 					{#if step === 1}
-						<button
+						<button type="button"
 							on:click={() => (activeTab = 'limit_details')}
 							class="flex w-[120px] items-center gap-2 rounded-full border-2 px-3 py-1 {activeTab ===
 							'limit_details'
@@ -607,8 +637,11 @@
 						</button>
 					{/if}
 					<button
-						class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[#EBECED] text-xl leading-none text-gray-700"
-						on:click={() => (open = false)}
+						type="button"
+						aria-label="Close"
+						class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[#EBECED] text-xl leading-none text-gray-700 disabled:opacity-50"
+						disabled={sending}
+						on:click={closeModal}
 					>
 						<Icon icon="mdi:close" class="text-lg font-bold" />
 					</button>
@@ -621,7 +654,7 @@
 						<!-- Sidebar -->
 						<aside class="hidden h-full w-80 flex-col justify-between px-3 py-1 md:flex">
 							<div class="w-full space-y-1">
-								<button
+								<button type="button"
 									on:click={() => (activeTab = 'suggestions')}
 									class="flex w-full items-center gap-1 rounded px-3 py-2 text-left text-[16px] text-[#A5A6A6]
 									{activeTab === 'suggestions' ? 'bg-[#EBEBEB] font-medium' : ''}"
@@ -630,7 +663,7 @@
 									Suggestions
 								</button>
 
-								<button
+								<button type="button"
 									on:click={() => (activeTab = 'enter')}
 									class="flex w-full items-center gap-1 rounded px-3 py-2 text-left text-[16px] text-[#A5A6A6]
 									{activeTab === 'enter' ? 'bg-[#EBEBEB] font-medium' : ''}"
@@ -643,7 +676,7 @@
 								<p class="text-sm text-[#A5A6A6]">subscribers</p>
 								<div class="flex flex-col gap-1">
 									{#each collections as col}
-										<button
+										<button type="button"
 											on:click={() => (activeTab = col.id)}
 											class="flex w-full items-center justify-between rounded px-3 py-2 {activeTab ===
 											col.id
@@ -665,7 +698,9 @@
 												{/if}
 												<p class="text-[#3E4041]">{col.name}</p>
 											</div>
-											<p class="text-[#A6A7A7]">{col.subscriberCount}</p>
+											<p class="text-[#A6A7A7]">
+												{failedCollectionIds.has(col.id) ? '—' : col.subscriberCount}
+											</p>
 										</button>
 									{/each}
 								</div>
@@ -682,7 +717,7 @@
 							<!-- Mobile Tabs -->
 							<div class="custom-scrollbar flex gap-2 overflow-x-auto md:hidden">
 								<div class="flex w-full gap-2">
-									<button
+									<button type="button"
 										on:click={() => (activeTab = 'suggestions')}
 										class="flex flex-shrink-0 items-center gap-1 rounded px-3 py-2 text-left text-[16px] text-[#A5A6A6]
 										{activeTab === 'suggestions' ? 'bg-[#EBEBEB] font-medium' : ''}"
@@ -691,7 +726,7 @@
 										Suggestions
 									</button>
 
-									<button
+									<button type="button"
 										on:click={() => (activeTab = 'enter')}
 										class="flex flex-shrink-0 items-center gap-1 rounded px-3 py-2 text-left text-[16px] text-[#A5A6A6]
 										{activeTab === 'enter' ? 'bg-[#EBEBEB] font-medium' : ''}"
@@ -701,7 +736,7 @@
 									</button>
 
 									{#each collections as col}
-										<button
+										<button type="button"
 											on:click={() => (activeTab = col.id)}
 											class="flex flex-shrink-0 items-center justify-between rounded px-3 py-2 {activeTab ===
 											col.id
@@ -731,11 +766,12 @@
 								<!-- TAB: ENTER EMAILS -->
 								{#if activeTab === 'enter'}
 									<div class="space-y-3">
-										<label for="email" class="block text-sm font-medium text-[#666769]"
+										<label for="invite-guests-email" class="block text-sm font-medium text-[#666769]"
 											>Add Emails</label
 										>
 										<div class="flex gap-1">
 											<input
+												id="invite-guests-email"
 												type="email"
 												placeholder="Paste or enter email here"
 												bind:value={email}
@@ -750,11 +786,12 @@
 											<input
 												type="text"
 												placeholder="Name (Optional)"
+												aria-label="Name (optional)"
 												bind:value={enteredName}
 												on:keydown={handleEmailKeydown}
 												class="flex-1 rounded-md border bg-[#EFF0F0] px-3 py-2 text-sm focus:outline-none focus:ring-0"
 											/>
-											<button
+											<button type="button"
 												disabled={!email.trim()}
 												on:click={addEmail}
 												class="rounded-md {!email.trim()
@@ -797,7 +834,7 @@
 																>In Event</span
 															>
 														{:else}
-															<button
+															<button type="button"
 																on:click={() => toggleSelect(item)}
 																class="flex h-7 w-7 items-center justify-center rounded-full {item.selected
 																	? 'bg-black text-white'
@@ -815,7 +852,7 @@
 										<div class="mt-3 space-y-2 border-t pt-3">
 											<p class="block text-sm font-medium text-[#666769]">Import CSV</p>
 											<!-- The copy promised drag-and-drop; it now works. -->
-											<button
+											<button type="button"
 												on:click={() => csvFileInput?.click()}
 												on:dragover|preventDefault={() => (csvDragActive = true)}
 												on:dragleave={() => (csvDragActive = false)}
@@ -843,7 +880,7 @@
 												class="hidden"
 												on:change={handleCsvUpload}
 											/>
-											<button
+											<button type="button"
 												on:click={downloadCsvTemplate}
 												class="flex items-center gap-1 text-sm text-gray-400 hover:text-gray-600"
 											>
@@ -954,9 +991,11 @@
 																</div>
 															</div>
 														</div>
-														<button
-															class="w-full rounded-md bg-gray-800 px-4 py-2 text-white md:w-fit"
-															>Upgrade</button
+														<!-- Was a <button type="button"> with no handler; plans are managed on /subscription. -->
+														<a
+															href="/subscription"
+															class="w-full rounded-md bg-gray-800 px-4 py-2 text-center text-white md:w-fit"
+															>Upgrade</a
 														>
 													</div>
 												</div>
@@ -971,27 +1010,41 @@
 											<input
 												type="text"
 												bind:value={searchQuery}
+												aria-label="Search people"
 												placeholder={activeTab === 'suggestions'
 													? 'Search in Suggestions'
 													: `Search in "${currentCollectionName}"`}
 												class="h-[43px] w-full rounded-lg bg-[#EFF0F0] py-2 pl-10 pr-4 text-[#b5b6b6] focus:outline-none focus:ring-0"
 											/>
 											<span class="absolute left-3 top-2.5 text-gray-400">
-												<img src="/search-favorite.png" alt="search icon" class="h-5 w-5" />
+												<img src="/search-favorite.png" alt="" class="h-5 w-5" />
 											</span>
 										</div>
 
 										<div
 											class="flex items-center justify-between border-b pb-2 text-sm text-gray-500"
 										>
-											<span>{filteredList.length} People</span>
-											<button on:click={() => selectAllForSource(activeTab)}>Select All</button>
+											<span>
+												{failedCollectionIds.has(activeTab) ? '—' : filteredList.length} People
+											</span>
+											<button
+												type="button"
+												disabled={failedCollectionIds.has(activeTab)}
+												class="disabled:opacity-40"
+												on:click={() => selectAllForSource(activeTab)}>Select All</button
+											>
 										</div>
 
-										{#if filteredList.length > 0}
+										{#if failedCollectionIds.has(activeTab)}
+											<InlineRetry
+												message="This collection's subscribers couldn't be loaded."
+												detail="Your other collections and the people you add by email are unaffected."
+												onRetry={loadCollections}
+											/>
+										{:else if filteredList.length > 0}
 											<div class="space-y-2">
 												{#each filteredList as person}
-													<button
+													<button type="button"
 														class="flex w-full cursor-pointer items-center justify-between"
 														on:click={() => toggleSelect(person)}
 														disabled={person.inEvent}
@@ -1049,7 +1102,7 @@
 												<img src="/profile-2user.svg" alt="" />
 												<p class="text-center text-[#646568]">No Result found.</p>
 												<p class="text-[#BABBBB]">
-													Search for someone else or <button
+													Search for someone else or <button type="button"
 														class="text-pink-600"
 														on:click={() => (activeTab = 'enter')}>add people by email.</button
 													>
@@ -1085,7 +1138,7 @@
 												<span class="truncate text-xs text-[#A9AAAA]">{item.email}</span>
 											</div>
 										</div>
-										<button
+										<button type="button"
 											on:click={() => removeSelected(item)}
 											class="flex-shrink-0 text-gray-400 hover:text-gray-600"
 										>
@@ -1117,7 +1170,7 @@
 											{/each}
 										</div>
 									{/if}
-									<button
+									<button type="button"
 										on:click={() => {
 											sendResult = null;
 											step = 1;
@@ -1172,6 +1225,8 @@
 										<div
 											contenteditable="true"
 											role="textbox"
+											aria-multiline="true"
+											aria-label="Custom message"
 											tabindex="0"
 											class="custom-scrollbar h-24 w-full overflow-y-auto bg-[#F5F5F5] px-3 py-2 text-sm focus:outline-0 focus:ring-0"
 											placeholder="Add a custom message here..."
@@ -1232,7 +1287,7 @@
 								{#if !canSendMore}
 									<div class="mt-3 rounded-md bg-amber-50 p-3 text-xs text-amber-700">
 										You've selected more invites than your remaining limit ({remaining} left).
-										<button on:click={() => (activeTab = 'limit_details')} class="underline"
+										<button type="button" on:click={() => (activeTab = 'limit_details')} class="underline"
 											>Upgrade</button
 										> or reduce your selection.
 									</div>
@@ -1248,7 +1303,7 @@
 				{#if step === 1}
 					<span class="text-[#B9BABA]">{selectedCount} Selected</span>
 				{:else if step === 2 && !sendResult}
-					<button
+					<button type="button"
 						on:click={() => (step = 1)}
 						class="flex items-center gap-1 rounded-md border bg-gray-100 px-4 py-2 text-sm text-[#626365]"
 					>
@@ -1267,7 +1322,7 @@
 				{/if}
 
 				{#if !sendResult}
-					<button
+					<button type="button"
 						on:click={handleNextOrSend}
 						class="flex items-center gap-1 rounded-md px-6 py-2 text-white {selectedCount === 0 ||
 						sending ||

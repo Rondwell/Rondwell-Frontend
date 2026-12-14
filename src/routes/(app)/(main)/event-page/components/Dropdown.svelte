@@ -12,6 +12,10 @@
 	export let disabled = false;
 	export let multiple = false;
 	export let themeColor: any = null;
+	/** Optional id for the trigger button. */
+	export let id: string | undefined = undefined;
+	/** Id of the visible caption; the trigger is named by it plus its current value. */
+	export let labelledBy: string | undefined = undefined;
 
 	const dispatch = createEventDispatcher<{ change: { value: any } }>();
 
@@ -59,6 +63,17 @@
 		return value === optValue;
 	}
 
+	/**
+	 * Escape closes the open menu only. `preventDefault` claims the key, so an
+	 * enclosing `use:modal` dialog (the registration modal) stays open.
+	 */
+	function handleKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || !open) return;
+		event.preventDefault();
+		open = false;
+		buttonRef?.focus();
+	}
+
 	function handleClickOutside(event: MouseEvent) {
 		if (open && buttonRef && menuRef && !buttonRef.contains(event.target as Node) && !menuRef.contains(event.target as Node)) {
 			open = false;
@@ -70,9 +85,16 @@
 </script>
 
 <div class="relative w-full">
+	<!-- `type="button"`: inside a form an untyped button is a submit button, so
+	     pressing Enter in another field opened this menu instead of submitting. -->
 	<button
 		bind:this={buttonRef}
+		type="button"
+		{id}
+		aria-labelledby={labelledBy ? (id ? `${labelledBy} ${id}` : labelledBy) : undefined}
+		aria-expanded={open}
 		on:click={toggle}
+		on:keydown={handleKeydown}
 		{disabled}
 		class="flex w-full items-center justify-between rounded-[9px] border px-5 py-3 text-sm transition-all focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-50"
 		style="background-color: {bgColor}; border-color: {borderColor}; color: {textColor}; --tw-ring-color: {accentColor}40;"
@@ -85,8 +107,10 @@
 		</svg>
 	</button>
 
+	<!-- `inert` while closed: the faded-out options were still in the Tab order. -->
 	<div
 		bind:this={menuRef}
+		inert={!open}
 		class="absolute z-10 mt-2 w-full origin-top rounded-lg border shadow-lg transition-all duration-200 ease-out {open ? 'scale-y-100 opacity-100' : 'pointer-events-none scale-y-95 opacity-0'}"
 		style="background-color: {bgColor}; border-color: {borderColor}; transform-origin: top;"
 	>
@@ -97,6 +121,7 @@
 				<button
 					type="button"
 					on:click={() => select(option)}
+					on:keydown={handleKeydown}
 					class="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors"
 					style="color: {textColor};"
 					on:mouseenter={(e) => e.currentTarget.style.backgroundColor = accentColor + '15'}

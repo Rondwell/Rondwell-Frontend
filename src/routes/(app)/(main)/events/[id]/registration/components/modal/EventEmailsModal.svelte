@@ -18,6 +18,9 @@
 		type ReminderSlot,
 		type ThankYouStatus
 	} from '$lib/services/eventEmailSettings.services';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher } from 'svelte';
 
@@ -32,6 +35,14 @@
 	let loading = false;
 	let saving = false;
 	let error = '';
+	/**
+	 * A failed load gets its own state: the form below it would otherwise show
+	 * defaults, and saving those would overwrite the organizer's real settings.
+	 */
+	let loadError = '';
+	/** The post-save status refresh failed, so the caption may be out of date. */
+	let thankYouStatusError = false;
+	let refreshingStatus = false;
 	let successMsg = '';
 
 	let settings: EventEmailSettings | null = null;
@@ -58,6 +69,8 @@
 	async function load() {
 		loading = true;
 		error = '';
+		loadError = '';
+		thankYouStatusError = false;
 		successMsg = '';
 		try {
 			const data = await getEventEmailSettings(eventId);
@@ -69,10 +82,28 @@
 			thankYouMessage = data.settings.thankYou?.customMessage ?? '';
 			thankYouStatus = data.thankYouStatus ?? null;
 		} catch (e: any) {
-			error = e?.message || 'Could not load these settings';
+			loadError = e?.message || 'Could not load these settings';
 		} finally {
 			loading = false;
 		}
+	}
+
+	async function refreshThankYouStatus() {
+		refreshingStatus = true;
+		try {
+			const d = await getEventEmailSettings(eventId);
+			thankYouStatus = d.thankYouStatus ?? thankYouStatus;
+			thankYouStatusError = false;
+		} catch (e) {
+			reportNonFatal('event-emails:thank-you-status', e, { eventId });
+			thankYouStatusError = true;
+		} finally {
+			refreshingStatus = false;
+		}
+	}
+
+	function close() {
+		if (!saving && !sendingThankYou) open = false;
 	}
 
 	function formatWhen(iso: string | null): string {
@@ -172,10 +203,9 @@
 			dispatch('saved', updated);
 			setTimeout(() => (successMsg = ''), 2500);
 			// The toggle moves the thank-you between "scheduled" and "off", so the
-			// server-computed status is refreshed rather than guessed locally.
-			getEventEmailSettings(eventId)
-				.then((d) => (thankYouStatus = d.thankYouStatus ?? thankYouStatus))
-				.catch(() => {});
+			// server-computed status is refreshed rather than guessed locally. If
+			// that fails the caption says so instead of showing the old state.
+			refreshThankYouStatus();
 		} catch (e: any) {
 			error = e?.message || 'Could not save these settings';
 		} finally {
@@ -188,10 +218,27 @@
 
 {#if open}
 	<div
+		use:modal={{
+			onClose: close,
+			closeOnEscape: !saving && !sendingThankYou,
+			disabled: saving || sendingThankYou
+		}}
 		class="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 backdrop-blur-sm sm:items-center sm:px-3 sm:py-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="event-emails-modal-title"
 	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={saving || sendingThankYou}
+			on:click={close}
+		></button>
 		<div
-			class="flex h-[100dvh] w-full flex-col bg-white shadow-xl sm:h-full sm:max-h-[92vh] sm:max-w-2xl sm:rounded-2xl"
+			class="relative z-10 flex h-[100dvh] w-full flex-col bg-white shadow-xl sm:h-full sm:max-h-[92vh] sm:max-w-2xl sm:rounded-2xl"
 		>
 			<!-- Header -->
 			<div class="flex items-center justify-between gap-2 border-b border-gray-200 px-4 py-3.5 sm:px-6">
@@ -202,15 +249,17 @@
 						<Icon icon="mdi:bell-ring-outline" class="h-5 w-5 text-[#AB46DD]" />
 					</div>
 					<div class="min-w-0">
-						<h2 class="truncate text-base font-semibold text-gray-900">Event emails</h2>
+						<h2 id="event-emails-modal-title" class="truncate text-base font-semibold text-gray-900">Event emails</h2>
 						<p class="truncate text-xs text-[#A5A6A6]">
 							Sent automatically for {eventTitle || 'this event'}
 						</p>
 					</div>
 				</div>
 				<button
-					class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EBECED]"
-					on:click={() => (open = false)}
+					type="button"
+					class="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EBECED] after:absolute after:-inset-1.5"
+					disabled={saving || sendingThankYou}
+					on:click={close}
 					aria-label="Close"
 				>
 					<Icon icon="mdi:close" class="text-lg text-gray-700" />
@@ -224,6 +273,12 @@
 							<div class="h-[68px] animate-pulse rounded-xl bg-gray-100"></div>
 						{/each}
 					</div>
+				{:else if loadError}
+					<InlineRetry
+						message="Couldn't load your event email settings"
+						detail={loadError}
+						onRetry={load}
+					/>
 				{:else}
 					<!-- ── Reminders ──────────────────────────────────────────── -->
 					<div class="mb-6">
@@ -236,14 +291,13 @@
 										: `${activeCount} switched on.`}
 								</p>
 							</div>
-							<!-- svelte-ignore a11y_no_static_element_interactions -->
-							<!-- svelte-ignore a11y_click_events_have_key_events -->
-							<div
+							<button
+								type="button"
 								role="switch"
 								aria-checked={remindersEnabled}
 								aria-label="All reminders"
 								on:click={() => (remindersEnabled = !remindersEnabled)}
-								class="relative mt-0.5 h-6 w-10 flex-shrink-0 cursor-pointer rounded-full transition-colors duration-300"
+								class="relative mt-0.5 h-6 w-10 flex-shrink-0 cursor-pointer rounded-full transition-colors duration-300 after:absolute after:-inset-2.5"
 								class:bg-gray-300={!remindersEnabled}
 								class:bg-[#131517]={remindersEnabled}
 							>
@@ -251,7 +305,7 @@
 									class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform duration-300"
 									class:translate-x-4={remindersEnabled}
 								></span>
-							</div>
+							</button>
 						</div>
 
 						<div class="space-y-2" class:opacity-50={!remindersEnabled}>
@@ -290,8 +344,9 @@
 												type="button"
 												on:click={() =>
 													(expandedKey = expandedKey === slot.key ? null : slot.key)}
-												class="flex-shrink-0 rounded-lg p-1.5 text-[#A5A6A6] transition hover:bg-gray-100 hover:text-gray-700"
+												class="relative flex-shrink-0 rounded-lg p-1.5 text-[#A5A6A6] transition hover:bg-gray-100 hover:text-gray-700 after:absolute after:inset-x-0 after:-inset-y-2"
 												aria-label="Edit message for {labelFor(slot.key)}"
+												aria-expanded={expandedKey === slot.key}
 											>
 												<Icon
 													icon="mdi:pencil-outline"
@@ -300,14 +355,16 @@
 											</button>
 										{/if}
 
-										<!-- svelte-ignore a11y_no_static_element_interactions -->
-										<!-- svelte-ignore a11y_click_events_have_key_events -->
-										<div
+										<!-- Disabled when it can no longer change (sent, window
+										     passed, or all reminders off), matching how it looks. -->
+										<button
+											type="button"
 											role="switch"
 											aria-checked={slot.enabled}
 											aria-label={labelFor(slot.key)}
+											disabled={locked}
 											on:click={() => toggleSlot(slot)}
-											class="relative h-6 w-10 flex-shrink-0 rounded-full transition-colors duration-300 {locked
+											class="relative h-6 w-10 flex-shrink-0 rounded-full transition-colors duration-300 after:absolute after:-inset-2.5 {locked
 												? 'cursor-not-allowed opacity-60'
 												: 'cursor-pointer'}"
 											class:bg-gray-300={!slot.enabled}
@@ -317,7 +374,7 @@
 												class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform duration-300"
 												class:translate-x-4={slot.enabled}
 											></span>
-										</div>
+										</button>
 									</div>
 
 									{#if expandedKey === slot.key && !sent && !past}
@@ -383,18 +440,27 @@
 											</span>
 										{/if}
 									</p>
-									<p class="text-xs text-[#B9BABA]">{thankYouCaption}</p>
+									{#if thankYouStatusError}
+										<InlineRetry
+											compact
+											message="Saved, but the send status didn't refresh"
+											retrying={refreshingStatus}
+											onRetry={refreshThankYouStatus}
+										/>
+									{:else}
+										<p class="text-xs text-[#B9BABA]">{thankYouCaption}</p>
+									{/if}
 								</div>
-								<!-- svelte-ignore a11y_no_static_element_interactions -->
-								<!-- svelte-ignore a11y_click_events_have_key_events -->
-								<div
+								<button
+									type="button"
 									role="switch"
 									aria-checked={thankYouEnabled}
 									aria-label="Thank-you email"
+									disabled={Boolean(settings?.thankYou?.sentAt)}
 									on:click={() => {
 										if (!settings?.thankYou?.sentAt) thankYouEnabled = !thankYouEnabled;
 									}}
-									class="relative h-6 w-10 flex-shrink-0 rounded-full transition-colors duration-300 {settings
+									class="relative h-6 w-10 flex-shrink-0 rounded-full transition-colors duration-300 after:absolute after:-inset-2.5 {settings
 										?.thankYou?.sentAt
 										? 'cursor-not-allowed opacity-60'
 										: 'cursor-pointer'}"
@@ -405,7 +471,7 @@
 										class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform duration-300"
 										class:translate-x-4={thankYouEnabled}
 									></span>
-								</div>
+								</button>
 							</div>
 
 							{#if thankYouEnabled && !settings?.thankYou?.sentAt}
@@ -472,15 +538,18 @@
 				{/if}
 				<div class="ml-auto flex items-center gap-2">
 					<button
-						on:click={() => (open = false)}
-						class="rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-sm text-[#626365] transition hover:bg-gray-50"
+						type="button"
+						on:click={close}
+						disabled={saving || sendingThankYou}
+						class="min-h-[44px] rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-sm text-[#626365] transition hover:bg-gray-50 disabled:opacity-50"
 					>
 						Close
 					</button>
 					<button
+						type="button"
 						on:click={save}
-						disabled={saving || loading}
-						class="flex items-center justify-center gap-2 rounded-lg bg-[#131517] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#2A2B30] disabled:cursor-not-allowed disabled:bg-[#969798]"
+						disabled={saving || loading || Boolean(loadError)}
+						class="flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#131517] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#2A2B30] disabled:cursor-not-allowed disabled:bg-[#969798]"
 					>
 						{#if saving}
 							<Icon icon="mdi:loading" class="animate-spin text-base" /> Saving…

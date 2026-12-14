@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from '@iconify/svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	export let collection: any;
 	export let type: string = 'subscription';
@@ -41,8 +42,9 @@
 			try {
 				const doc = new DOMParser().parseFromString(html, 'text/html');
 				return (doc.body?.textContent ?? '').replace(/\s+/g, ' ').trim();
-			} catch {
-				// fall through to the regex path
+			} catch (err) {
+				// The regex path below still yields the text; log so it is not silent.
+				reportNonFatal('collection-card:strip-html', err);
 			}
 		}
 

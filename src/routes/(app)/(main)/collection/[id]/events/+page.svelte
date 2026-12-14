@@ -2,7 +2,9 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import EventCard from '$lib/components/EventCard.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getCollectionEvents } from '$lib/services/event.services';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import CreatedEventModal from '../components/CreatedEventModal.svelte';
@@ -17,6 +19,8 @@
 	let activeModal: ActiveModal = 'none';
 	let events: any[] = [];
 	let loading = true;
+	/** Set when the list request failed — never shown as "No Events, yet". */
+	let loadError = false;
 
 	function openCollectionModal() { activeModal = 'collection'; }
 	function closeAllModals() { activeModal = 'none'; }
@@ -24,11 +28,17 @@
 	async function loadEvents() {
 		if (!collectionId) return;
 		loading = true;
+		loadError = false;
 		try {
 			const filter = activeTab === 'Upcoming' ? 'upcoming' : 'past';
 			events = await getCollectionEvents(collectionId, filter);
-		} catch { events = []; }
-		finally { loading = false; }
+		} catch (e) {
+			reportNonFatal('collection-events:list', e, { collectionId, tab: activeTab });
+			events = [];
+			loadError = true;
+		} finally {
+			loading = false;
+		}
 	}
 
 	onMount(() => loadEvents());
@@ -76,37 +86,19 @@
 
 <div class="px-2 sm:px-4">
 	<div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+		<!-- The add-event dialogs used to be rendered inside this <h1>, which made
+		     their whole content part of the page heading for screen readers and
+		     let them inherit its text-xl/semibold styles. They now sit at the end
+		     of the page. -->
 		<h1 class="flex items-center gap-2 text-xl font-semibold">
 			Events
 			<div class="ml-2 sm:ml-4">
-				<button on:click={openCollectionModal}
+				<button type="button" on:click={openCollectionModal}
+					aria-label="Add an event to this collection"
 					class="flex h-9 w-9 items-center justify-center rounded-full bg-[#EBECED] p-1 transition-colors duration-500 hover:bg-[#E8E8E8]">
 					<Icon icon="mdi:plus" class="h-6 w-6 text-[#616265]" />
 				</button>
 			</div>
-
-			<AddEventCollectionModal
-				open={activeModal === 'collection'}
-				on:close={closeAllModals}
-				on:createdEvent={() => (activeModal = 'created')}
-				on:externalEvent={() => (activeModal = 'external')}
-			/>
-
-			<CreatedEventModal
-				open={activeModal === 'created'}
-				{collectionId}
-				on:close={closeAllModals}
-				on:added={handleEventAdded}
-				on:collection={openCollectionModal}
-			/>
-
-			<ExternalEventModal
-				open={activeModal === 'external'}
-				{collectionId}
-				on:close={closeAllModals}
-				on:added={handleEventAdded}
-				on:collection={openCollectionModal}
-			/>
 		</h1>
 
 		<div class="h-10 w-fit shrink-0 rounded bg-[#EBECED] p-1 text-[#A1A2A2]">
@@ -147,6 +139,11 @@
 					</div>
 				{/each}
 			</div>
+		{:else if loadError}
+			<InlineRetry
+				message="Couldn't load this collection's {activeTab.toLowerCase()} events."
+				onRetry={loadEvents}
+			/>
 		{:else if groupedEvents.size === 0}
 			<div class="mt-20 flex flex-col items-center justify-center gap-4">
 				<img src="/noEvent.svg" alt="No Events" class="ml-4 h-60 w-60" />
@@ -154,7 +151,7 @@
 				<p class="max-w-md text-center text-[#A2ACB2]">
 					This collection has no {activeTab.toLowerCase()} events.
 				</p>
-				<button on:click={openCollectionModal}
+				<button type="button" on:click={openCollectionModal}
 					class="flex items-center rounded-2xl bg-[#EFEFEF] px-3 py-1 text-[#A0A1A3]">
 					<Icon icon="mdi:plus" class="text-xl" /> Add Event
 				</button>
@@ -183,4 +180,27 @@
 			{/each}
 		{/if}
 	</div>
+
+	<AddEventCollectionModal
+		open={activeModal === 'collection'}
+		on:close={closeAllModals}
+		on:createdEvent={() => (activeModal = 'created')}
+		on:externalEvent={() => (activeModal = 'external')}
+	/>
+
+	<CreatedEventModal
+		open={activeModal === 'created'}
+		{collectionId}
+		on:close={closeAllModals}
+		on:added={handleEventAdded}
+		on:collection={openCollectionModal}
+	/>
+
+	<ExternalEventModal
+		open={activeModal === 'external'}
+		{collectionId}
+		on:close={closeAllModals}
+		on:added={handleEventAdded}
+		on:collection={openCollectionModal}
+	/>
 </div>

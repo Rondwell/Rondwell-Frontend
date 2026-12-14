@@ -6,13 +6,15 @@
   import { authState, setUser, setVerified } from '$lib/stores/auth.store';
   import { toast } from '$lib/stores/toast.store';
   import { setPostAuthRedirect, resolvePostAuthRedirect, withReturnUrl } from '$lib/utils/redirect';
-  import { isValidEmail, isValidPhone } from '$lib/utils/validation';
+  import { isValidEmail } from '$lib/utils/validation';
   import { onMount } from 'svelte';
   import Header from './components/Header.svelte';
 
+  // Sign-in is email-only. The phone toggle was removed rather than enabled:
+  // the API accepts phone OTPs, but a new phone number cannot complete sign-up
+  // (accounts require an email) and phone numbers saved in Settings are never
+  // verified, so a phone code would authenticate against an unproven number.
   let email = $page.url.searchParams.get('email') || '';
-  let phone = '';
-  let usePhone = false;
   let errorMsg = '';
   let googleLoading = false;
   let passkeyLoading = false;
@@ -123,12 +125,11 @@
   }
 
   async function handlePasskeySignIn() {
-    if (!email && !usePhone) {
+    const contact = email.trim();
+    if (!contact) {
       errorMsg = 'Please enter your email first to sign in with a passkey.';
       return;
     }
-    const contact = usePhone ? phone : email;
-    if (!contact) { errorMsg = 'Please enter your email first.'; return; }
 
     passkeyLoading = true;
     errorMsg = '';
@@ -216,35 +217,26 @@
     }
   }
 
-  const toggleInputType = () => {
-    usePhone = !usePhone;
-    errorMsg = '';
-  };
-
   async function handleClick() {
-    if (!usePhone && !email) { errorMsg = 'Please enter your email'; return; }
-    if (usePhone && !phone) { errorMsg = 'Please enter your phone number'; return; }
+    if (!email) { errorMsg = 'Please enter your email'; return; }
 
     // Validate format before sending an OTP so malformed input is rejected up front.
-    if (!usePhone && !isValidEmail(email)) {
+    if (!isValidEmail(email)) {
       errorMsg = 'Please enter a valid email address (e.g. you@example.com)';
       return;
     }
-    if (usePhone && !isValidPhone(phone)) {
-      errorMsg = 'Please enter a valid phone number';
-      return;
-    }
 
-    const contact = usePhone ? phone.trim() : email.trim();
+    const contact = email.trim();
     errorMsg = '';
 
     try {
       // H-14 — `isNewUser` is gone from the OTP-request response, and with it
       // the `pending-is-new-user` handoff. It was written to localStorage on a
       // PUBLIC page, so the enumeration answer outlived the request.
-      await smartRequestOTP(contact, usePhone);
+      await smartRequestOTP(contact, false);
       localStorage.setItem('pending-email', contact);
-      localStorage.setItem('pending-is-phone', usePhone ? '1' : '0');
+      // Clear any phone flag left by an older build so /auth/verify treats this as email.
+      localStorage.removeItem('pending-is-phone');
       // Carry any pending destination (e.g. an admin invitation) forward.
       goto(withReturnUrl(`/auth/verify?email=${encodeURIComponent(contact)}`, $page.url));
     } catch (err) {
@@ -283,57 +275,16 @@
 
 			<div class="space-y-4">
 				<div>
-					<div class="mb-2 flex items-center justify-between">
-						<label for="contact" class="mb-1 block text-sm font-medium">
-							{usePhone ? 'Phone Number' : 'Email'}
-						</label>
-						<!-- Toggle between phone/emails -->
-						<button
-							type="button"
-							disabled
-							class="flex items-center gap-1 text-xs text-gray-400 cursor-not-allowed opacity-50"
-							title="Phone number login coming soon"
-						>
-							<svg
-								width="14"
-								height="17"
-								viewBox="0 0 14 17"
-								fill="none"
-								xmlns="http://www.w3.org/2000/svg"
-							>
-								<path
-									d="M8.0625 3.75H5.0625C4.755 3.75 4.5 3.495 4.5 3.1875C4.5 2.88 4.755 2.625 5.0625 2.625H8.0625C8.37 2.625 8.625 2.88 8.625 3.1875C8.625 3.495 8.37 3.75 8.0625 3.75Z"
-									fill="#A9A8A7"
-								/>
-								<path
-									d="M6.56094 13.9578C5.60844 13.9578 4.83594 13.1853 4.83594 12.2328C4.83594 11.2803 5.60844 10.5078 6.56094 10.5078C7.51344 10.5078 8.28594 11.2803 8.28594 12.2328C8.28594 13.1853 7.51344 13.9578 6.56094 13.9578ZM6.56094 11.6253C6.23094 11.6253 5.96094 11.8953 5.96094 12.2253C5.96094 12.5553 6.23094 12.8253 6.56094 12.8253C6.89094 12.8253 7.16094 12.5553 7.16094 12.2253C7.16094 11.8953 6.89094 11.6253 6.56094 11.6253Z"
-									fill="#A9A8A7"
-								/>
-								<path
-									d="M8.8125 16.125H4.3125C1.005 16.125 0 15.12 0 11.8125V4.3125C0 1.005 1.005 0 4.3125 0H8.8125C12.12 0 13.125 1.005 13.125 4.3125V11.8125C13.125 15.12 12.12 16.125 8.8125 16.125ZM4.3125 1.125C1.6275 1.125 1.125 1.635 1.125 4.3125V11.8125C1.125 14.49 1.6275 15 4.3125 15H8.8125C11.4975 15 12 14.49 12 11.8125V4.3125C12 1.635 11.4975 1.125 8.8125 1.125H4.3125Z"
-									fill="#A9A8A7"
-								/>
-							</svg>
-
-							Use {usePhone ? 'Email' : 'Phone Number'}
-						</button>
-					</div>
-
-					{#if usePhone}
-						<input
-							bind:value={phone}
-							type="tel"
-							placeholder="+1 234 567 8901"
-							class="h-[41.25px] w-full rounded-md border border-gray-300 px-3 py-2 focus:ring-2 focus:ring-black focus:outline-none"
-						/>
-					{:else}
-						<input
-							bind:value={email}
-							type="email"
-							placeholder="you@email.com"
-							class="h-[41.25px] w-full rounded-md border border-gray-300 px-3 py-2 focus:ring-2 focus:ring-black focus:outline-none"
-						/>
-					{/if}
+					<label for="contact" class="mb-2 block text-sm font-medium">Email</label>
+					<input
+						id="contact"
+						bind:value={email}
+						type="email"
+						inputmode="email"
+						autocomplete="email"
+						placeholder="you@email.com"
+						class="h-[41.25px] w-full rounded-md border border-gray-300 px-3 py-2 focus:ring-2 focus:ring-black focus:outline-none"
+					/>
 				</div>
 
 
@@ -343,11 +294,12 @@
 
 				<!-- Main action button -->
 				<button
+					type="button"
 					on:click={handleClick}
 					disabled={loading}
 					class="w-full rounded-md bg-black py-2 font-medium text-white hover:bg-gray-800 disabled:opacity-60"
 				>
-					{loading ? 'Sending OTP...' : `Continue With ${usePhone ? 'Phone' : 'Email'}`}
+					{loading ? 'Sending OTP...' : 'Continue With Email'}
 				</button>
 
 				{#if errorMsg}
@@ -359,6 +311,7 @@
 
 				<!-- Google sign in button -->
 				<button
+					type="button"
 					on:click={triggerGoogleSignIn}
 					disabled={googleLoading || loading}
 					class="flex w-full items-center justify-center space-x-2 rounded-md bg-[#F4F2F1] py-2 text-[#7C7C7E] hover:bg-[#EBE9E8] disabled:opacity-60"
@@ -381,6 +334,7 @@
 
 				<!-- Passkey sign in button -->
 				<button
+					type="button"
 					on:click={handlePasskeySignIn}
 					disabled={passkeyLoading || loading}
 					class="flex w-full items-center justify-center space-x-2 rounded-md bg-[#F4F2F1] py-2 text-[#7C7C7E] hover:bg-[#EBE9E8] disabled:opacity-60"

@@ -13,11 +13,13 @@
 	import { page } from '$app/stores';
 	import Icon from '@iconify/svelte';
 	import MediaViewer from '$lib/components/MediaViewer.svelte';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
+	import PromptModal from '$lib/components/PromptModal.svelte';
 	import { getEventTheme } from '$lib/stores/eventTheme';
+	import { toast } from '$lib/stores/toast.store';
 	import { colors, type Color } from '$lib/utils/colors';
 	import { isAuthenticated } from '$lib/stores/auth.store';
 	import {
-		getMemories,
 		likeMemory,
 		memoryErrorCopy,
 		reportMemory,
@@ -34,6 +36,12 @@
 	let loading = true;
 	/** Set when the server refuses the feed — carries WHY, not just "no". */
 	let gate: { message: string; code: string } | null = null;
+	/**
+	 * Set when the feed could not be fetched at all (5xx, network). Kept apart
+	 * from an empty gallery: "be the first to share" is the wrong thing to tell
+	 * someone whose photos are there but did not load.
+	 */
+	let loadError = '';
 
 	let uploading = false;
 	let uploadError = '';
@@ -43,14 +51,43 @@
 	let viewerOpen = false;
 	let viewerIndex = 0;
 
+	/**
+	 * Reporting and removing used to share one shape — a `confirm()` — even
+	 * though they are not the same act. Reporting sends someone else's photo to
+	 * the host for review and the API stores a reason, so it asks for one.
+	 * Removing deletes your own photo for everyone, so it is a danger confirm.
+	 */
+	let reportTarget: Memory | null = null;
+	let reporting = false;
+	let reportError = '';
+
+	let removeTarget: Memory | null = null;
+	let removing = false;
+	let removeError = '';
+
+	const REPORT_REASONS = [
+		'Inappropriate content',
+		'Not from this event',
+		"I'm in this photo",
+		'Copyright',
+		'Spam'
+	];
+
 	$: viewerItems = memories.map((m) => ({ url: m.url, type: m.type, title: m.title }));
 
 	async function load() {
 		loading = true;
 		gate = null;
+		loadError = '';
 		try {
 			const res = await fetchFeed();
 			memories = res;
+		} catch (err) {
+			memories = [];
+			// Not `memoryErrorCopy`: its fallback echoes `err.message`, which for a
+			// failed fetch is transport detail no guest should read.
+			console.warn('[memories] feed failed to load', err);
+			loadError = "We couldn't load this event's photos. Check your connection and try again.";
 		} finally {
 			loading = false;
 		}
@@ -77,14 +114,19 @@
 				};
 				return [];
 			}
-			if (!res.ok) return [];
+			if (!res.ok) {
+				// A 5xx is neither a permission answer nor an empty gallery.
+				// Surface it so the page can offer a retry.
+				throw new Error(`Memories feed returned ${res.status}`);
+			}
 			const json = await res.json();
 			return json?.data ?? [];
-		} catch {
-			// A network failure is not a permission answer — fall back to the
-			// service, which returns an empty list rather than a false 403.
-			const fallback = await getMemories(eventId, { limit: 100 });
-			return fallback.data;
+		} catch (err) {
+			// A network failure is neither a permission answer nor an empty
+			// gallery. `getMemories` is deliberately NOT used as a fallback here:
+			// it folds every failure into `[]`, which would put "be the first to
+			// share a memory" in front of a guest whose photos simply didn't load.
+			throw err;
 		}
 	}
 
@@ -133,30 +175,80 @@
 				m.id === memory.id ? { ...m, likedByMe: res.liked, likeCount: res.likeCount } : m
 			);
 		} catch (err) {
-			uploadError = memoryErrorCopy(err, 'Could not like this photo.');
+			toast.error(memoryErrorCopy(err, 'Could not like this photo.'));
 		}
 	}
 
-	async function report(memory: Memory) {
-		if (!confirm('Report this photo to the host?')) return;
+	/** Who took the photo, for dialog copy and image alt text. */
+	function creditOf(memory: Memory): string {
+		return memory.uploaderName?.trim() || 'a guest';
+	}
+
+	function describePhoto(memory: Memory): string {
+		const noun = memory.type === 'VIDEO' ? 'Video' : 'Photo';
+		return memory.title?.trim() ? `${noun}: ${memory.title.trim()}` : `${noun} by ${creditOf(memory)}`;
+	}
+
+	function askReport(memory: Memory) {
+		reportTarget = memory;
+		reportError = '';
+	}
+
+	function cancelReport() {
+		if (reporting) return;
+		reportTarget = null;
+		reportError = '';
+	}
+
+	async function submitReport(reason: string) {
+		const memory = reportTarget;
+		if (!memory || reporting) return;
+		reporting = true;
+		reportError = '';
 		try {
-			const res = await reportMemory(eventId, memory.id);
-			uploadNotice = res.alreadyReported
-				? 'You already reported this photo.'
-				: 'Thanks — the host has been notified.';
+			const res = await reportMemory(eventId, memory.id, reason);
+			reportTarget = null;
+			if (res.alreadyReported) {
+				toast.info('You already reported this photo — the host has it.');
+			} else {
+				toast.success('Thanks — the host has been notified.');
+			}
+			// A report can tip the photo over the auto-hide threshold; refetch so
+			// the grid matches what everyone else now sees.
 			if (res.hidden) await load();
 		} catch (err) {
-			uploadError = memoryErrorCopy(err, 'Could not report this photo.');
+			// Keep the dialog open with the typed reason intact.
+			reportError = memoryErrorCopy(err, 'Could not report this photo.');
+		} finally {
+			reporting = false;
 		}
 	}
 
-	async function removeMine(memory: Memory) {
-		if (!confirm('Remove your photo?')) return;
+	function askRemove(memory: Memory) {
+		removeTarget = memory;
+		removeError = '';
+	}
+
+	function cancelRemove() {
+		if (removing) return;
+		removeTarget = null;
+		removeError = '';
+	}
+
+	async function confirmRemove() {
+		const memory = removeTarget;
+		if (!memory || removing) return;
+		removing = true;
+		removeError = '';
 		try {
 			await deleteMemory(eventId, memory.id);
 			memories = memories.filter((m) => m.id !== memory.id);
+			removeTarget = null;
+			toast.success('Photo removed.');
 		} catch (err) {
-			uploadError = memoryErrorCopy(err, 'Could not remove the photo.');
+			removeError = memoryErrorCopy(err, 'Could not remove the photo.');
+		} finally {
+			removing = false;
 		}
 	}
 </script>
@@ -176,9 +268,10 @@
 
 		{#if !gate && $isAuthenticated}
 			<button
+				type="button"
 				on:click={() => fileInput?.click()}
 				disabled={uploading}
-				class="flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
+				class="flex min-h-[44px] items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
 				style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 			>
 				<Icon icon={uploading ? 'mdi:loading' : 'mdi:camera-plus-outline'} class="h-4 w-4 {uploading ? 'animate-spin' : ''}" />
@@ -248,6 +341,27 @@
 				</a>
 			{/if}
 		</div>
+	{:else if loadError}
+		<div class="rounded-2xl p-10 text-center" style="background-color: {themeColor.cover};" role="alert">
+			<div
+				class="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full"
+				style="background-color: {themeColor.smallCover};"
+			>
+				<Icon icon="mdi:cloud-alert-outline" class="h-7 w-7" style="color: {themeColor.text};" />
+			</div>
+			<h3 class="mb-1 text-lg font-semibold" style="color: {themeColor.text};">
+				Photos are unavailable right now
+			</h3>
+			<p class="mx-auto max-w-sm text-sm" style="color: {themeColor.lightText};">{loadError}</p>
+			<button
+				type="button"
+				on:click={load}
+				class="mt-5 inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-5 py-2 text-sm font-medium transition-opacity hover:opacity-90"
+				style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
+			>
+				<Icon icon="mdi:refresh" class="h-4 w-4" /> Try again
+			</button>
+		</div>
 	{:else if memories.length === 0}
 		<div class="rounded-2xl p-10 text-center" style="background-color: {themeColor.cover};">
 			<div
@@ -269,7 +383,9 @@
 			{#each memories as memory, i (memory.id)}
 				<div class="group relative mb-3 break-inside-avoid overflow-hidden rounded-2xl">
 					<button
+						type="button"
 						class="block w-full"
+						aria-label="Open {describePhoto(memory)}"
 						on:click={() => {
 							viewerIndex = i;
 							viewerOpen = true;
@@ -312,9 +428,11 @@
 							<span class="flex-1 truncate text-xs font-medium text-white">{memory.uploaderName}</span>
 
 							<button
+								type="button"
 								on:click|stopPropagation={() => toggleLike(memory)}
-								class="flex items-center gap-1 rounded-full bg-white/20 px-2 py-1 text-[11px] text-white backdrop-blur-sm transition-colors hover:bg-white/30"
-								aria-label="Like"
+								class="flex min-h-[32px] items-center gap-1 rounded-full bg-white/20 px-2 py-1 text-[11px] text-white backdrop-blur-sm transition-colors hover:bg-white/30"
+								aria-label={memory.likedByMe ? 'Unlike this photo' : 'Like this photo'}
+								aria-pressed={memory.likedByMe}
 							>
 								<Icon
 									icon={memory.likedByMe ? 'mdi:heart' : 'mdi:heart-outline'}
@@ -325,16 +443,20 @@
 
 							{#if memory.isMine}
 								<button
-									on:click|stopPropagation={() => removeMine(memory)}
-									class="rounded-full bg-white/20 p-1 text-white backdrop-blur-sm transition-colors hover:bg-white/30"
+									type="button"
+									on:click|stopPropagation={() => askRemove(memory)}
+									class="flex h-8 w-8 items-center justify-center rounded-full bg-white/20 text-white backdrop-blur-sm transition-colors hover:bg-white/30"
 									aria-label="Remove my photo"
 								>
 									<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" />
 								</button>
 							{:else}
+								<!-- Visible on touch screens and on keyboard focus too — a
+								     hover-only control is unreachable for both. -->
 								<button
-									on:click|stopPropagation={() => report(memory)}
-									class="rounded-full bg-white/20 p-1 text-white opacity-0 backdrop-blur-sm transition-all hover:bg-white/30 group-hover:opacity-100"
+									type="button"
+									on:click|stopPropagation={() => askReport(memory)}
+									class="flex h-8 w-8 items-center justify-center rounded-full bg-white/20 text-white backdrop-blur-sm transition-all hover:bg-white/30 focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
 									aria-label="Report this photo"
 								>
 									<Icon icon="mdi:flag-outline" class="h-3.5 w-3.5" />
@@ -354,4 +476,39 @@
 	items={viewerItems}
 	theme={themeColor}
 	on:close={() => (viewerOpen = false)}
+/>
+
+<!-- One dialog of each kind for the whole grid, driven by its target. -->
+<PromptModal
+	open={reportTarget !== null}
+	title="Report this photo?"
+	message={reportTarget
+		? `The host will review this ${reportTarget.type === 'VIDEO' ? 'video' : 'photo'} from ${creditOf(reportTarget)}. They won't see that the report came from you.`
+		: ''}
+	label="What's wrong with it?"
+	placeholder="Tell the host what's wrong…"
+	presets={REPORT_REASONS}
+	required
+	maxLength={300}
+	confirmLabel={reporting ? 'Reporting…' : 'Send report'}
+	busy={reporting}
+	{themeColor}
+	errorMessage={reportError || null}
+	onSubmit={submitReport}
+	onCancel={cancelReport}
+/>
+
+<ConfirmModal
+	open={removeTarget !== null}
+	title="Remove your photo?"
+	message="It disappears from this event's gallery for everyone, including any likes it had."
+	detail="This cannot be undone. You can upload it again while uploads are open."
+	confirmLabel={removing ? 'Removing…' : 'Remove photo'}
+	cancelLabel="Keep it"
+	danger
+	busy={removing}
+	{themeColor}
+	errorMessage={removeError || null}
+	onConfirm={confirmRemove}
+	onCancel={cancelRemove}
 />

@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { page } from '$app/stores';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import MediaViewer from '$lib/components/MediaViewer.svelte';
 	import { getEventFaqs, getEventMedia } from '$lib/services/event.services';
 	import { clickOutside } from '$lib/utils/constant';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { downloadCsv, exportFilename, toCsv } from '$lib/utils/csv';
 	import { colors } from '$lib/utils/colors';
 	import Icon from '@iconify/svelte';
@@ -48,6 +50,9 @@
 	let faqs: any[] = [];
 	let loadingMedia = true;
 	let loadingFaqs = true;
+	// Failed loads; the empty states would otherwise claim nothing was uploaded.
+	let mediaError = false;
+	let faqsError = false;
 	let mediaTypeFilter = 'All';
 
 	const mediaTypes = [
@@ -60,11 +65,13 @@
 	async function loadMedia() {
 		if (!eventId) return;
 		loadingMedia = true;
+		mediaError = false;
 		try {
 			const typeParam = mediaTypeFilter !== 'All' ? mediaTypeFilter : undefined;
 			mediaItems = await getEventMedia(eventId, typeParam);
 		} catch (e) {
-			console.error('Failed to load media:', e);
+			reportNonFatal('event-media:load', e, { eventId });
+			mediaError = true;
 		} finally {
 			loadingMedia = false;
 		}
@@ -73,10 +80,12 @@
 	async function loadFaqs() {
 		if (!eventId) return;
 		loadingFaqs = true;
+		faqsError = false;
 		try {
 			faqs = await getEventFaqs(eventId);
 		} catch (e) {
-			console.error('Failed to load faqs:', e);
+			reportNonFatal('event-faqs:load', e, { eventId });
+			faqsError = true;
 		} finally {
 			loadingFaqs = false;
 		}
@@ -198,6 +207,7 @@
 			</p>
 		</div>
 		<button
+			type="button"
 			on:click={() => (showUploadModal = true)}
 			class="flex items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white hover:bg-gray-800 sm:w-fit"
 		>
@@ -239,6 +249,7 @@
 			>
 			<div use:clickOutside={() => (showMediaFilter = false)} class="relative">
 				<button
+					type="button"
 					on:click={() => (showMediaFilter = !showMediaFilter)}
 					class="flex flex-shrink-0 items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm"
 				>
@@ -250,6 +261,7 @@
 					>
 						{#each mediaTypes as mt}
 							<button
+								type="button"
 								on:click={() => applyMediaTypeFilter(mt.value)}
 								class="flex w-full cursor-pointer items-center gap-2 rounded-md p-2 hover:bg-[#EBECED] {mediaTypeFilter ===
 								mt.value
@@ -282,6 +294,8 @@
 				</div>
 			{/each}
 		</div>
+	{:else if mediaError}
+		<InlineRetry class="mb-8" message="Media couldn't be loaded." onRetry={loadMedia} />
 	{:else if filteredMedia.length > 0}
 		<div class="mb-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
 			{#each filteredMedia as media, mediaIdx}
@@ -343,6 +357,7 @@
 							}}
 						>
 							<button
+								type="button"
 								bind:this={mediaButtonEls[mediaId]}
 								on:click={() => (showMediaAction = showMediaAction === mediaId ? null : mediaId)}
 								class="text-gray-500"
@@ -358,6 +373,7 @@
 									showMediaAction = null;
 									loadMedia();
 								}}
+								on:close={() => (showMediaAction = null)}
 							/>
 						</div>
 					</div>
@@ -379,6 +395,7 @@
 				<p class="text-sm text-gray-500">Provide quick answers to common attendee questions</p>
 			</div>
 			<button
+				type="button"
 				on:click={openCreateFaq}
 				class="flex items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white hover:bg-gray-800 sm:w-fit"
 			>
@@ -420,6 +437,7 @@
 				>
 				<div use:clickOutside={() => (showFaqFilter = false)} class="relative">
 					<button
+						type="button"
 						on:click={() => (showFaqFilter = !showFaqFilter)}
 						class="flex flex-shrink-0 items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm"
 					>
@@ -431,6 +449,7 @@
 						>
 							{#each faqCategories as cat}
 								<button
+									type="button"
 									on:click={() => {
 										faqCategoryFilter = cat;
 										showFaqFilter = false;
@@ -467,6 +486,8 @@
 					</div>
 				{/each}
 			</div>
+		{:else if faqsError}
+			<InlineRetry message="FAQs couldn't be loaded." onRetry={loadFaqs} />
 		{:else if filteredFaqs.length > 0}
 			<div class="space-y-3">
 				{#each filteredFaqs as faq}
@@ -476,6 +497,7 @@
 						<!-- Accordion Header -->
 						<div class="flex items-center justify-between px-4 py-3">
 							<button
+								type="button"
 								on:click={() => toggleFaq(faqId)}
 								class="flex flex-1 items-center gap-3 text-left"
 							>
@@ -506,6 +528,7 @@
 									}}
 								>
 									<button
+										type="button"
 										bind:this={faqButtonEls[faqId]}
 										on:click={() => (showFaqAction = showFaqAction === faqId ? null : faqId)}
 										class="text-gray-400 hover:text-gray-600"
@@ -522,6 +545,7 @@
 											showFaqAction = null;
 											loadFaqs();
 										}}
+										on:close={() => (showFaqAction = null)}
 									/>
 								</div>
 							</div>

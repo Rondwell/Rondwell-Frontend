@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher, onMount } from 'svelte';
+	import { modal } from '$lib/actions/modal';
 	import { searchStockImages, type StockImage } from '$lib/services/stockImages.services';
 
 	const dispatch = createEventDispatcher();
@@ -135,7 +136,21 @@
 </script>
 
 {#if open}
-	<div class="fixed inset-0 z-50 flex items-start justify-center bg-black/50 py-6 sm:items-center">
+	<div
+		use:modal={{ onClose: close }}
+		class="fixed inset-0 z-50 flex items-start justify-center bg-black/50 py-6 sm:items-center"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="image-selector-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close image picker"
+			class="fixed inset-0 cursor-default"
+			on:click={close}
+		></button>
 		<!--
 			Bounded height + internal scrolling: the header/upload/search stay
 			pinned while the sidebar and image grid each scroll on their own. This
@@ -143,12 +158,14 @@
 			photos load.
 		-->
 		<div
-			class="flex h-full max-h-[92vh] w-[846px] max-w-[90%] flex-col gap-2 overflow-hidden rounded-xl bg-white p-4 shadow-xl md:h-[600px]"
+			class="relative z-10 flex h-full max-h-[92vh] w-[846px] max-w-[90%] flex-col gap-2 overflow-hidden rounded-xl bg-white p-4 shadow-xl md:h-[600px]"
 		>
 			<!-- Header -->
 			<div class="flex flex-shrink-0 items-center justify-between">
-				<h2 class="w-full text-center font-semibold text-black">Choose Image</h2>
+				<h2 id="image-selector-title" class="w-full text-center font-semibold text-black">Choose Image</h2>
 				<button
+					type="button"
+					aria-label="Close"
 					on:click={close}
 					class="flex h-[25px] w-[25px] items-center justify-center rounded-full bg-[#EBECED] text-[#616265]"
 				>
@@ -158,6 +175,7 @@
 
 			<!-- Upload area -->
 			<button
+				type="button"
 				class="h-[116px] w-full flex-shrink-0 cursor-pointer rounded-lg bg-[#EFF0F0] p-6 text-center"
 				class:border-blue-500={dragOver}
 				on:dragover|preventDefault={() => (dragOver = true)}
@@ -185,6 +203,7 @@
 					bind:value={searchQuery}
 					on:input={onSearchInput}
 					placeholder="Search free photos"
+					aria-label="Search free photos"
 					class="h-[43px] w-full rounded-lg border border-gray-300 bg-[#FFFFFF] py-2 pr-4 pl-10 text-gray-700 placeholder-[#C5C6C6] focus:ring-0 focus:outline-none"
 				/>
 				<span class="absolute top-2.5 left-3 text-gray-400">
@@ -202,6 +221,8 @@
 				>
 					{#each categories as cat}
 						<button
+							type="button"
+							aria-pressed={cat === selectedCategory}
 							class="w-fit flex-shrink-0 cursor-pointer rounded-md p-2 text-left text-black hover:bg-gray-100 md:w-full md:rounded {cat ===
 							selectedCategory
 								? 'bg-[#EBECEC]'
@@ -231,6 +252,7 @@
 						<div class="flex h-full flex-col items-center justify-center gap-3 py-10 text-center">
 							<p class="text-sm text-gray-500">{errorMsg}</p>
 							<button
+								type="button"
 								class="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800"
 								on:click={() => loadImages(selectedCategory, searchQuery)}
 							>
@@ -244,6 +266,7 @@
 							{#each stockImages as image (image.id)}
 								<div class="group relative overflow-hidden rounded-lg">
 									<button
+										type="button"
 										class="block h-full w-full"
 										on:click={() => chooseStockImage(image)}
 										title={image.alt}

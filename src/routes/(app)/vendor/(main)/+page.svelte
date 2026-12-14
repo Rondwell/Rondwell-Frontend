@@ -1,5 +1,6 @@
 <script lang="ts">
 	import DashboardSkeleton from '$lib/components/DashboardSkeleton.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getActiveProfile, type UserProfileData } from '$lib/services/profile.services';
 	import {
 		getAnalyticsSummary,
@@ -10,6 +11,7 @@
 	} from '$lib/services/vendor.services';
 	import { toast } from '$lib/stores/toast.store';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
@@ -22,6 +24,15 @@
 	let isPublic = true;
 	let showVisibilityDropdown = false;
 	let visibilityUpdating = false;
+	let visibilityTrigger: HTMLButtonElement;
+
+	// P1-10: each section fails on its own and says so, instead of showing 0 /
+	// "No … yet" / a "Public" badge that was never actually loaded.
+	let profileError = false;
+	let visibilityError = false;
+	let productsError = false;
+	let collabsError = false;
+	let analyticsError = false;
 
 	// Stats
 	let activeListings = 0;
@@ -52,73 +63,101 @@
 		return `${days}d ago`;
 	};
 
-	onMount(async () => {
+	async function loadProfile() {
+		profileError = false;
 		try {
 			const profile = await getActiveProfile();
 			profileData = profile;
 			const vd = (profile as any)?.vendorDetails;
 			vendorName = vd?.businessName || profile?.name || 'Vendor';
 			logoUrl = vd?.logoUrl || profile?.profilePictureUrl || '';
-			vendorSlug = profile?.publicProfileSlug || '';
-
-			try {
-				const vendorProfile = await getVendorProfile();
-				if (vendorProfile) {
-					vendorSlug = vendorProfile.publicProfileSlug || vendorSlug;
-					isPublic = vendorProfile.publicProfileSettings?.showContactInfo !== false;
-				}
-			} catch {
-				// vendor profile optional
-			}
-
-			try {
-				const productsResult = await getProducts({ limit: 3 });
-				const allProducts = Array.isArray(productsResult)
-					? productsResult
-					: productsResult?.data || productsResult?.products || [];
-				latestProducts = allProducts.slice(0, 3);
-				const allProductsFull = await getProducts({ limit: 1000 });
-				const fullList = Array.isArray(allProductsFull)
-					? allProductsFull
-					: allProductsFull?.data || allProductsFull?.products || [];
-				activeListings = fullList.length;
-			} catch {
-				latestProducts = [];
-			}
-
-			try {
-				const collabResult = await getCollaborations({
-					limit: 5,
-					sortBy: 'createdAt',
-					sortOrder: 'desc'
-				});
-				const allCollabs = collabResult?.collaborations || collabResult?.data || [];
-				collaborationRequests = allCollabs.slice(0, 3);
-				pendingOrders = allCollabs.filter((c: any) => c.status?.toLowerCase() === 'pending').length;
-				acceptedOrders = allCollabs.filter((c: any) =>
-					['accepted', 'confirmed', 'in_progress'].includes(c.status?.toLowerCase())
-				).length;
-			} catch {
-				collaborationRequests = [];
-			}
-
-			try {
-				const analytics = await getAnalyticsSummary();
-				if (analytics) {
-					totalRevenue = formatCurrency(analytics.totalRevenue || 0);
-					profileViews = analytics.profileViews?.toLocaleString() || '0';
-					conversionRate = analytics.conversionRate ? `${analytics.conversionRate}%` : '0%';
-				}
-			} catch {
-				// analytics optional
-			}
-
-			hasActivity = latestProducts.length > 0 || collaborationRequests.length > 0;
-		} catch (err) {
-			console.error('Failed to load vendor dashboard:', err);
-		} finally {
-			loading = false;
+			vendorSlug = profile?.publicProfileSlug || vendorSlug;
+		} catch (e) {
+			profileError = true;
+			reportNonFatal('vendor-dashboard:profile', e);
 		}
+	}
+
+	async function loadVisibility() {
+		visibilityError = false;
+		try {
+			const vendorProfile = await getVendorProfile();
+			if (vendorProfile) {
+				vendorSlug = vendorProfile.publicProfileSlug || vendorSlug;
+				isPublic = vendorProfile.publicProfileSettings?.showContactInfo !== false;
+			}
+		} catch (e) {
+			// Without this we would claim "Public" without knowing.
+			visibilityError = true;
+			reportNonFatal('vendor-dashboard:visibility', e);
+		}
+	}
+
+	async function loadProducts() {
+		productsError = false;
+		try {
+			const productsResult = await getProducts({ limit: 3 });
+			const allProducts = Array.isArray(productsResult)
+				? productsResult
+				: productsResult?.data || productsResult?.products || [];
+			latestProducts = allProducts.slice(0, 3);
+			const allProductsFull = await getProducts({ limit: 1000 });
+			const fullList = Array.isArray(allProductsFull)
+				? allProductsFull
+				: allProductsFull?.data || allProductsFull?.products || [];
+			activeListings = fullList.length;
+		} catch (e) {
+			latestProducts = [];
+			productsError = true;
+			reportNonFatal('vendor-dashboard:products', e);
+		}
+	}
+
+	async function loadCollaborations() {
+		collabsError = false;
+		try {
+			const collabResult = await getCollaborations({
+				limit: 5,
+				sortBy: 'createdAt',
+				sortOrder: 'desc'
+			});
+			const allCollabs = collabResult?.collaborations || collabResult?.data || [];
+			collaborationRequests = allCollabs.slice(0, 3);
+			pendingOrders = allCollabs.filter((c: any) => c.status?.toLowerCase() === 'pending').length;
+			acceptedOrders = allCollabs.filter((c: any) =>
+				['accepted', 'confirmed', 'in_progress'].includes(c.status?.toLowerCase())
+			).length;
+		} catch (e) {
+			collaborationRequests = [];
+			collabsError = true;
+			reportNonFatal('vendor-dashboard:collaborations', e);
+		}
+	}
+
+	async function loadAnalytics() {
+		analyticsError = false;
+		try {
+			const analytics = await getAnalyticsSummary();
+			if (analytics) {
+				totalRevenue = formatCurrency(analytics.totalRevenue || 0);
+				profileViews = analytics.profileViews?.toLocaleString() || '0';
+				conversionRate = analytics.conversionRate ? `${analytics.conversionRate}%` : '0%';
+			}
+		} catch (e) {
+			analyticsError = true;
+			reportNonFatal('vendor-dashboard:analytics', e);
+		}
+	}
+
+	onMount(async () => {
+		// Same order as before, but a failure in one section no longer blanks the rest.
+		await loadProfile();
+		await loadVisibility();
+		await loadProducts();
+		await loadCollaborations();
+		await loadAnalytics();
+		hasActivity = latestProducts.length > 0 || collaborationRequests.length > 0;
+		loading = false;
 	});
 
 	$: topStatsRow1 = [
@@ -128,7 +167,9 @@
 			icon: '/brand3.svg',
 			bg: 'bg-emerald-50',
 			btn: 'View Products',
-			href: '/vendor/products'
+			href: '/vendor/products',
+			error: productsError,
+			retry: loadProducts
 		},
 		{
 			title: 'Pending Orders',
@@ -136,7 +177,9 @@
 			icon: '/brand4.svg',
 			bg: 'bg-purple-50',
 			btn: 'Review Orders',
-			href: '/vendor/collab'
+			href: '/vendor/collab',
+			error: collabsError,
+			retry: loadCollaborations
 		},
 		{
 			title: 'Accepted Orders',
@@ -144,7 +187,9 @@
 			icon: '/brand2.svg',
 			bg: 'bg-blue-50',
 			btn: 'View Accepted',
-			href: '/vendor/collab'
+			href: '/vendor/collab?tab=accepted',
+			error: collabsError,
+			retry: loadCollaborations
 		}
 	];
 
@@ -156,7 +201,9 @@
 			bg: 'bg-pink-50',
 			type: 'revenue',
 			btn: 'View Financials',
-			href: '/vendor/insights'
+			href: '/vendor/insights',
+			error: analyticsError,
+			retry: loadAnalytics
 		},
 		{
 			title: 'Profile Views',
@@ -165,7 +212,9 @@
 			bg: 'bg-amber-50',
 			type: 'chart',
 			barColor: 'bg-amber-400',
-			fillAmount: 10
+			fillAmount: 10,
+			error: analyticsError,
+			retry: loadAnalytics
 		},
 		{
 			title: 'Order Conversion Rate',
@@ -174,9 +223,18 @@
 			bg: 'bg-teal-50',
 			type: 'chart',
 			barColor: 'bg-teal-500',
-			fillAmount: 13
+			fillAmount: 13,
+			error: analyticsError,
+			retry: loadAnalytics
 		}
 	];
+
+	function handleWindowKeydown(e: KeyboardEvent) {
+		if (e.key === 'Escape' && showVisibilityDropdown) {
+			showVisibilityDropdown = false;
+			visibilityTrigger?.focus();
+		}
+	}
 
 	async function handleVisibilityChange(makePublic: boolean) {
 		visibilityUpdating = true;
@@ -184,6 +242,8 @@
 		try {
 			await updateVendorVisibility({ showContactInfo: makePublic, showReviews: makePublic });
 			isPublic = makePublic;
+			// The saved value is now known, whatever the initial load did.
+			visibilityError = false;
 			toast.success(`Profile visibility set to ${makePublic ? 'Public' : 'Private'}`);
 		} catch (e) {
 			console.error('Failed to update visibility', e);
@@ -193,12 +253,21 @@
 		}
 	}
 
-	function copyProfileLink() {
+	async function copyProfileLink() {
 		if (!vendorSlug) return;
-		navigator.clipboard.writeText(`${window.location.origin}/v/${vendorSlug}`);
-		toast.success('Vendor profile link copied!');
+		const url = `${window.location.origin}/v/${vendorSlug}`;
+		try {
+			await navigator.clipboard.writeText(url);
+			toast.success('Vendor profile link copied!');
+		} catch (e) {
+			// Clipboard can be blocked (permissions, insecure context): never claim success.
+			reportNonFatal('vendor-dashboard:copy-link', e);
+			toast.error(`Couldn't copy automatically. Your link is ${url}`);
+		}
 	}
 </script>
+
+<svelte:window on:keydown={handleWindowKeydown} />
 
 {#if loading}
 	<DashboardSkeleton variant="vendor" />
@@ -208,10 +277,10 @@
 		<div class="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-white/85 bg-white/75 p-4 shadow-[0_8px_24px_-6px_rgba(18,16,36,0.05)] backdrop-blur-md sm:px-6 sm:py-5">
 			<div class="flex items-center gap-3.5">
 				{#if logoUrl}
-					<img src={logoUrl} alt={vendorName} class="h-11 w-11 rounded-2xl border border-black/8 object-cover shadow-xs" />
+					<img src={logoUrl} alt="" class="h-11 w-11 rounded-2xl border border-black/8 object-cover shadow-xs" />
 				{:else}
 					<div class="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#146AEB]/15 to-[#513BE2]/20 text-[#146AEB] ring-1 ring-[#146AEB]/15">
-						<Icon icon="solar:shop-2-bold-duotone" class="h-6 w-6" />
+						<Icon icon="solar:shop-2-bold-duotone" class="h-6 w-6" aria-hidden="true" />
 					</div>
 				{/if}
 				<div>
@@ -219,12 +288,24 @@
 						<span class="rounded-full bg-[#E2E8FC] px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-[#146AEB] uppercase">
 							Vendor Workspace
 						</span>
-						<span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold {isPublic ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">
-							<span class="h-1.5 w-1.5 rounded-full {isPublic ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
-							{isPublic ? 'Public' : 'Private'}
-						</span>
+						{#if visibilityError}
+							<span class="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-semibold text-gray-600">
+								<span class="h-1.5 w-1.5 rounded-full bg-gray-400"></span>
+								Visibility unknown
+							</span>
+						{:else}
+							<span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold {isPublic ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">
+								<span class="h-1.5 w-1.5 rounded-full {isPublic ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
+								{isPublic ? 'Public' : 'Private'}
+							</span>
+						{/if}
 					</div>
-					<h1 class="mt-0.5 text-xl font-bold tracking-tight text-[#17161E] sm:text-2xl">{vendorName}</h1>
+					{#if profileError}
+						<h1 class="sr-only">Vendor dashboard</h1>
+						<InlineRetry compact message="Couldn't load your business profile." onRetry={loadProfile} />
+					{:else}
+						<h1 class="mt-0.5 text-xl font-bold tracking-tight text-[#17161E] sm:text-2xl">{vendorName}</h1>
+					{/if}
 				</div>
 			</div>
 
@@ -257,11 +338,16 @@
 					<div>
 						<div class="mb-3 flex items-center justify-between">
 							<div class={`flex h-10 w-10 items-center justify-center rounded-xl ${stat.bg}`}>
-								<img src={stat.icon} class="h-6 w-6 object-contain" alt={stat.title} />
+								<img src={stat.icon} class="h-6 w-6 object-contain" alt="" />
 							</div>
 							<span class="text-[11px] font-semibold text-[#878495]">{stat.title}</span>
 						</div>
-						<div class="text-3xl font-bold tracking-tight text-[#17161E]">{stat.count}</div>
+						{#if stat.error}
+							<!-- Fixed-height tile: the chip replaces the number rather than adding a row. -->
+							<InlineRetry compact message="Unavailable" onRetry={stat.retry} />
+						{:else}
+							<div class="text-3xl font-bold tracking-tight text-[#17161E]">{stat.count}</div>
+						{/if}
 					</div>
 					<a
 						href={stat.href}
@@ -278,7 +364,7 @@
 					<div>
 						<div class="mb-3 flex items-center justify-between">
 							<div class={`flex h-10 w-10 items-center justify-center rounded-xl ${stat.bg}`}>
-								<img src={stat.icon} class="h-6 w-6 object-contain" alt={stat.title} />
+								<img src={stat.icon} class="h-6 w-6 object-contain" alt="" />
 							</div>
 							{#if stat.type === 'revenue'}
 								<span class="rounded-full border border-black/8 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#6B6878]">
@@ -288,7 +374,11 @@
 								<span class="text-[11px] font-semibold text-[#878495]">{stat.title}</span>
 							{/if}
 						</div>
-						<div class="text-2xl font-bold tracking-tight text-[#17161E] sm:text-3xl">{stat.value}</div>
+						{#if stat.error}
+							<InlineRetry compact message="Unavailable" onRetry={stat.retry} />
+						{:else}
+							<div class="text-2xl font-bold tracking-tight text-[#17161E] sm:text-3xl">{stat.value}</div>
+						{/if}
 						{#if stat.type === 'revenue'}
 							<p class="mt-0.5 text-xs text-[#6B6878]">{stat.title}</p>
 						{/if}
@@ -332,14 +422,20 @@
 			</div>
 
 			<div class="p-5">
-				{#if collaborationRequests.length > 0}
+				{#if collabsError}
+					<InlineRetry
+						message="Couldn't load your collaboration requests."
+						detail="Requests from organizers are safe. Try again, or open Collaborations."
+						onRetry={loadCollaborations}
+					/>
+				{:else if collaborationRequests.length > 0}
 					<div class="space-y-3">
 						{#each collaborationRequests as req}
 							<div class="grid grid-cols-12 items-center gap-4 rounded-2xl border border-black/6 bg-white p-3.5 shadow-2xs transition hover:shadow-xs">
 								<div class="col-span-12 flex items-center gap-3 sm:col-span-5">
 									<img
 										src="/rondwell-attendee.png"
-										alt="avatar"
+										alt=""
 										class="h-10 w-10 shrink-0 rounded-full bg-gray-100 object-cover"
 									/>
 									<div class="min-w-0 flex-1">
@@ -369,7 +465,7 @@
 					</div>
 				{:else}
 					<div class="flex flex-col items-center justify-center py-6 text-center">
-						<img src="/empty-state.svg" alt="No requests" class="mx-auto mb-3 h-auto w-28" />
+						<img src="/empty-state.svg" alt="" class="mx-auto mb-3 h-auto w-28" />
 						<h3 class="text-sm font-bold text-[#17161E]">No Collaboration Requests yet</h3>
 						<p class="mt-1 max-w-[260px] text-xs text-[#878495]">
 							Collaboration requests from organizers will appear here.
@@ -392,7 +488,13 @@
 				</a>
 			</div>
 
-			{#if latestProducts.length > 0}
+			{#if productsError}
+				<InlineRetry
+					message="Couldn't load your latest products."
+					detail="Your catalog is unchanged. Try again, or open Products."
+					onRetry={loadProducts}
+				/>
+			{:else if latestProducts.length > 0}
 				<div class="grid gap-4 md:grid-cols-3">
 					{#each latestProducts as product}
 						<a
@@ -430,7 +532,7 @@
 				</div>
 			{:else}
 				<div class="flex flex-col items-center justify-center rounded-3xl border border-white/85 bg-white/85 py-12 text-center shadow-xs backdrop-blur-md">
-					<img src="/empty-state.svg" alt="No products" class="mx-auto mb-4 h-auto w-28" />
+					<img src="/empty-state.svg" alt="" class="mx-auto mb-4 h-auto w-28" />
 					<h3 class="text-sm font-bold text-[#17161E]">No Products or Services yet</h3>
 					<p class="mt-1 mb-5 max-w-[230px] text-xs text-[#878495]">
 						Add offerings so event organizers can discover and book your services.
@@ -453,9 +555,11 @@
 					<h2 class="text-sm font-bold text-[#17161E] sm:text-base">Recent Transactions</h2>
 					<p class="text-xs text-[#878495]">Latest vendor settlements</p>
 				</div>
-				<span class="rounded-full bg-black/5 px-2.5 py-0.5 text-xs font-bold text-[#17161E]">
-					{recentTransactions.length}
-				</span>
+				{#if recentTransactions.length > 0}
+					<span class="rounded-full bg-black/5 px-2.5 py-0.5 text-xs font-bold text-[#17161E]">
+						{recentTransactions.length}
+					</span>
+				{/if}
 			</div>
 
 			<div class="p-5">
@@ -482,10 +586,19 @@
 						{/each}
 					</div>
 				{:else}
+					<!-- Nothing loads this list yet (no settlement-history endpoint is wired),
+					     so don't claim "no history"; point to where the numbers live. -->
 					<div class="flex flex-col items-center justify-center py-6 text-center">
-						<img src="/empty-state.svg" alt="No transactions" class="mx-auto mb-3 h-auto w-28" />
-						<h3 class="text-sm font-bold text-[#17161E]">No Transaction History yet</h3>
-						<p class="mt-1 text-xs text-[#878495]">Settlements from bookings will appear here.</p>
+						<img src="/empty-state.svg" alt="" class="mx-auto mb-3 h-auto w-28" />
+						<h3 class="text-sm font-bold text-[#17161E]">Settlement history isn't shown here yet</h3>
+						<p class="mt-1 text-xs text-[#878495]">Your revenue, payouts and balance are in Insights.</p>
+						<a
+							href="/vendor/insights"
+							class="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-black/10 bg-white px-4 text-xs font-semibold text-[#17161E] no-underline transition hover:bg-[#FAF9FC]"
+						>
+							<span>View financial summary</span>
+							<Icon icon="solar:arrow-right-linear" class="h-3.5 w-3.5" aria-hidden="true" />
+						</a>
 					</div>
 				{/if}
 			</div>
@@ -496,49 +609,60 @@
 			<div class="flex flex-col justify-between gap-4 md:flex-row md:items-center">
 				<div>
 					<h3 class="text-base font-bold text-[#17161E]">Visibility & Discovery</h3>
-					<p class="mt-0.5 text-xs text-[#6B6878]">
-						{isPublic
-							? 'Your profile is listed on Rondwell Discover under Vendors.'
-							: 'Your profile is hidden from search — only accessible via direct link.'}
-					</p>
+					{#if visibilityError}
+						<div class="mt-1">
+							<InlineRetry compact message="Couldn't load your current visibility setting." onRetry={loadVisibility} />
+						</div>
+					{:else}
+						<p class="mt-0.5 text-xs text-[#6B6878]">
+							{isPublic
+								? 'Your profile is listed on Rondwell Discover under Vendors.'
+								: 'Your profile is hidden from search — only accessible via direct link.'}
+						</p>
+					{/if}
 				</div>
 
 				<div class="relative flex flex-wrap items-center gap-2">
 					<button
 						type="button"
+						bind:this={visibilityTrigger}
 						on:click={() => (showVisibilityDropdown = !showVisibilityDropdown)}
 						disabled={visibilityUpdating}
+						aria-expanded={showVisibilityDropdown}
+						aria-controls="vendor-visibility-options"
 						class="inline-flex h-9 items-center gap-1.5 rounded-full border border-black/10 bg-white px-4 text-xs font-semibold text-[#17161E] shadow-2xs transition hover:bg-[#FAF9FC] disabled:opacity-50"
 					>
-						<Icon icon="solar:eye-bold-duotone" class="h-4 w-4 text-[#146AEB]" />
-						<span>{visibilityUpdating ? 'Updating...' : isPublic ? 'Public Profile' : 'Private Profile'}</span>
+						<Icon icon="solar:eye-bold-duotone" class="h-4 w-4 text-[#146AEB]" aria-hidden="true" />
+						<span>{visibilityUpdating ? 'Updating...' : visibilityError ? 'Set Visibility' : isPublic ? 'Public Profile' : 'Private Profile'}</span>
 					</button>
 
 					{#if showVisibilityDropdown}
-						<div class="absolute top-full right-0 z-50 mt-2 w-64 rounded-2xl border border-black/8 bg-white p-2 shadow-xl">
+						<div id="vendor-visibility-options" class="absolute top-full right-0 z-50 mt-2 w-64 rounded-2xl border border-black/8 bg-white p-2 shadow-xl">
 							<button
 								type="button"
+								aria-pressed={!visibilityError && isPublic}
 								on:click={() => handleVisibilityChange(true)}
-								class="flex w-full items-start gap-2.5 rounded-xl p-2.5 text-left hover:bg-[#FAF9FC] {isPublic ? 'bg-[#FAF9FC]' : ''}"
+								class="flex w-full items-start gap-2.5 rounded-xl p-2.5 text-left hover:bg-[#FAF9FC] {!visibilityError && isPublic ? 'bg-[#FAF9FC]' : ''}"
 							>
-								<Icon icon="solar:global-bold-duotone" class="mt-0.5 h-4 w-4 text-emerald-600" />
-								<div class="flex-1">
-									<p class="text-xs font-bold text-[#17161E]">Public</p>
-									<p class="text-[11px] text-[#878495]">Listed on Discover directory.</p>
-								</div>
-								{#if isPublic}<Icon icon="mdi:check" class="text-sm text-emerald-600" />{/if}
+								<Icon icon="solar:global-bold-duotone" class="mt-0.5 h-4 w-4 text-emerald-600" aria-hidden="true" />
+								<span class="flex-1">
+									<span class="block text-xs font-bold text-[#17161E]">Public</span>
+									<span class="block text-[11px] text-[#878495]">Listed on Discover directory.</span>
+								</span>
+								{#if !visibilityError && isPublic}<Icon icon="mdi:check" class="text-sm text-emerald-600" aria-hidden="true" />{/if}
 							</button>
 							<button
 								type="button"
+								aria-pressed={!visibilityError && !isPublic}
 								on:click={() => handleVisibilityChange(false)}
-								class="flex w-full items-start gap-2.5 rounded-xl p-2.5 text-left hover:bg-[#FAF9FC] {!isPublic ? 'bg-[#FAF9FC]' : ''}"
+								class="flex w-full items-start gap-2.5 rounded-xl p-2.5 text-left hover:bg-[#FAF9FC] {!visibilityError && !isPublic ? 'bg-[#FAF9FC]' : ''}"
 							>
-								<Icon icon="solar:lock-password-bold-duotone" class="mt-0.5 h-4 w-4 text-amber-600" />
-								<div class="flex-1">
-									<p class="text-xs font-bold text-[#17161E]">Private</p>
-									<p class="text-[11px] text-[#878495]">Direct link access only.</p>
-								</div>
-								{#if !isPublic}<Icon icon="mdi:check" class="text-sm text-amber-600" />{/if}
+								<Icon icon="solar:lock-password-bold-duotone" class="mt-0.5 h-4 w-4 text-amber-600" aria-hidden="true" />
+								<span class="flex-1">
+									<span class="block text-xs font-bold text-[#17161E]">Private</span>
+									<span class="block text-[11px] text-[#878495]">Direct link access only.</span>
+								</span>
+								{#if !visibilityError && !isPublic}<Icon icon="mdi:check" class="text-sm text-amber-600" aria-hidden="true" />{/if}
 							</button>
 						</div>
 					{/if}

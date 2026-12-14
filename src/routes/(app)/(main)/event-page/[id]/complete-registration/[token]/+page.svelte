@@ -292,23 +292,23 @@
 
 			<form class="flex flex-col gap-5" on:submit|preventDefault={handleSubmit}>
 				<div>
-					<label class="text-sm" style="color: {themeColor.lightText};">First Name *</label>
-					<input bind:value={firstName} type="text" placeholder="Your first name"
+					<label for="complete-reg-first-name" class="text-sm" style="color: {themeColor.lightText};">First Name *</label>
+					<input id="complete-reg-first-name" bind:value={firstName} type="text" placeholder="Your first name"
 						class="mt-2 w-full rounded-[9px] border px-4 py-3 text-sm focus:outline-none focus:ring-2"
 						style="background-color: {themeColor.bg}; border-color: {errors.firstName ? '#ef4444' : themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 					{#if errors.firstName}<p class="mt-1 text-xs text-red-500">{errors.firstName}</p>{/if}
 				</div>
 
 				<div>
-					<label class="text-sm" style="color: {themeColor.lightText};">Last Name</label>
-					<input bind:value={lastName} type="text" placeholder="Your last name"
+					<label for="complete-reg-last-name" class="text-sm" style="color: {themeColor.lightText};">Last Name</label>
+					<input id="complete-reg-last-name" bind:value={lastName} type="text" placeholder="Your last name"
 						class="mt-2 w-full rounded-[9px] border px-4 py-3 text-sm focus:outline-none focus:ring-2"
 						style="background-color: {themeColor.bg}; border-color: {themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 				</div>
 
 				<div>
-					<label class="text-sm" style="color: {themeColor.lightText};">Email</label>
-					<input value={memberData?.email ?? ''} type="email" disabled
+					<label for="complete-reg-email" class="text-sm" style="color: {themeColor.lightText};">Email</label>
+					<input id="complete-reg-email" value={memberData?.email ?? ''} type="email" disabled
 						class="mt-2 w-full rounded-[9px] border px-4 py-3 text-sm opacity-60"
 						style="background-color: {themeColor.smallCover}; border-color: {themeColor.toggle}; color: {themeColor.text};" />
 				</div>
@@ -316,13 +316,26 @@
 				<!-- Dynamic Custom Fields -->
 				{#each filteredFields as field (field._id ?? field.formId)}
 				{@const fid = field._id ?? field.formId}
+				{@const controlId = `complete-reg-field-${fid}`}
+				{@const captionId = `${controlId}-caption`}
+				{@const isDropdownField = (field.fieldType === 'OPTIONS' && (field.selectionType === 'single' || field.selectionType === 'multiple')) || field.fieldType === 'MULTI_SELECT'}
 				<div>
-					<label class="text-sm" style="color: {themeColor.lightText};">
-						{field.fieldName} {field.isRequired ? '*' : ''}
-					</label>
+					<!-- P1-9 — a real `<label for>` for single native controls; the
+					     checkbox has its own wrapping label and the custom dropdown is
+					     named via aria-labelledby, so their caption is plain text. -->
+					{#if isDropdownField || field.fieldType === 'CHECKBOX'}
+						<span id={captionId} class="text-sm" style="color: {themeColor.lightText};">
+							{field.fieldName} {field.isRequired ? '*' : ''}
+						</span>
+					{:else}
+						<label for={controlId} id={captionId} class="text-sm" style="color: {themeColor.lightText};">
+							{field.fieldName} {field.isRequired ? '*' : ''}
+						</label>
+					{/if}
 
 					{#if field.fieldType === 'TEXT' || field.fieldType === 'SHORT_TEXT' || field.fieldType === 'COMPANY' || field.fieldType === 'EMAIL' || field.fieldType === 'PHONE' || field.fieldType === 'WEBSITE' || field.fieldType === 'WEB3_ETH_ADDRESS' || field.fieldType === 'WEB3_SOL_ADDRESS' || field.fieldType === 'SOCIAL_PROFILE'}
 						<input
+							id={controlId}
 							bind:value={answers[fid]}
 							type={getFieldInputType(field.fieldType)}
 							placeholder={field.fieldType === 'PHONE' ? '+234...' : ''}
@@ -331,6 +344,7 @@
 
 					{:else if field.fieldType === 'LONG_TEXT' || field.fieldType === 'CUSTOM_TEXT'}
 						<textarea
+							id={controlId}
 							bind:value={answers[fid]}
 							rows="3"
 							class="mt-2 w-full rounded-[9px] border px-4 py-3 text-sm resize-none focus:outline-none focus:ring-2"
@@ -349,6 +363,8 @@
 					{:else if field.fieldType === 'OPTIONS' && field.selectionType === 'single'}
 						<div class="mt-2">
 							<Dropdown
+								id={controlId}
+								labelledBy={captionId}
 								options={(field.options ?? []).map((o: string) => ({ value: o, label: o }))}
 								value={answers[fid] ?? null}
 								placeholder="Select an option"
@@ -360,6 +376,8 @@
 					{:else if (field.fieldType === 'OPTIONS' && field.selectionType === 'multiple') || field.fieldType === 'MULTI_SELECT'}
 						<div class="mt-2">
 							<Dropdown
+								id={controlId}
+								labelledBy={captionId}
 								options={(field.options ?? []).map((o: string) => ({ value: o, label: o }))}
 								value={answers[fid] ?? []}
 								placeholder="Select options"
@@ -370,7 +388,7 @@
 						</div>
 
 					{:else}
-						<input bind:value={answers[fid]} type="text"
+						<input id={controlId} bind:value={answers[fid]} type="text"
 							class="mt-2 w-full rounded-[9px] border px-4 py-3 text-sm focus:outline-none focus:ring-2"
 							style="background-color: {themeColor.bg}; border-color: {errors[fid] ? '#ef4444' : themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 					{/if}

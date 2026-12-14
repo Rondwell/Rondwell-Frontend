@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import {
 		addAttendeeTag as addAttendeeTagApi,
 		getAttendeeDetail,
@@ -6,12 +8,13 @@
 		removeAttendeeTag,
 		updateAttendeeStatus
 	} from '$lib/services/event.services';
-	import { clickOutside } from '$lib/utils/constant';
+	import { toast } from '$lib/stores/toast.store';
+	import { cleanErrorMessage } from '$lib/utils/errorMessage';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher } from 'svelte';
 	import CreateTagModal from '../../components/CreateTagModal.svelte';
 	import ReportAttendeeModal from '../../components/ReportAttendeeModal.svelte';
-	import ResendEmailModal from '../../components/ResendEmailModal.svelte';
 
 	export let open = false;
 	export let attendeeId = '';
@@ -22,13 +25,15 @@
 
 	let showReportModal = false;
 	let showCreateTagModal = false;
-	let showResendEmailModal = false;
-	let showViewEmail: any = null;
 	let showUndoConfirm = false;
 	let undoing = false;
+	let undoError = '';
 
 	let detailLoading = true;
 	let timelineLoading = true;
+	/** P1-10 — failures used to leave half-empty sections that read as "nothing here". */
+	let detailError = '';
+	let timelineError = '';
 	let attendee: any = {};
 	let registration: any = null;
 	let formAnswers: Array<{ question: string; answer: string; fieldType: string }> = [];
@@ -47,37 +52,63 @@
 	}
 
 	async function loadDetail() {
+		detailLoading = true;
+		detailError = '';
 		try {
 			const d: any = await getAttendeeDetail(eventId, attendeeId);
 			attendee = d.attendee; registration = d.registration; formAnswers = d.formAnswers;
 			ticketTypeName = d.ticketTypeName; ticketPrice = d.ticketPrice || 0;
 			ticketCurrency = d.ticketCurrency || 'NGN'; seatInfo = d.seatInfo || null;
-		} catch (e) { console.error(e); }
-		finally { detailLoading = false; }
+		} catch (e: any) {
+			detailError = cleanErrorMessage(e?.message || 'Registration details could not be loaded.');
+			reportNonFatal('check-in:attendee-detail', e, { eventId, attendeeId });
+		} finally { detailLoading = false; }
 	}
 
 	async function loadTimeline() {
+		timelineLoading = true;
+		timelineError = '';
 		try { timeline = await getAttendeeTimeline(eventId, attendeeId); }
-		catch (e) { console.error(e); }
-		finally { timelineLoading = false; }
+		catch (e: any) {
+			timelineError = cleanErrorMessage(e?.message || 'The timeline could not be loaded.');
+			reportNonFatal('check-in:attendee-timeline', e, { eventId, attendeeId });
+		} finally { timelineLoading = false; }
+	}
+
+	function openUndoConfirm() {
+		undoError = '';
+		showUndoConfirm = true;
+	}
+
+	function closeUndoConfirm() {
+		if (undoing) return;
+		showUndoConfirm = false;
+		undoError = '';
 	}
 
 	async function handleUndoCheckIn() {
 		undoing = true;
+		undoError = '';
 		try {
 			await updateAttendeeStatus(eventId, attendeeId, 'ATTENDING');
+			showUndoConfirm = false;
 			dispatch('undone');
 			open = false;
-		} catch (e) { console.error('Undo failed:', e); }
-		finally { undoing = false; showUndoConfirm = false; }
+			toast.success(`${attendeeName} is back to Attending.`);
+		} catch (e: any) {
+			// Keep the dialog up with the reason; it used to close as if it worked.
+			undoError = cleanErrorMessage(e?.message || 'Could not undo the check-in.');
+		} finally { undoing = false; }
 	}
 
 	async function handleRemoveTag(tagName: string) {
-		try { await removeAttendeeTag(eventId, attendeeId, tagName); attendee.tags = attendee.tags.filter((t: string) => t !== tagName); attendee = attendee; } catch (e) { console.error(e); }
+		try { await removeAttendeeTag(eventId, attendeeId, tagName); attendee.tags = attendee.tags.filter((t: string) => t !== tagName); attendee = attendee; }
+		catch (e: any) { toast.error(cleanErrorMessage(e?.message || `Could not remove the "${tagName}" tag.`)); }
 	}
 
 	async function handleTagAssigned(e: CustomEvent<{ tagName: string }>) {
-		try { await addAttendeeTagApi(eventId, attendeeId, e.detail.tagName); if (!attendee.tags?.includes(e.detail.tagName)) attendee.tags = [...(attendee.tags || []), e.detail.tagName]; } catch (err) { console.error(err); }
+		try { await addAttendeeTagApi(eventId, attendeeId, e.detail.tagName); if (!attendee.tags?.includes(e.detail.tagName)) attendee.tags = [...(attendee.tags || []), e.detail.tagName]; }
+		catch (err: any) { toast.error(cleanErrorMessage(err?.message || `Could not add the "${e.detail.tagName}" tag.`)); }
 	}
 
 	function getStatusColor(s: string) {
@@ -113,13 +144,24 @@
 </script>
 
 {#if open}
-	<div on:click={() => (open = false)} on:keydown={(e) => e.key === 'Escape' && (open = false)}
+	<div
+		use:modal={{ onClose: () => (open = false) }}
 		class="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-stretch sm:p-5 lg:justify-end lg:p-0 lg:pr-10"
-		role="dialog" aria-modal="true" tabindex="-1">
-		<div class="flex h-full max-h-[92dvh] w-full max-w-xl flex-col rounded-t-3xl bg-[#F4F5F6] shadow-xl sm:max-h-full sm:rounded-xl lg:max-w-lg lg:rounded-none"
-			role="document" on:click|stopPropagation on:keydown|stopPropagation>
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="checked-in-attendee-name"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close attendee details"
+			class="fixed inset-0 cursor-default"
+			on:click={() => (open = false)}
+		></button>
+		<div class="relative z-10 flex h-full max-h-[92dvh] w-full max-w-xl flex-col rounded-t-3xl bg-[#F4F5F6] shadow-xl sm:max-h-full sm:rounded-xl lg:max-w-lg lg:rounded-none">
 
-			<!-- Header -->
+			<!-- Header. The Previous/Next arrows that sat here had no handler and were removed. -->
 			<div class="flex items-center justify-between border-b border-gray-200 px-4 py-3.5 sm:px-6 sm:py-4">
 				<button
 					type="button"
@@ -131,14 +173,6 @@
 					<span class="lg:hidden">Close</span>
 					<Icon icon="mdi:chevron-double-right" class="hidden text-lg text-gray-500 lg:inline" />
 				</button>
-				<div class="flex items-center gap-2">
-					<button type="button" aria-label="Previous" class="rounded-md bg-[#F0F1F1] p-2 text-[#68696B] transition hover:bg-gray-200">
-						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
-					</button>
-					<button type="button" aria-label="Next" class="rounded-md bg-[#F0F1F1] p-2 text-[#68696B] transition hover:bg-gray-200">
-						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 -rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
-					</button>
-				</div>
 			</div>
 
 			<!-- Content -->
@@ -149,7 +183,7 @@
 						<img src={attendee?.profilePictureUrl || '/rondwell-attendee.png'} alt="" class="h-11 w-11 shrink-0 rounded-full object-cover"
 							on:error={(e) => { (e.currentTarget as HTMLImageElement).src = '/rondwell-attendee.png'; }} />
 						<div class="min-w-0">
-							<p class="truncate font-semibold text-gray-900">{attendeeName}</p>
+							<p id="checked-in-attendee-name" class="truncate font-semibold text-gray-900">{attendeeName}</p>
 							<p class="truncate text-xs text-gray-400">{attendee?.email || ''}</p>
 						</div>
 					</div>
@@ -170,6 +204,13 @@
 						<div class="h-7 w-20 animate-pulse rounded-full bg-gray-200"></div>
 						<div class="h-7 w-16 animate-pulse rounded-full bg-gray-200"></div>
 					</div>
+				{:else if detailError}
+					<InlineRetry
+						class="mt-5"
+						message="Registration details couldn't be loaded."
+						detail={detailError}
+						onRetry={loadDetail}
+					/>
 				{:else}
 					<div class="mt-5 grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-center sm:gap-6">
 						<div class="sm:border-r sm:border-gray-200 sm:pr-6">
@@ -201,14 +242,21 @@
 
 					<!-- Tags -->
 					<div class="mt-5 flex flex-wrap items-center gap-2">
-						<button class="flex items-center rounded-2xl bg-[#EFEFEF] px-2 py-0.5 text-xs text-[#A0A1A3] transition hover:bg-gray-200"
+						<button type="button" class="flex items-center rounded-2xl bg-[#EFEFEF] px-2 py-0.5 text-xs text-[#A0A1A3] transition hover:bg-gray-200"
 							on:click={() => (showCreateTagModal = true)}>
 							<Icon icon="mdi:plus" class="text-lg" /> Add Tag
 						</button>
 						{#each attendee?.tags || [] as tag}
-							<button class="rounded-[22px] bg-[#F4ECDA] px-2.5 py-1 text-xs font-medium text-[#D79B1B]">
-								{tag} <span class="ml-1 cursor-pointer font-semibold" on:click|stopPropagation={() => handleRemoveTag(tag)}>×</span>
-							</button>
+							<!-- The chip is a label; only the × removes, so it is the button. -->
+							<span class="inline-flex items-center rounded-[22px] bg-[#F4ECDA] py-1 pr-1 pl-2.5 text-xs font-medium text-[#D79B1B]">
+								{tag}
+								<button
+									type="button"
+									class="ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full font-semibold hover:bg-[#EADBB8]"
+									aria-label="Remove tag {tag}"
+									on:click={() => handleRemoveTag(tag)}
+								>×</button>
+							</span>
 						{/each}
 					</div>
 				{/if}
@@ -269,6 +317,10 @@
 							</div>
 						{/each}
 					</div>
+				{:else if timelineError}
+					<div class="mt-6 border-t border-gray-200 pt-6">
+						<InlineRetry message="The timeline couldn't be loaded." detail={timelineError} onRetry={loadTimeline} />
+					</div>
 				{:else if timeline.length > 0}
 					<div class="mt-6 border-t border-gray-200 pt-6">
 						<h3 class="mb-4 font-semibold text-gray-900">Timeline</h3>
@@ -280,7 +332,7 @@
 								{/if}
 								{#if iconInfo.svg}
 									<div class="z-10 flex h-[30px] w-[30px] flex-shrink-0 items-center justify-center">
-										<img src={iconInfo.src} alt={item.type} class="h-[30px] w-[30px]" />
+										<img src={iconInfo.src} alt="" class="h-[30px] w-[30px]" />
 									</div>
 								{:else}
 									<div class="z-10 flex h-[30px] w-[30px] flex-shrink-0 items-center justify-center rounded-full" style="background-color: {iconInfo.bg}">
@@ -302,26 +354,7 @@
 									{#if item.subtitle}<p class="text-xs text-gray-400">{item.subtitle}</p>{/if}
 									<p class="mt-1 text-xs uppercase text-gray-300">{formatTime(item.time)}{item.actor ? ` – ${item.actor}` : ''}</p>
 								</div>
-								{#if item.metadata?.canResend || item.type === 'email'}
-									<div class="relative" use:clickOutside={() => { if (showViewEmail === item.id) showViewEmail = null; }}>
-										<button aria-label="More" on:click={() => (showViewEmail = showViewEmail === item.id ? null : item.id)} class="text-gray-400 transition hover:text-gray-600">
-											<svg viewBox="0 0 24 24" fill="currentColor" class="h-4 w-4"><path d="M6 12a2 2 0 114 0 2 2 0 01-4 0zm5 0a2 2 0 114 0 2 2 0 01-4 0zm5 0a2 2 0 114 0 2 2 0 01-4 0z"/></svg>
-										</button>
-										{#if showViewEmail === item.id}
-											<div class="absolute top-0 right-6 z-10">
-												{#if item.metadata?.canResend}
-													<button on:click={() => { showResendEmailModal = true; showViewEmail = null; }} class="flex items-center gap-1.5 whitespace-nowrap rounded-md border border-white bg-[#F0F0F0] px-3 py-2 text-xs shadow-sm transition hover:bg-gray-200">
-														<img src="/resend email.svg" alt="" class="h-4 w-4" /> Resend Email
-													</button>
-												{:else}
-													<button class="flex items-center gap-1.5 whitespace-nowrap rounded-md border border-white bg-[#F0F0F0] px-3 py-2 text-xs shadow-sm transition hover:bg-gray-200">
-														<Icon icon="mdi:eye-outline" class="text-sm text-gray-500" /> View Email
-													</button>
-												{/if}
-											</div>
-										{/if}
-									</div>
-								{/if}
+								<!-- No "⋯" menu: its "Resend Email" only logged (no resend endpoint exists) and "View Email" had no handler. -->
 							</div>
 						{/each}
 					</div>
@@ -331,9 +364,9 @@
 			<!-- Footer -->
 			<div class="border-t border-gray-200 px-6 py-4">
 				<div class="flex items-center justify-between">
-					<button on:click={() => (showReportModal = true)} class="text-xs font-semibold text-[#A6A7A7] transition hover:text-gray-600">Report Attendee</button>
+					<button type="button" on:click={() => (showReportModal = true)} class="text-xs font-semibold text-[#A6A7A7] transition hover:text-gray-600">Report Attendee</button>
 				</div>
-				<button on:click={() => (showUndoConfirm = true)} disabled={undoing}
+				<button type="button" on:click={openUndoConfirm} disabled={undoing}
 					class="mt-3 w-full rounded-lg bg-[#FEF3F2] px-4 py-2.5 text-sm font-medium text-[#D92D20] transition hover:bg-[#FEE4E2] disabled:opacity-50">
 					Undo Check In
 				</button>
@@ -342,20 +375,37 @@
 	</div>
 {/if}
 
-<!-- Undo Confirmation Modal -->
+<!-- Undo Confirmation Modal (stacks above the panel; use:modal hands Escape to the top-most) -->
 {#if showUndoConfirm}
-<div class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-sm"
-	on:click={() => (showUndoConfirm = false)} on:keydown={(e) => e.key === 'Escape' && (showUndoConfirm = false)} role="dialog" aria-modal="true" tabindex="-1">
-	<div class="w-full max-w-sm rounded-xl bg-white p-6 shadow-xl" on:click|stopPropagation on:keydown|stopPropagation role="document">
+<div
+	use:modal={{ onClose: closeUndoConfirm, closeOnEscape: !undoing, disabled: undoing }}
+	class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-3 backdrop-blur-sm"
+	role="alertdialog"
+	aria-modal="true"
+	aria-labelledby="undo-checkin-title"
+>
+	<button
+		type="button"
+		data-modal-backdrop
+		tabindex="-1"
+		aria-label="Cancel undo"
+		class="fixed inset-0 cursor-default"
+		disabled={undoing}
+		on:click={closeUndoConfirm}
+	></button>
+	<div class="relative z-10 w-full max-w-sm rounded-xl bg-white p-6 shadow-xl">
 		<div class="flex flex-col items-center gap-4 text-center">
 			<div class="flex h-14 w-14 items-center justify-center rounded-full bg-amber-50">
-				<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 4v6h6"/><path d="M3.51 15a9 9 0 102.13-9.36L1 10"/></svg>
+				<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#D97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 4v6h6"/><path d="M3.51 15a9 9 0 102.13-9.36L1 10"/></svg>
 			</div>
-			<h3 class="text-lg font-semibold text-gray-900">Undo Check-In</h3>
+			<h3 id="undo-checkin-title" class="text-lg font-semibold text-gray-900">Undo Check-In</h3>
 			<p class="text-sm text-gray-500">This will change {attendeeName}'s status from Checked-In back to Attending. Are you sure?</p>
+			{#if undoError}
+				<p class="w-full rounded-lg bg-red-50 px-3 py-2 text-left text-xs text-red-700" role="alert">{undoError}</p>
+			{/if}
 			<div class="mt-2 flex w-full gap-3">
-				<button on:click={() => (showUndoConfirm = false)} class="flex-1 rounded-lg border border-gray-200 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50">Cancel</button>
-				<button on:click={handleUndoCheckIn} disabled={undoing}
+				<button type="button" on:click={closeUndoConfirm} disabled={undoing} class="flex-1 rounded-lg border border-gray-200 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50">Cancel</button>
+				<button type="button" on:click={handleUndoCheckIn} disabled={undoing}
 					class="flex-1 rounded-lg bg-amber-500 py-2.5 text-sm font-medium text-white transition hover:bg-amber-600 disabled:opacity-50">
 					{undoing ? 'Undoing...' : 'Confirm'}
 				</button>
@@ -365,6 +415,13 @@
 </div>
 {/if}
 
-<ReportAttendeeModal bind:open={showReportModal} {eventId} {attendeeId} />
+<ReportAttendeeModal
+	bind:open={showReportModal}
+	{eventId}
+	{attendeeId}
+	on:reported={() => {
+		loadDetail();
+		loadTimeline();
+	}}
+/>
 <CreateTagModal bind:open={showCreateTagModal} {eventId} on:tagAssigned={handleTagAssigned} />
-<ResendEmailModal bind:open={showResendEmailModal} email={attendee?.email || ''} />

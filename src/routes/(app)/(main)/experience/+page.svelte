@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { browser } from '$app/environment';
 	import { authState } from '$lib/stores/auth.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { onMount } from 'svelte';
 
 	let mounted = false;
@@ -8,8 +9,18 @@
 	let joining = false;
 	let showToast = false;
 	let toastMessage = '';
+	let toastTone: 'success' | 'error' = 'success';
+	let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 	const API_URL = import.meta.env.VITE_API_URL;
+
+	function flashToast(message: string, tone: 'success' | 'error', duration: number) {
+		toastMessage = message;
+		toastTone = tone;
+		showToast = true;
+		if (toastTimer) clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => (showToast = false), duration);
+	}
 
 	onMount(() => {
 		mounted = true;
@@ -31,28 +42,35 @@
 		const userId = ($authState.user as any)?.id ?? ($authState.user as any)?._id;
 
 		if (!email) {
-			toastMessage = 'Please log in to join the waitlist';
-			showToast = true;
+			flashToast('Please log in to join the waitlist', 'error', 4000);
 			joining = false;
-			setTimeout(() => (showToast = false), 4000);
 			return;
 		}
 
+		// POST /api/v1/admin/waitlist answers 200 for "added" and "already on the
+		// list"; anything else, or a network failure, means the user is NOT on it.
 		try {
 			const res = await fetch(`${API_URL}/api/v1/admin/waitlist`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ email, name, userId, feature: 'experience_vr_ar' }),
 			});
-			const data = await res.json();
-			toastMessage = data.message ?? "You've been added to the waitlist";
-		} catch {
-			toastMessage = "You've been added to the waitlist";
+			const data = await res.json().catch(() => null);
+			if (res.ok && data?.success !== false) {
+				flashToast(data?.message ?? "You've been added to the waitlist", 'success', 5000);
+			} else {
+				flashToast(
+					data?.message ?? "We couldn't add you to the waitlist. Please try again.",
+					'error',
+					6000
+				);
+			}
+		} catch (e) {
+			reportNonFatal('experience:waitlist', e);
+			flashToast("We couldn't reach Rondwell. Check your connection and try again.", 'error', 6000);
+		} finally {
+			joining = false;
 		}
-
-		showToast = true;
-		joining = false;
-		setTimeout(() => (showToast = false), 5000);
 	}
 
 	const features = [
@@ -81,10 +99,18 @@
 
 <!-- Toast -->
 {#if showToast}
-	<div class="toast-enter fixed top-6 left-1/2 z-[9999] -translate-x-1/2">
-		<div class="flex items-center gap-3 rounded-2xl border border-white/30 bg-white/80 px-5 py-3 shadow-xl backdrop-blur-xl">
-			<span class="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-[#DB3EC6] to-[#513BE2] text-sm text-white">✓</span>
-			<span class="text-sm font-medium text-[#333537]">{toastMessage}</span>
+	<div
+		class="toast-enter fixed top-6 left-1/2 z-[9999] max-w-[calc(100vw-2rem)] -translate-x-1/2"
+		role={toastTone === 'error' ? 'alert' : 'status'}
+		aria-live={toastTone === 'error' ? 'assertive' : 'polite'}
+	>
+		<div class="flex items-center gap-3 rounded-2xl border border-gray-200 bg-white px-5 py-3 shadow-xl ring-1 ring-black/5">
+			{#if toastTone === 'error'}
+				<span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-600 text-sm font-bold text-white" aria-hidden="true">!</span>
+			{:else}
+				<span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-[#DB3EC6] to-[#513BE2] text-sm text-white" aria-hidden="true">✓</span>
+			{/if}
+			<span class="text-sm font-medium text-[#17161E]">{toastMessage}</span>
 		</div>
 	</div>
 {/if}
@@ -153,7 +179,7 @@
 		<div class="badge-entrance" class:mounted>
 			<span class="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-purple-50 px-4 py-1.5 text-xs font-medium text-purple-600">
 				<span class="h-1.5 w-1.5 animate-pulse rounded-full bg-purple-500"></span>
-				Coming Soon
+				In development · Waitlist open
 			</span>
 		</div>
 
@@ -175,6 +201,7 @@
 		<!-- CTA -->
 		<div class="cta-entrance mt-8" class:mounted>
 			<button
+				type="button"
 				on:click={joinWaitlist}
 				disabled={joining}
 				class="group relative overflow-hidden rounded-2xl bg-[#333537] px-8 py-3.5 text-sm font-medium text-white transition-all duration-300 hover:shadow-lg hover:shadow-purple-500/20 disabled:opacity-60"

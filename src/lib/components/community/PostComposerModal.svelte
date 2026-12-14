@@ -6,6 +6,7 @@
 		type CommunityAttachment,
 		type CommunityPostType
 	} from '$lib/services/community.services';
+	import { modal } from '$lib/actions/modal';
 	import { DEFAULT_THEME, type Color } from '$lib/utils/colors';
 	import { portal } from '$lib/utils/portal';
 	import Icon from '@iconify/svelte';
@@ -247,6 +248,9 @@
 	}
 
 	function close() {
+		// Closing discards uploaded draft images; mid-submit the post being
+		// created still references them.
+		if (submitting) return;
 		reset(false);
 		onClose?.();
 	}
@@ -360,19 +364,17 @@
 	export function resetAfterSubmit() {
 		reset(true);
 	}
-
-	function handleKeydown(e: KeyboardEvent) {
-		if (open && e.key === 'Escape' && !submitting) {
-			close();
-		}
-	}
 </script>
-
-<svelte:window onkeydown={handleKeydown} />
 
 {#if open}
 	<div
 		use:portal
+		use:modal={{
+			onClose: close,
+			closeOnEscape: !submitting,
+			disabled: submitting,
+			initialFocus: '#post-composer-headline'
+		}}
 		class="fixed inset-0 z-[900] flex items-end justify-center p-0 sm:items-center sm:p-4"
 		role="dialog"
 		aria-modal="true"
@@ -380,8 +382,11 @@
 	>
 		<button
 			type="button"
+			data-modal-backdrop
+			tabindex="-1"
 			class="absolute inset-0 bg-black/50 backdrop-blur-sm"
 			aria-label="Close"
+			disabled={submitting}
 			onclick={close}
 		></button>
 
@@ -436,9 +441,10 @@
 
 					<button
 						type="button"
-						class="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-full"
+						class="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-full disabled:opacity-50"
 						style="background-color: {themeColor.smallCover}; color: {themeColor.lightText};"
 						aria-label="Close"
+						disabled={submitting}
 						onclick={close}
 					>
 						<Icon icon="mdi:close" width="18" />
@@ -520,8 +526,10 @@
 					<div class="mb-3.5">
 						<div class="relative">
 							<input
+								id="post-composer-headline"
 								bind:value={title}
 								placeholder="Give your post a clear headline…"
+								aria-label="Post title"
 								maxlength="200"
 								class="w-full rounded-xl border px-4 py-3 pr-14 text-base font-bold outline-none transition sm:text-[17px]"
 								style="background-color: {themeColor.cover}; border-color: {themeColor.toggle}; color: {themeColor.text};"
@@ -816,6 +824,7 @@
 										type="url"
 										bind:value={linkUrl}
 										placeholder="https://example.com"
+										aria-label="Link URL"
 										class="min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs outline-none"
 										style="border-color: {themeColor.toggle}; background-color: {themeColor.bg}; color: {themeColor.text};"
 										onkeydown={(e) => e.key === 'Enter' && insertLink()}
@@ -926,6 +935,7 @@
 								<input
 									bind:value={hashtagInput}
 									placeholder="Add #hashtags (e.g. devfest, demo)"
+									aria-label="Add hashtags"
 									onkeydown={(e) => {
 										if (e.key === 'Enter' || e.key === ',') {
 											e.preventDefault();
@@ -975,8 +985,9 @@
 			>
 				<button
 					type="button"
-					class="min-h-[42px] rounded-xl px-4 py-2 text-sm font-medium"
+					class="min-h-[42px] rounded-xl px-4 py-2 text-sm font-medium disabled:opacity-50"
 					style="background-color: {themeColor.smallCover}; color: {themeColor.text};"
+					disabled={submitting}
 					onclick={close}
 				>
 					Cancel

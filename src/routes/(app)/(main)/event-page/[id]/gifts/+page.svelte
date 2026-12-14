@@ -17,6 +17,8 @@
 		type PublicWishlistView
 	} from '$lib/services/wishlist.services';
 	import { getPublicEventPage } from '$lib/services/event.services';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	$: eventId = $page.params.id ?? '';
 	let themeColor: Color = colors[0];
@@ -25,18 +27,31 @@
 	let view: PublicWishlistView | null = null;
 	let eventTitle = '';
 	let loading = true;
+	/** P1-10 — a failed registry load must not read as "No gift registry yet". */
+	let loadError = false;
 
 	async function load() {
+		if (!eventId) return;
 		loading = true;
-		const [registry, ev] = await Promise.all([
-			getPublicWishlistForEvent(eventId),
-			// Only for the host's name in the surprise-preservation line. A
-			// failure here must not stop the registry rendering.
-			getPublicEventPage(eventId).catch(() => null)
-		]);
-		view = registry;
-		eventTitle = ev?.event?.eventOrganizerName || ev?.event?.title || '';
-		loading = false;
+		loadError = false;
+		try {
+			const [registry, ev] = await Promise.all([
+				getPublicWishlistForEvent(eventId),
+				// Only for the host's name in the surprise-preservation line. A
+				// failure here must not stop the registry rendering.
+				getPublicEventPage(eventId).catch((err) => {
+					reportNonFatal('event-gifts:host-name', err, { eventId });
+					return null;
+				})
+			]);
+			view = registry;
+			eventTitle = ev?.event?.eventOrganizerName || ev?.event?.title || '';
+		} catch (err) {
+			loadError = true;
+			reportNonFatal('event-gifts:registry', err, { eventId });
+		} finally {
+			loading = false;
+		}
 	}
 
 	onMount(load);
@@ -52,6 +67,8 @@
 			<div class="h-64 animate-pulse rounded-2xl" style="background-color: {themeColor.cover};"></div>
 		{/each}
 	</div>
+{:else if loadError}
+	<InlineRetry message="The gift registry couldn't be loaded." detail="Check your connection and try again." onRetry={load} {themeColor} />
 {:else}
 	<!-- `funded` / `claimed` re-read the authoritative totals from the server
 	     rather than letting the child guess at them. -->

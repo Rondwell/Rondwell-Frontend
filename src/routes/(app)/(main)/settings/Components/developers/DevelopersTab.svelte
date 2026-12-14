@@ -2,6 +2,8 @@
 	import { onMount } from 'svelte';
 	import Icon from '@iconify/svelte';
 	import { getDeveloperOverview } from '$lib/services/developer.services';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import ApiKeysManager from './ApiKeysManager.svelte';
 	import WebhooksManager from './WebhooksManager.svelte';
 	import UsageAndLogs from './UsageAndLogs.svelte';
@@ -9,13 +11,18 @@
 	let subTab: 'keys' | 'webhooks' | 'logs' = 'keys';
 	let overview: any = null;
 	let loading = true;
+	let overviewError = false;
 
 	async function loadOverview() {
 		loading = true;
+		overviewError = false;
 		try {
 			overview = await getDeveloperOverview();
-		} catch {
+		} catch (e) {
+			// The KPI cards say they are unavailable instead of silently vanishing.
 			overview = null;
+			overviewError = true;
+			reportNonFatal('settings-developers:overview', e);
 		} finally {
 			loading = false;
 		}
@@ -124,6 +131,8 @@
 				<p class="mt-1 text-xs text-[#6B6878]">Exempt from API quota cap</p>
 			</div>
 		</div>
+	{:else if overviewError}
+		<InlineRetry message="We couldn't load your developer usage summary." onRetry={loadOverview} />
 	{/if}
 
 	<!-- Segmented Pill Tab Switcher -->

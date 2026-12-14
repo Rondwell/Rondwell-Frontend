@@ -22,8 +22,16 @@
 
 	$: canSubmit = reason.trim().length >= 3 && !submitting;
 
+	// P2-15 — `$page.params.id` is optional in the type; never post to `/undefined`.
+	$: backHref = escrowId ? `/account/escrows/${escrowId}` : '/account/escrows';
+
 	async function handleSubmit() {
 		if (!canSubmit) return;
+		const id = escrowId;
+		if (!id) {
+			error = 'Missing escrow id in URL.';
+			return;
+		}
 		submitting = true;
 		error = '';
 		try {
@@ -31,9 +39,9 @@
 				.split('\n')
 				.map((u) => u.trim())
 				.filter(Boolean);
-			await openEscrowDispute(escrowId, { reason: reason.trim(), evidenceUrls });
+			await openEscrowDispute(id, { reason: reason.trim(), evidenceUrls });
 			toast.success('Dispute submitted. Our team will review it shortly.');
-			goto(`/account/escrows/${escrowId}`);
+			goto(`/account/escrows/${id}`);
 		} catch (e: any) {
 			error = financialErrorMessage(e);
 		} finally {
@@ -46,7 +54,8 @@
 
 <div class="max-w-2xl">
 	<button
-		on:click={() => goto(`/account/escrows/${escrowId}`)}
+		type="button"
+		on:click={() => goto(backHref)}
 		class="mb-4 flex items-center gap-2 text-sm text-gray-500 hover:text-gray-700"
 	>
 		<Icon icon="mdi:arrow-left" /> Back to escrow

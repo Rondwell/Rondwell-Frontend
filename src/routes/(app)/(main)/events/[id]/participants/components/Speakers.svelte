@@ -5,6 +5,8 @@
 	import { getStatusStyle } from '$lib/utils/statusStyle';
 	import { downloadCsv, safeFilePart, type CsvColumn } from '$lib/utils/exportCsv';
 	import { toast } from '$lib/stores/toast.store';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import AddParticipant from './modal/AddParticipant.svelte';
@@ -23,26 +25,29 @@
 	let showFilter = false;
 	let showStatus = false;
 	let showActionModal: string | null = null;
-	let buttonEl: HTMLElement;
 	let selectedSpeaker: any = null;
 
 	let speakers: any[] = [];
 	let loading = true;
+	let loadError = '';
 	let statusFilter = 'All';
 	let sessionFilter = 'All';
 
 	async function loadSpeakers() {
 		if (!eventId) return;
 		loading = true;
+		loadError = '';
 		try {
 			const filters: any = {};
 			if (statusFilter !== 'All') filters.status = statusFilter;
 			if (searchQuery) filters.search = searchQuery;
 			if (sessionFilter !== 'All') filters.hasSession = sessionFilter;
 			speakers = await getEventSpeakers(eventId, filters);
-		} catch (e) {
-			console.error('Failed to load speakers:', e);
+		} catch (e: any) {
+			// Show a retry instead of "No Speakers added, yet" when the request failed.
+			reportNonFatal('participants:speakers', e, { eventId });
 			speakers = [];
+			loadError = e?.message || 'Please try again.';
 		} finally {
 			loading = false;
 		}
@@ -132,8 +137,9 @@
 			</div>
 			<div>
 				<button
+					type="button"
 					on:click={() => (showAddModal = true)}
-					class="flex w-full items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white transition-colors hover:bg-gray-800 sm:w-fit"
+					class="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white transition-colors hover:bg-gray-800 sm:w-fit"
 				>
 					<Icon icon="mdi:plus" class="text-xl" />
 					Add Speaker
@@ -147,39 +153,46 @@
 			<div class="relative mb-4 w-full max-w-sm lg:mb-0">
 				<input
 					type="text"
+					aria-label="Search speakers"
 					bind:value={searchQuery}
 					placeholder="Search speakers by name, session, or status..."
 					class="h-[43px] w-full rounded-lg bg-[#FFFFFF] py-2 pr-4 pl-10 text-[#C5C6C6] focus:ring-0 focus:outline-none"
 				/>
 				<span class="absolute top-2.5 left-3 text-gray-400">
-					<img src="/search-favorite.png" alt="search icon" class="h-5 w-5" />
+					<img src="/search-favorite.png" alt="" class="h-5 w-5" />
 				</span>
 			</div>
 
 			<div class="flex items-center gap-1 md:flex-row">
-				<button type="button" title="Download speakers as CSV" on:click={exportSpeakersCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
-					<img src="/download-icon.svg" alt="download icon" />
+				<button type="button" title="Download speakers as CSV" aria-label="Download speakers as CSV" on:click={exportSpeakersCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
+					<img src="/download-icon.svg" alt="" />
 				</button>
-				<button type="button" title="Export speakers as CSV" on:click={exportSpeakersCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
-					<img src="/export.svg" alt="export icon" />
+				<button type="button" title="Export speakers as CSV" aria-label="Export speakers as CSV" on:click={exportSpeakersCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
+					<img src="/export.svg" alt="" />
 				</button>
 
 				<div use:clickOutside={() => (showStatus = false)} class="relative">
 					<button
+						type="button"
+						aria-haspopup="menu"
+						aria-expanded={showStatus}
 						on:click={() => (showStatus = !showStatus)}
 						class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm"
 					>
-						<img src="/filter-edit.svg" alt="filter icon" class="h-5 w-5" />
+						<img src="/filter-edit.svg" alt="" class="h-5 w-5" />
 						Status
 					</button>
 					<Status bind:open={showStatus} participant="speaker" on:select={(e) => { statusFilter = e.detail; loadSpeakers(); showStatus = false; }} />
 				</div>
 				<div use:clickOutside={() => (showFilter = false)} class="relative">
 					<button
+						type="button"
+						aria-haspopup="menu"
+						aria-expanded={showFilter}
 						on:click={() => (showFilter = !showFilter)}
 						class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm"
 					>
-						<img src="/filter-edit.svg" alt="filter icon" class="h-5 w-5" />
+						<img src="/filter-edit.svg" alt="" class="h-5 w-5" />
 						Has Session
 					</button>
 					<Filter bind:open={showFilter} participant="speaker" on:select={(e) => { sessionFilter = e.detail; loadSpeakers(); showFilter = false; }} />
@@ -200,6 +213,8 @@
 					</div>
 				{/each}
 			</div>
+		{:else if loadError}
+			<InlineRetry message="Couldn't load speakers." detail={loadError} onRetry={loadSpeakers} />
 		{:else if speakers.length > 0}
 			<!-- Speakers List -->
 			{#each speakers as speaker}
@@ -208,14 +223,15 @@
 				<div class="mb-2 rounded-lg bg-white p-4">
 					<div class="flex items-start justify-between lg:items-center">
 						<button
-							class="flex flex-wrap gap-2 md:flex-row md:items-center md:gap-5"
+							type="button"
+							class="flex flex-wrap gap-2 text-left md:flex-row md:items-center md:gap-5"
 							on:click={() => openProfile(speaker)}
 						>
 							<div class="flex items-center gap-2">
 								{#if speaker.profilePictureUrl}
-									<img src={speaker.profilePictureUrl} alt={getDisplayName(speaker)} class="h-8 w-8 rounded-full object-cover" />
+									<img src={speaker.profilePictureUrl} alt="" class="h-8 w-8 rounded-full object-cover" />
 								{:else}
-									<div class="flex h-8 w-8 items-center justify-center rounded-full bg-purple-100 text-sm font-medium text-purple-600">
+									<div class="flex h-8 w-8 items-center justify-center rounded-full bg-purple-100 text-sm font-medium text-purple-600" aria-hidden="true">
 										{getDisplayName(speaker).charAt(0).toUpperCase()}
 									</div>
 								{/if}
@@ -241,26 +257,29 @@
 
 							<div
 								class="group relative"
-								bind:this={buttonEl}
 								use:clickOutside={() => {
 									if (showActionModal === speaker.id) showActionModal = null;
 								}}
 							>
 								<button
+									type="button"
+									aria-label="Actions for {getDisplayName(speaker)}"
+									aria-haspopup="menu"
+									aria-expanded={showActionModal === speaker.id}
 									on:click={() =>
 										(showActionModal = showActionModal === speaker.id ? null : speaker.id)}
-									class="rounded p-1 hover:bg-gray-100"
+									class="-m-2 flex min-h-[44px] min-w-[44px] items-center justify-center rounded p-1 hover:bg-gray-100"
 								>
 									<Icon icon="mdi:dots-horizontal" class="h-5 w-5 text-gray-500" />
 								</button>
 								<Dropdown
 									open={showActionModal === speaker.id}
-									{buttonEl}
 									participant="speaker"
 									speakerData={speaker}
 									{eventId}
 									{eventTitle}
 									on:updated={handleSpeakerUpdated}
+									on:close={() => (showActionModal = null)}
 								/>
 							</div>
 						</div>
@@ -283,7 +302,6 @@
 		participant="Speaker"
 		speakerData={selectedSpeaker}
 		{eventId}
-		{eventTitle}
 		on:save={handleSpeakerUpdated}
 		on:close={() => { showProfile = false; selectedSpeaker = null; }}
 	/>

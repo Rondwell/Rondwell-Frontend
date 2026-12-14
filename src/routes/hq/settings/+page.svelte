@@ -8,6 +8,8 @@
 		updateAdminProfile
 	} from '$lib/services/admin.services';
 	import { adminRbac, hydrateAdminRbac } from '$lib/stores/adminRbac.store';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { onMount } from 'svelte';
 
 	let activeTab = 'profile';
@@ -23,6 +25,9 @@
 		isSuperAdmin: false
 	};
 	let loading = true;
+	/** Live profile fetch failed; the form shows the sign-in copy (or nothing) and says so. */
+	let profileError = '';
+	let profileFromCache = false;
 
 	let nameInput = '';
 	let emailInput = '';
@@ -43,20 +48,29 @@
 		setTimeout(() => (toast = ''), 3500);
 	}
 
-	onMount(async () => {
+	onMount(() => {
 		const tabParam = $page.url.searchParams.get('tab');
 		if (tabParam && ['profile', 'security', 'permissions'].includes(tabParam)) {
 			activeTab = tabParam;
 		}
+		void loadProfile();
+	});
+
+	async function loadProfile() {
+		profileError = '';
+		profileFromCache = false;
 		try {
 			const data = await getAdminProfile();
 			profile = data;
 			nameInput = data.name || '';
 			emailInput = data.email || '';
 			titleInput = data.title || '';
-		} catch {
+		} catch (e: any) {
+			reportNonFatal('hq-settings:profile', e);
+			profileError = e?.message || 'Could not load your profile.';
 			const cached = getAdminUser();
 			if (cached) {
+				profileFromCache = true;
 				profile = cached;
 				nameInput = cached.name || '';
 				emailInput = cached.email || '';
@@ -65,7 +79,7 @@
 		} finally {
 			loading = false;
 		}
-	});
+	}
 
 	async function handleSaveProfile() {
 		saving = true;
@@ -160,6 +174,15 @@
 				<h2 class="mb-1 text-xl font-medium text-gray-900">Admin Profile</h2>
 				<p class="mb-6 text-sm text-[#8C8F93]">Update your admin account details.</p>
 
+				{#if profileError}
+					<InlineRetry
+						class="mb-6"
+						message={profileFromCache ? 'Showing the profile saved at sign-in' : 'Profile unavailable'}
+						detail={profileError}
+						onRetry={loadProfile}
+					/>
+				{/if}
+
 				<div class="mb-6 flex items-center gap-4">
 					<div class="flex h-16 w-16 items-center justify-center rounded-full bg-[#513BE2]/10 text-xl font-semibold text-[#513BE2]">
 						{profile.name?.charAt(0) || 'A'}
@@ -190,7 +213,8 @@
 					</div>
 				</div>
 
-				<button on:click={handleSaveProfile} disabled={saving}
+				<!-- Without any loaded profile the inputs are blank; saving them would overwrite real values. -->
+				<button on:click={handleSaveProfile} disabled={saving || (!!profileError && !profileFromCache)}
 					class="mt-6 rounded-lg bg-black px-6 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800 disabled:opacity-50">
 					{saving ? 'Saving...' : 'Save Changes'}
 				</button>

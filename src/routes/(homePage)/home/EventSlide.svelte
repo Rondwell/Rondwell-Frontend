@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from '@iconify/svelte';
+	import { modal } from '$lib/actions/modal';
 	import EventCard from '$lib/components/EventCard.svelte';
 	import EventQrCode from '$lib/components/EventQrCode.svelte';
 	import {
@@ -469,17 +470,21 @@
 <!-- Interactive Collector Ticket Detail Modal -->
 {#if selectedEdition && modalDesign && modalTitle && modalLocation && modalDates}
 	<div
+		use:modal={{ onClose: () => (selectedEdition = null) }}
 		class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
 		role="dialog"
 		aria-modal="true"
-		aria-label={modalTitle.full}
-		tabindex="-1"
-		on:keydown={(e) => {
-			if (e.key === 'Escape') selectedEdition = null;
-		}}
-		on:click|self={() => (selectedEdition = null)}
+		aria-labelledby="event-slide-inspector-title"
 	>
-		<div class="relative w-full max-w-lg overflow-hidden rounded-3xl border border-white/15 bg-white p-6 shadow-2xl">
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			on:click={() => (selectedEdition = null)}
+		></button>
+		<div class="relative z-10 w-full max-w-lg overflow-hidden rounded-3xl border border-white/15 bg-white p-6 shadow-2xl">
 			<button
 				type="button"
 				aria-label="Close card inspector"
@@ -493,7 +498,7 @@
 				<span>{selectedEdition.badge}</span>
 			</div>
 
-			<h3 class="mt-3 pr-8 text-xl font-bold text-[#17161E]">
+			<h3 id="event-slide-inspector-title" class="mt-3 pr-8 text-xl font-bold text-[#17161E]">
 				{modalTitle.full}
 			</h3>
 			<p class="mt-2 text-sm leading-relaxed text-[#555362]">

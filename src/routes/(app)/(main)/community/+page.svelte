@@ -2,6 +2,7 @@
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { StandaloneCommunityCard } from '$lib/components/community';
 	import {
 		acceptCommunityInvite,
@@ -20,6 +21,7 @@
 	} from '$lib/services/community.services';
 	import { isAuthenticated } from '$lib/stores/auth.store';
 	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
@@ -35,51 +37,89 @@
 	let invites: StandaloneCommunityInvite[] = [];
 	let trendingHashtags: TrendingHashtag[] = [];
 	let inviteBusyId = '';
+	// Per-list failure flags: a failed list must not read as "none yet" or "0".
+	let discoverFailed = false;
+	let joinedFailed = false;
+	let managedFailed = false;
+	let invitesFailed = false;
 
 	const categories = ['All', 'Technology', 'Design', 'Business', 'Creator', 'Culture', 'Education', 'General'];
 
 	$: if (browser && !$isAuthenticated) goto('/discover?tab=community');
 
+	/** Runs one list request; a failure is logged and flagged instead of reading as empty. */
+	function settle<T, F>(
+		scope: string,
+		request: Promise<T>,
+		fallback: F
+	): Promise<{ value: T | F; failed: boolean }> {
+		return request.then(
+			(value) => ({ value, failed: false }),
+			(e) => {
+				reportNonFatal(`community-hub:${scope}`, e);
+				return { value: fallback, failed: true };
+			}
+		);
+	}
+
+	function publicListRequest() {
+		return listPublicCommunities({
+			search: searchQuery || undefined,
+			hashtag: selectedHashtag || undefined,
+			category: selectedCategory !== 'All' ? selectedCategory : undefined
+		});
+	}
+
 	async function loadAll() {
 		loading = true;
-		try {
-			const [pubRes, joinedRes, mineRes, invRes, tagsRes] = await Promise.all([
-				listPublicCommunities({
-					search: searchQuery || undefined,
-					hashtag: selectedHashtag || undefined,
-					category: selectedCategory !== 'All' ? selectedCategory : undefined
-				}),
-				listJoinedCommunities().catch(() => []),
-				listMyCommunities().catch(() => []),
-				listMyCommunityInvites().catch(() => []),
-				getTrendingHashtags().catch(() => [])
-			]);
-			discoverCommunities = pubRes.communities ?? [];
-			joinedCommunities = joinedRes ?? [];
-			managedCommunities = mineRes ?? [];
-			invites = invRes ?? [];
-			trendingHashtags = tagsRes ?? [];
-		} catch (e: any) {
-			toast.error(e?.message || 'Failed to load communities');
-		} finally {
-			loading = false;
-		}
+		const [pubRes, joinedRes, mineRes, invRes, tagsRes] = await Promise.all([
+			settle('discover', publicListRequest(), null),
+			settle('joined', listJoinedCommunities(), []),
+			settle('managed', listMyCommunities(), []),
+			settle('invites', listMyCommunityInvites(), []),
+			// Optional discovery chips: on failure the row is simply not shown.
+			settle('trending-hashtags', getTrendingHashtags(), [])
+		]);
+		discoverCommunities = pubRes.value?.communities ?? [];
+		discoverFailed = pubRes.failed;
+		joinedCommunities = joinedRes.value ?? [];
+		joinedFailed = joinedRes.failed;
+		managedCommunities = mineRes.value ?? [];
+		managedFailed = mineRes.failed;
+		invites = invRes.value ?? [];
+		invitesFailed = invRes.failed;
+		trendingHashtags = tagsRes.value ?? [];
+		loading = false;
 	}
 
 	async function loadDiscoverOnly() {
 		loading = true;
-		try {
-			const pubRes = await listPublicCommunities({
-				search: searchQuery || undefined,
-				hashtag: selectedHashtag || undefined,
-				category: selectedCategory !== 'All' ? selectedCategory : undefined
-			});
-			discoverCommunities = pubRes.communities ?? [];
-		} catch (e: any) {
-			toast.error(e?.message || 'Failed to filter communities');
-		} finally {
-			loading = false;
+		const res = await settle('discover', publicListRequest(), null);
+		discoverCommunities = res.value?.communities ?? [];
+		discoverFailed = res.failed;
+		loading = false;
+	}
+
+	/** Refetches one of the personal lists after a failure. */
+	async function retryList(list: 'joined' | 'managed' | 'invites') {
+		if (list === 'joined') {
+			const res = await settle('joined', listJoinedCommunities(), []);
+			joinedCommunities = res.value ?? [];
+			joinedFailed = res.failed;
+		} else if (list === 'managed') {
+			const res = await settle('managed', listMyCommunities(), []);
+			managedCommunities = res.value ?? [];
+			managedFailed = res.failed;
+		} else {
+			const res = await settle('invites', listMyCommunityInvites(), []);
+			invites = res.value ?? [];
+			invitesFailed = res.failed;
 		}
+	}
+
+	/** Hero/tab counts: "—" when that list failed, never a misleading 0. */
+	function countLabel(count: number, failed: boolean): string {
+		return failed ? '—' : String(count);
 	}
 
 	onMount(async () => {
@@ -117,9 +157,19 @@
 				toast.success(`Following ${c.name}`);
 			}
 			discoverCommunities = [...discoverCommunities];
-			joinedCommunities = await listJoinedCommunities().catch(() => joinedCommunities);
+			await refreshJoined();
 		} catch (e: any) {
 			toast.error(e?.message || 'Failed to update follow status');
+		}
+	}
+
+	/** Best-effort refresh after follow/join; on failure the current list stays. */
+	async function refreshJoined() {
+		try {
+			joinedCommunities = await listJoinedCommunities();
+			joinedFailed = false;
+		} catch (e) {
+			reportNonFatal('community-hub:joined-refresh', e);
 		}
 	}
 
@@ -138,7 +188,7 @@
 				res.status === 'PENDING' ? 'Join request sent for approval' : `Joined ${c.name}`
 			);
 			discoverCommunities = [...discoverCommunities];
-			joinedCommunities = await listJoinedCommunities().catch(() => joinedCommunities);
+			await refreshJoined();
 		} catch (e: any) {
 			if (e?.code === 'PAYMENT_REQUIRED') {
 				goto(`/communities/${c.slug || c._id}`);
@@ -232,7 +282,7 @@
 							class="inline-flex items-center gap-1.5 rounded-full bg-[#FAFAFC] px-3 py-1 font-semibold text-[#17161E] ring-1 ring-black/8 hover:bg-[#F4F3FF]"
 						>
 							<Icon icon="mdi:crown-outline" width="14" class="text-[#513BE2]" />
-							{managedCommunities.length} Managing
+							{countLabel(managedCommunities.length, managedFailed)} Managing
 						</button>
 						<button
 							type="button"
@@ -240,7 +290,7 @@
 							class="inline-flex items-center gap-1.5 rounded-full bg-[#FAFAFC] px-3 py-1 font-semibold text-[#17161E] ring-1 ring-black/8 hover:bg-[#F4F3FF]"
 						>
 							<Icon icon="mdi:account-check-outline" width="14" class="text-emerald-600" />
-							{joinedCommunities.length} Joined
+							{countLabel(joinedCommunities.length, joinedFailed)} Joined
 						</button>
 						{#if invites.length > 0}
 							<button
@@ -442,7 +492,9 @@
 			{/each}
 		</div>
 	{:else if activeTab === 'discover'}
-		{#if discoverCommunities.length === 0}
+		{#if discoverFailed}
+			<InlineRetry message="Couldn't load communities." onRetry={loadDiscoverOnly} />
+		{:else if discoverCommunities.length === 0}
 			<div class="rounded-[22px] border border-black/8 bg-white p-8 text-center shadow-sm sm:p-10">
 				<Icon icon="solar:users-group-rounded-bold-duotone" class="mx-auto mb-3 h-12 w-12 text-[#513BE2]/60" />
 				<h2 class="text-lg font-semibold text-[#17161E]">No matching communities yet</h2>
@@ -469,7 +521,9 @@
 			</div>
 		{/if}
 	{:else if activeTab === 'joined'}
-		{#if filteredJoined.length === 0}
+		{#if joinedFailed}
+			<InlineRetry message="Couldn't load the communities you've joined." onRetry={() => retryList('joined')} />
+		{:else if filteredJoined.length === 0}
 			<div class="rounded-[22px] border border-black/8 bg-white p-8 text-center sm:p-10">
 				<p class="text-base font-semibold text-[#17161E]">You haven't joined or followed any communities yet</p>
 				<p class="mt-1 text-sm text-[#6B6878]">Switch to Discover to explore public forums and discussions.</p>
@@ -493,7 +547,9 @@
 			</div>
 		{/if}
 	{:else if activeTab === 'managed'}
-		{#if filteredManaged.length === 0}
+		{#if managedFailed}
+			<InlineRetry message="Couldn't load the communities you manage." onRetry={() => retryList('managed')} />
+		{:else if filteredManaged.length === 0}
 			<div class="rounded-[22px] border border-black/8 bg-white p-8 text-center sm:p-10">
 				<p class="text-base font-semibold text-[#17161E]">No communities managed yet</p>
 				<p class="mt-1 text-sm text-[#6B6878]">
@@ -514,7 +570,9 @@
 			</div>
 		{/if}
 	{:else}
-		{#if invites.length === 0}
+		{#if invitesFailed}
+			<InlineRetry message="Couldn't load your community invites." onRetry={() => retryList('invites')} />
+		{:else if invites.length === 0}
 			<div class="rounded-[22px] border border-black/8 bg-white p-8 text-center sm:p-10">
 				<Icon icon="mdi:email-open-outline" class="mx-auto mb-2 h-10 w-10 text-[#6B6878]" />
 				<p class="text-base font-semibold text-[#17161E]">No pending invites</p>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import { DEFAULT_THEME, type Color } from '$lib/utils/colors';
 	import { portal } from '$lib/utils/portal';
 	import Icon from '@iconify/svelte';
@@ -72,18 +73,18 @@
 		onSubmit?.({ question: q, options: cleaned, endsAt });
 	}
 
-	function handleKeydown(e: KeyboardEvent) {
-		if (open && e.key === 'Escape' && !busy) {
-			onClose?.();
-		}
+	function close() {
+		if (busy) return;
+		onClose?.();
 	}
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
 {#if open}
+	<!-- An open duration menu claims Escape first (GlassPopover stops it), so
+	     one press closes the menu, not the composer. -->
 	<div
 		use:portal
+		use:modal={{ onClose: close, closeOnEscape: !busy, disabled: busy, initialFocus: '#poll-question' }}
 		class="fixed inset-0 z-[900] flex items-end justify-center p-0 sm:items-center sm:p-4"
 		role="dialog"
 		aria-modal="true"
@@ -91,10 +92,12 @@
 	>
 		<button
 			type="button"
+			data-modal-backdrop
+			tabindex="-1"
 			class="absolute inset-0 bg-black/50 backdrop-blur-sm"
 			aria-label="Close"
 			disabled={busy}
-			onclick={() => !busy && onClose?.()}
+			onclick={close}
 		></button>
 		<div
 			class="relative z-10 flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] shadow-2xl sm:rounded-[26px]"
@@ -112,7 +115,7 @@
 					style="background-color: {themeColor.smallCover}; color: {themeColor.lightText};"
 					aria-label="Close"
 					disabled={busy}
-					onclick={() => !busy && onClose?.()}
+					onclick={close}
 				>
 					<Icon icon="mdi:close" width="18" />
 				</button>
@@ -145,6 +148,7 @@
 									value={opt}
 									oninput={(e) => updateOption(idx, e.currentTarget.value)}
 									placeholder="Option {idx + 1}"
+									aria-label="Option {idx + 1}"
 									maxlength="120"
 									class="min-h-[42px] min-w-0 flex-1 rounded-xl border px-3.5 py-2 text-sm outline-none"
 									style="background-color: {themeColor.cover}; border-color: {themeColor.toggle}; color: {themeColor.text};"

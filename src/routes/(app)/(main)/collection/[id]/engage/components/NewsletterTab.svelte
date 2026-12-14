@@ -2,6 +2,9 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { cancelCollectionBlast, getCollectionBlastQuota, getCollectionBlasts, getCollectionVerificationStatus, sendCollectionBlastNow, type EmailQuota } from '$lib/services/event.services';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import CollectionBlastModal from './CollectionBlastModal.svelte';
@@ -10,11 +13,18 @@
 
 	let approvalStatus = 'PENDING';
 	let loading = true;
+	/**
+	 * Set when the verification status could not be read. Falling back to
+	 * 'PENDING' told approved collections to verify again.
+	 */
+	let statusError = false;
 	let showBlastModal = false;
 
 	// Blast data
 	let blasts: any[] = [];
 	let blastsLoading = true;
+	/** Set when the newsletter list failed — never shown as the empty state. */
+	let blastsError = false;
 	/**
 	 * Plan-resolved email allowance (shared with event blasts and attendee
 	 * invitations). `null` while unknown so the UI never shows a guessed number.
@@ -39,18 +49,27 @@
 	$: sendingBlasts = blasts.filter((b) => b.status === 'SENDING');
 	$: failedBlasts = blasts.filter((b) => b.status === 'FAILED');
 
-	onMount(async () => {
+	async function loadStatus() {
+		loading = true;
+		statusError = false;
 		try {
 			const data = await getCollectionVerificationStatus(collectionId);
 			approvalStatus = data.approvalStatus || 'PENDING';
-		} catch { approvalStatus = 'PENDING'; }
-		finally { loading = false; }
+		} catch (e) {
+			reportNonFatal('collection-newsletter:status', e, { collectionId });
+			statusError = true;
+		} finally {
+			loading = false;
+		}
 
-		if (approvalStatus === 'APPROVED') loadBlastData();
-	});
+		if (!statusError && approvalStatus === 'APPROVED') loadBlastData();
+	}
+
+	onMount(loadStatus);
 
 	async function loadBlastData() {
 		blastsLoading = true;
+		blastsError = false;
 		try {
 			const [blastData, quotaData] = await Promise.all([
 				getCollectionBlasts(collectionId, { limit: '50' }),
@@ -59,22 +78,39 @@
 			blasts = blastData.blasts || [];
 			// An unresolved plan is "unknown", not a guessed FREE allowance.
 			quota = quotaData.resolved ? quotaData : null;
-		} catch { blasts = []; }
-		finally { blastsLoading = false; }
+		} catch (e) {
+			reportNonFatal('collection-newsletter:blasts', e, { collectionId });
+			blasts = [];
+			blastsError = true;
+		} finally {
+			blastsLoading = false;
+		}
 	}
 
 	async function handleCancel(blastId: string) {
 		actionLoading = blastId;
-		try { await cancelCollectionBlast(collectionId, blastId); loadBlastData(); }
-		catch (e) { console.error(e); }
-		finally { actionLoading = ''; }
+		try {
+			await cancelCollectionBlast(collectionId, blastId);
+			toast.success('Scheduled newsletter cancelled.');
+			loadBlastData();
+		} catch (e: any) {
+			toast.error(e?.message || "Couldn't cancel this newsletter.");
+		} finally {
+			actionLoading = '';
+		}
 	}
 
 	async function handleSendNow(blastId: string) {
 		actionLoading = blastId;
-		try { await sendCollectionBlastNow(collectionId, blastId); loadBlastData(); }
-		catch (e) { console.error(e); }
-		finally { actionLoading = ''; }
+		try {
+			await sendCollectionBlastNow(collectionId, blastId);
+			toast.success('Newsletter is being sent.');
+			loadBlastData();
+		} catch (e: any) {
+			toast.error(e?.message || "Couldn't send this newsletter now.");
+		} finally {
+			actionLoading = '';
+		}
 	}
 
 	function getStatusClass(status: string): string {
@@ -99,6 +135,11 @@
 			<div class="h-6 w-32 rounded bg-gray-200"></div>
 			<div class="h-16 w-full rounded-lg bg-gray-200"></div>
 		</div>
+	{:else if statusError}
+		<InlineRetry
+			message="Couldn't check whether this collection is verified for newsletters."
+			onRetry={loadStatus}
+		/>
 	{:else if isVerified}
 		<!-- ✅ VERIFIED — Full blast UI -->
 
@@ -142,7 +183,7 @@
 			<div class="mt-1.5 flex items-center justify-between text-xs text-[#A5A6A6]">
 				<span>
 					{#if !quota}
-						Checking your allowance…
+						{blastsError ? 'Allowance unavailable right now' : 'Checking your allowance…'}
 					{:else if isUnlimited}
 						Unlimited emails on your plan
 					{:else}
@@ -197,8 +238,12 @@
 			</div>
 		{/if}
 
+		{#if blastsError && !blastsLoading}
+			<InlineRetry class="mb-8" message="Couldn't load your newsletters." onRetry={loadBlastData} />
+		{/if}
+
 		<!-- Empty state -->
-		{#if blasts.length === 0 && !blastsLoading}
+		{#if blasts.length === 0 && !blastsLoading && !blastsError}
 			<div class="mb-8 flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-gray-200 bg-[#FDFDFD] px-6 py-8 text-center">
 				<h3 class="text-lg font-medium text-gray-800">Send Newsletters</h3>
 				<p class="max-w-md text-sm text-[#B9BABA]">Share updates with your subscribers via email.</p>

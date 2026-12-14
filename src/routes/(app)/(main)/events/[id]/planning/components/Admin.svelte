@@ -4,7 +4,9 @@
 	import { getEventAdmins } from '$lib/services/event.services';
 	import { getActiveProfile } from '$lib/services/profile.services';
 	import { getMe } from '$lib/services/settings.services';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { clickOutside } from '$lib/utils/constant';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import AddAdmin from './modal/AddAdmin.svelte';
@@ -19,6 +21,8 @@
 	let editAdmin: any = null;
 	let admins: any[] = [];
 	let loading = true;
+	/** The admin list itself failed; "No admins yet" would be a false claim. */
+	let loadError = '';
 	let currentUserProfile: any = null;
 	let showRoleFilter = false;
 	let showSortFilter = false;
@@ -37,11 +41,24 @@
 	async function loadAdmins() {
 		if (!eventId) return;
 		loading = true;
+		loadError = '';
 		try {
+			// Profile and account details only fill in the organizer's own row, so
+			// their failure must not hide the list. That row then says its name is
+			// unavailable instead of showing "Anonymous".
+			let profileFailed = false;
 			const [adminList, profile, me] = await Promise.all([
 				getEventAdmins(eventId),
-				getActiveProfile().catch(() => null),
-				getMe().catch(() => null),
+				getActiveProfile().catch((e) => {
+					profileFailed = true;
+					reportNonFatal('event-admins:active-profile', e);
+					return null;
+				}),
+				getMe().catch((e) => {
+					profileFailed = true;
+					reportNonFatal('event-admins:me', e);
+					return null;
+				}),
 			]);
 			currentUserProfile = profile;
 			const myEmail = me?.email || '';
@@ -57,6 +74,7 @@
 						...a,
 						email: needsEmail ? myEmail : a.email,
 						displayName: needsName ? myName : a.displayName,
+						nameUnavailable: profileFailed && needsName && !myName,
 					};
 				}
 				// For invited admins with no name, use email prefix
@@ -65,8 +83,19 @@
 				}
 				return a;
 			});
-		} catch (e) { console.error('Failed to load admins:', e); admins = []; }
+		} catch (e: any) {
+			reportNonFatal('event-admins:list', e, { eventId });
+			admins = [];
+			loadError = e?.message || 'Could not load admins.';
+		}
 		finally { loading = false; }
+	}
+
+	/** Escape closes whichever filter menu is open. */
+	function handleKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || (!showRoleFilter && !showSortFilter)) return;
+		showRoleFilter = false;
+		showSortFilter = false;
 	}
 
 	onMount(() => { loadAdmins(); });
@@ -94,6 +123,7 @@
 	function getAdminName(admin: any): string {
 		if (admin.displayName) return admin.displayName;
 		if (admin.email && !isObjectId(admin.email)) return admin.email.split('@')[0];
+		if (admin.nameUnavailable) return 'Name unavailable';
 		return 'Anonymous';
 	}
 
@@ -131,16 +161,18 @@
 	function handleSaved() { showAddModal = false; showUpdateModal = false; loadAdmins(); }
 </script>
 
+<svelte:window on:keydown={handleKeydown} />
+
 <div>
 	<div class="mb-3 flex flex-col justify-between gap-2 md:flex-row md:items-center">
 		<span>
 			<span class="flex items-center gap-1">
 				<h4 class="text-lg font-medium">Admins</h4>
-				<p class="hidden h-[22px] w-[22px] items-center justify-center rounded-full border border-black bg-[#EBECED] lg:flex">{admins.length}</p>
+				<p class="hidden h-[22px] w-[22px] items-center justify-center rounded-full border border-black bg-[#EBECED] lg:flex">{loadError ? '—' : admins.length}</p>
 			</span>
 			<p class="text-sm text-[#737577]">Admins have full access to the calendar and can approve events.</p>
 		</span>
-		<button on:click={() => (showAddModal = true)} class="flex w-full items-center justify-center gap-1 rounded-md bg-[#EBECED] px-3 py-2 text-xs font-medium text-[#616265] transition-colors hover:bg-gray-200 sm:w-fit md:text-sm">
+		<button type="button" on:click={() => (showAddModal = true)} class="flex w-full items-center justify-center gap-1 rounded-md bg-[#EBECED] px-3 py-2 text-xs font-medium text-[#616265] transition-colors hover:bg-gray-200 sm:w-fit md:text-sm">
 			<img src="/profile-add-2.svg" alt="" class="h-4 w-4" /> Add Admin
 		</button>
 	</div>
@@ -154,34 +186,32 @@
 		</div>
 	</div>
 
-	<!-- Filters -->
-	<div class="mb-4 flex items-center justify-between">
-		<button class="hidden flex-shrink-0 items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:flex md:text-sm">
-			<img src="/filter-edit.svg" alt="" class="h-5 w-5" /> Filter <img src="/arrow-down.svg" alt="" class="h-2 w-3" />
-		</button>
+	<!-- Filters. A third "Filter" button sat here with no handler at all; the
+	     role and sort menus below are the real filters. -->
+	<div class="mb-4 flex items-center justify-start md:justify-end">
 		<div class="flex items-center gap-3">
 			<div use:clickOutside={() => (showRoleFilter = false)} class="relative">
-				<button on:click={() => (showRoleFilter = !showRoleFilter)} class="flex flex-shrink-0 items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
+				<button type="button" aria-haspopup="true" aria-expanded={showRoleFilter} on:click={() => (showRoleFilter = !showRoleFilter)} class="flex flex-shrink-0 items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
 					<img src="/filter-edit.svg" alt="" class="h-5 w-5" /> {roleFilter === 'All' ? 'All Admin' : roleLabels[roleFilter]?.label || roleFilter} <img src="/arrow-down.svg" alt="" class="h-2 w-3" />
 				</button>
 				{#if showRoleFilter}
 				<div class="absolute right-0 z-50 mt-2 w-48 rounded-xl bg-white p-2 text-[15px] text-[#768387] shadow-lg">
-					<button on:click={() => { roleFilter = 'All'; showRoleFilter = false; }} class="flex w-full items-center gap-2 rounded-md p-2 hover:bg-[#EBECED] {roleFilter === 'All' ? 'bg-[#EBECED]' : ''}"><Icon icon="mdi:view-grid-outline" class="text-lg" /> All Admin</button>
+					<button type="button" aria-pressed={roleFilter === 'All'} on:click={() => { roleFilter = 'All'; showRoleFilter = false; }} class="flex w-full items-center gap-2 rounded-md p-2 hover:bg-[#EBECED] {roleFilter === 'All' ? 'bg-[#EBECED]' : ''}"><Icon icon="mdi:view-grid-outline" class="text-lg" /> All Admin</button>
 					{#each Object.entries(roleLabels) as [key, val]}
-					<button on:click={() => { roleFilter = key; showRoleFilter = false; }} class="flex w-full items-center gap-2 rounded-md p-2 hover:bg-[#EBECED] {roleFilter === key ? 'bg-[#EBECED]' : ''}"><Icon icon="mdi:account-outline" class="text-lg" /> {val.label}</button>
+					<button type="button" aria-pressed={roleFilter === key} on:click={() => { roleFilter = key; showRoleFilter = false; }} class="flex w-full items-center gap-2 rounded-md p-2 hover:bg-[#EBECED] {roleFilter === key ? 'bg-[#EBECED]' : ''}"><Icon icon="mdi:account-outline" class="text-lg" /> {val.label}</button>
 					{/each}
 				</div>
 				{/if}
 			</div>
 			<div use:clickOutside={() => (showSortFilter = false)} class="relative">
-				<button on:click={() => (showSortFilter = !showSortFilter)} class="flex flex-shrink-0 items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
+				<button type="button" aria-haspopup="true" aria-expanded={showSortFilter} on:click={() => (showSortFilter = !showSortFilter)} class="flex flex-shrink-0 items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
 					<img src="/filter-edit.svg" alt="" class="h-5 w-5" /> {sortOrder === 'recent' ? 'Recently Joined' : sortOrder === 'oldest' ? 'Oldest First' : 'By Name'} <img src="/arrow-down.svg" alt="" class="h-2 w-3" />
 				</button>
 				{#if showSortFilter}
 				<div class="absolute right-0 z-50 mt-2 w-48 rounded-xl bg-white p-2 text-[15px] text-[#768387] shadow-lg">
-					<button on:click={() => { sortOrder = 'recent'; showSortFilter = false; }} class="flex w-full items-center gap-2 rounded-md p-2 hover:bg-[#EBECED] {sortOrder === 'recent' ? 'bg-[#EBECED]' : ''}"><Icon icon="mdi:sort-clock-descending" class="text-lg" /> Recently Joined</button>
-					<button on:click={() => { sortOrder = 'oldest'; showSortFilter = false; }} class="flex w-full items-center gap-2 rounded-md p-2 hover:bg-[#EBECED] {sortOrder === 'oldest' ? 'bg-[#EBECED]' : ''}"><Icon icon="mdi:sort-clock-ascending" class="text-lg" /> Oldest First</button>
-					<button on:click={() => { sortOrder = 'name'; showSortFilter = false; }} class="flex w-full items-center gap-2 rounded-md p-2 hover:bg-[#EBECED] {sortOrder === 'name' ? 'bg-[#EBECED]' : ''}"><Icon icon="mdi:sort-alphabetical-ascending" class="text-lg" /> By Name</button>
+					<button type="button" aria-pressed={sortOrder === 'recent'} on:click={() => { sortOrder = 'recent'; showSortFilter = false; }} class="flex w-full items-center gap-2 rounded-md p-2 hover:bg-[#EBECED] {sortOrder === 'recent' ? 'bg-[#EBECED]' : ''}"><Icon icon="mdi:sort-clock-descending" class="text-lg" /> Recently Joined</button>
+					<button type="button" aria-pressed={sortOrder === 'oldest'} on:click={() => { sortOrder = 'oldest'; showSortFilter = false; }} class="flex w-full items-center gap-2 rounded-md p-2 hover:bg-[#EBECED] {sortOrder === 'oldest' ? 'bg-[#EBECED]' : ''}"><Icon icon="mdi:sort-clock-ascending" class="text-lg" /> Oldest First</button>
+					<button type="button" aria-pressed={sortOrder === 'name'} on:click={() => { sortOrder = 'name'; showSortFilter = false; }} class="flex w-full items-center gap-2 rounded-md p-2 hover:bg-[#EBECED] {sortOrder === 'name' ? 'bg-[#EBECED]' : ''}"><Icon icon="mdi:sort-alphabetical-ascending" class="text-lg" /> By Name</button>
 				</div>
 				{/if}
 			</div>
@@ -198,6 +228,8 @@
 		</div>
 		{/each}
 	</div>
+	{:else if loadError}
+	<InlineRetry message="Admins couldn't be loaded." detail={loadError} onRetry={loadAdmins} />
 	{:else if filteredAdmins.length > 0}
 	<div class="flex flex-col rounded-md bg-[#FDFDFD] px-3">
 		{#each filteredAdmins as admin}
@@ -246,7 +278,7 @@
 			</div>
 			<div class="flex items-center gap-2">
 				<span class="text-sm text-gray-400">{formatDate(admin.createdAt)}</span>
-				<button on:click={() => openUpdate(admin)} class="text-gray-400 hover:text-gray-600">
+				<button type="button" aria-label="Edit {getAdminName(admin)}" on:click={() => openUpdate(admin)} class="-m-[13px] p-[13px] text-gray-400 hover:text-gray-600">
 					<Icon icon="mdi:pencil-outline" class="text-lg" />
 				</button>
 			</div>

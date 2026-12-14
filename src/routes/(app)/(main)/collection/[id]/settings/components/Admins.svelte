@@ -8,7 +8,9 @@
 	import { getCollectionAdmins } from '$lib/services/collectionAdmin.services';
 	import { getActiveProfile } from '$lib/services/profile.services';
 	import { getMe } from '$lib/services/settings.services';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { clickOutside } from '$lib/utils/constant';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import AddCollectionAdmin from './modal/AddCollectionAdmin.svelte';
@@ -22,6 +24,8 @@
 	let editAdmin: any = null;
 	let admins: any[] = [];
 	let loading = true;
+	/** Set when the admin list itself failed — never shown as "No admins yet". */
+	let loadError = false;
 	let currentUserProfile: any = null;
 	let showRoleFilter = false;
 	let showSortFilter = false;
@@ -38,11 +42,20 @@
 	async function loadAdmins() {
 		if (!collectionId) return;
 		loading = true;
+		loadError = false;
 		try {
+			// The two profile lookups only fill in the owner's own row, so they
+			// may fail without failing the list (the row then reads "You").
 			const [adminList, profile, me] = await Promise.all([
 				getCollectionAdmins(collectionId),
-				getActiveProfile().catch(() => null),
-				getMe().catch(() => null)
+				getActiveProfile().catch((e) => {
+					reportNonFatal('collection-admins:active-profile', e);
+					return null;
+				}),
+				getMe().catch((e) => {
+					reportNonFatal('collection-admins:me', e);
+					return null;
+				})
 			]);
 			currentUserProfile = profile;
 			const myEmail = me?.email || '';
@@ -57,7 +70,7 @@
 					return {
 						...a,
 						email: needsEmail ? myEmail : a.email,
-						displayName: needsName ? myName : a.displayName
+						displayName: needsName ? myName || 'You' : a.displayName
 					};
 				}
 				if (needsName && a.email) {
@@ -66,11 +79,18 @@
 				return a;
 			});
 		} catch (e) {
-			console.error('Failed to load collection admins:', e);
+			reportNonFatal('collection-admins:list', e, { collectionId });
 			admins = [];
+			loadError = true;
 		} finally {
 			loading = false;
 		}
+	}
+
+	function closeFilterMenus(e: KeyboardEvent) {
+		if (e.key !== 'Escape' || (!showRoleFilter && !showSortFilter)) return;
+		showRoleFilter = false;
+		showSortFilter = false;
 	}
 
 	onMount(() => {
@@ -151,6 +171,8 @@
 	}
 </script>
 
+<svelte:window on:keydown={closeFilterMenus} />
+
 <section class="px-1 py-4 sm:p-4">
 	<div class="mb-3 flex flex-col justify-between gap-2 md:flex-row md:items-center">
 		<span>
@@ -159,7 +181,7 @@
 				<p
 					class="hidden h-[22px] w-[22px] items-center justify-center rounded-full border border-black bg-[#EBECED] lg:flex"
 				>
-					{admins.length}
+					{loadError ? '—' : admins.length}
 				</p>
 			</span>
 			<p class="text-sm text-[#737577]">
@@ -167,6 +189,7 @@
 			</p>
 		</span>
 		<button
+			type="button"
 			on:click={() => (showAddModal = true)}
 			class="flex w-full items-center justify-center gap-1 rounded-md bg-[#EBECED] px-3 py-2 text-xs font-medium text-[#616265] transition-colors hover:bg-gray-200 sm:w-fit md:text-sm"
 		>
@@ -192,17 +215,15 @@
 		</div>
 	</div>
 
-	<!-- Filters -->
-	<div class="mb-4 flex items-center justify-between">
-		<button
-			class="hidden flex-shrink-0 items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:flex md:text-sm"
-		>
-			<img src="/filter-edit.svg" alt="" class="h-5 w-5" /> Filter
-			<img src="/arrow-down.svg" alt="" class="h-2 w-3" />
-		</button>
+	<!-- Filters. A third "Filter" button used to sit on the left with no
+	     handler at all; the role and sort menus below are the real filters. -->
+	<div class="mb-4 flex items-center justify-start md:justify-end">
 		<div class="flex items-center gap-3">
 			<div use:clickOutside={() => (showRoleFilter = false)} class="relative">
 				<button
+					type="button"
+					aria-haspopup="true"
+					aria-expanded={showRoleFilter}
 					on:click={() => (showRoleFilter = !showRoleFilter)}
 					class="flex flex-shrink-0 items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm"
 				>
@@ -214,7 +235,7 @@
 					<div
 						class="absolute right-0 z-50 mt-2 w-52 rounded-xl bg-white p-2 text-[15px] text-[#768387] shadow-lg"
 					>
-						<button
+						<button type="button"
 							on:click={() => {
 								roleFilter = 'All';
 								showRoleFilter = false;
@@ -225,7 +246,7 @@
 								: ''}"><Icon icon="mdi:view-grid-outline" class="text-lg" /> All Admin</button
 						>
 						{#each Object.entries(roleLabels) as [key, val]}
-							<button
+							<button type="button"
 								on:click={() => {
 									roleFilter = key;
 									showRoleFilter = false;
@@ -241,6 +262,9 @@
 			</div>
 			<div use:clickOutside={() => (showSortFilter = false)} class="relative">
 				<button
+					type="button"
+					aria-haspopup="true"
+					aria-expanded={showSortFilter}
 					on:click={() => (showSortFilter = !showSortFilter)}
 					class="flex flex-shrink-0 items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm"
 				>
@@ -256,7 +280,7 @@
 					<div
 						class="absolute right-0 z-50 mt-2 w-48 rounded-xl bg-white p-2 text-[15px] text-[#768387] shadow-lg"
 					>
-						<button
+						<button type="button"
 							on:click={() => {
 								sortOrder = 'recent';
 								showSortFilter = false;
@@ -267,7 +291,7 @@
 								: ''}"
 							><Icon icon="mdi:sort-clock-descending" class="text-lg" /> Recently Joined</button
 						>
-						<button
+						<button type="button"
 							on:click={() => {
 								sortOrder = 'oldest';
 								showSortFilter = false;
@@ -278,7 +302,7 @@
 								: ''}"
 							><Icon icon="mdi:sort-clock-ascending" class="text-lg" /> Oldest First</button
 						>
-						<button
+						<button type="button"
 							on:click={() => {
 								sortOrder = 'name';
 								showSortFilter = false;
@@ -308,6 +332,8 @@
 				</div>
 			{/each}
 		</div>
+	{:else if loadError}
+		<InlineRetry message="Couldn't load this collection's admins." onRetry={loadAdmins} />
 	{:else if filteredAdmins.length > 0}
 		<div class="flex flex-col rounded-md bg-[#FDFDFD] px-3">
 			{#each filteredAdmins as admin}
@@ -336,8 +362,10 @@
 					<div class="flex items-center gap-2">
 						<span class="text-sm text-gray-400">{formatDate(admin.createdAt)}</span>
 						<button
+							type="button"
+							aria-label="Edit {getAdminName(admin)}"
 							on:click={() => openUpdate(admin)}
-							class="text-gray-400 hover:text-gray-600"
+							class="flex min-h-[44px] min-w-[44px] items-center justify-center text-gray-400 hover:text-gray-600"
 						>
 							<Icon icon="mdi:pencil-outline" class="text-lg" />
 						</button>

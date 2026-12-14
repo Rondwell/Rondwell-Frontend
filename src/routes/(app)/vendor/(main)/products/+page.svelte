@@ -1,7 +1,10 @@
 <script lang="ts">
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getActiveProfile } from '$lib/services/profile.services';
 	import { deleteProduct, duplicateProduct, getProducts, type ProductFilters } from '$lib/services/vendor.services';
+	import { toast } from '$lib/stores/toast.store';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import AddProductModal from '../../component/AddProductModal.svelte';
@@ -9,6 +12,7 @@
 	import ViewProductModal from '../../component/ViewProductModal.svelte';
 
 	let loading = true;
+	let loadError = false;
 	let vendorName = '';
 	let logoUrl = '';
 	let vendorProfileSlug = '';
@@ -19,17 +23,21 @@
 	let searchQuery = '';
 	let statusFilter = '';
 	let showStatusDropdown = false;
+	let statusTrigger: HTMLButtonElement;
 	let showActionMenu: string | null = null;
+	let actionMenuTrigger: HTMLElement | null = null;
 
 	// Delete confirmation state
 	let showDeleteConfirm = false;
 	let deleteTargetProduct: any = null;
 	let deleting = false;
+	let deleteError = '';
 
 	// Duplicate confirmation state
 	let showDuplicateConfirm = false;
 	let duplicateTargetProduct: any = null;
 	let duplicating = false;
+	let duplicateError = '';
 
 	// View modal state
 	let showViewModal = false;
@@ -50,6 +58,7 @@
 
 	async function loadProducts() {
 		loading = true;
+		loadError = false;
 		try {
 			const filters: ProductFilters = { limit: 100 };
 			if (statusFilter) filters.status = statusFilter;
@@ -57,8 +66,11 @@
 			const result = await getProducts(filters);
 			products = result?.data || result?.products || result || [];
 			if (!Array.isArray(products)) products = [];
-		} catch {
+		} catch (e) {
+			// Render a retry state, not "No Products or Services yet".
 			products = [];
+			loadError = true;
+			reportNonFatal('vendor-products:list', e);
 		} finally {
 			loading = false;
 		}
@@ -71,8 +83,10 @@
 			vendorName = vd?.businessName || '';
 			logoUrl = vd?.logoUrl || profile?.profilePictureUrl || '';
 			vendorProfileSlug = profile?.publicProfileSlug || '';
-		} catch {
-			// silent
+		} catch (e) {
+			// Header branding and the "open public page" shortcut degrade; the
+			// catalog itself loads independently below.
+			reportNonFatal('vendor-products:profile', e);
 		}
 		await loadProducts();
 	});
@@ -85,6 +99,23 @@
 		statusFilter = value;
 		showStatusDropdown = false;
 		loadProducts();
+	}
+
+	function toggleActionMenu(event: MouseEvent, productId: string) {
+		actionMenuTrigger = event.currentTarget as HTMLElement;
+		showActionMenu = showActionMenu === productId ? null : productId;
+	}
+
+	// Anchored menus: Escape closes the open one and hands focus back to its trigger.
+	function handleWindowKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Escape') return;
+		if (showStatusDropdown) {
+			showStatusDropdown = false;
+			statusTrigger?.focus();
+		} else if (showActionMenu) {
+			showActionMenu = null;
+			actionMenuTrigger?.focus();
+		}
 	}
 
 	// ─── Edit ─────────────────────────────────────────────────────────────
@@ -111,20 +142,25 @@
 	// ─── Delete ───────────────────────────────────────────────────────────
 	function promptDelete(product: any) {
 		deleteTargetProduct = product;
+		deleteError = '';
 		showDeleteConfirm = true;
 		showActionMenu = null;
 	}
 
 	async function confirmDelete() {
 		if (!deleteTargetProduct) return;
+		const target = deleteTargetProduct;
 		deleting = true;
+		deleteError = '';
 		try {
-			await deleteProduct(deleteTargetProduct._id);
-			products = products.filter((p) => p._id !== deleteTargetProduct._id);
+			await deleteProduct(target._id);
+			products = products.filter((p) => p._id !== target._id);
 			showDeleteConfirm = false;
 			deleteTargetProduct = null;
-		} catch (e) {
-			console.error('Failed to delete product', e);
+			toast.success(`"${target.productName || 'Product'}" was deleted.`);
+		} catch (e: any) {
+			// Keep the dialog open so the vendor sees why and can retry.
+			deleteError = e?.message || "Couldn't delete this product. Please try again.";
 		} finally {
 			deleting = false;
 		}
@@ -133,20 +169,24 @@
 	// ─── Duplicate ────────────────────────────────────────────────────────
 	function promptDuplicate(product: any) {
 		duplicateTargetProduct = product;
+		duplicateError = '';
 		showDuplicateConfirm = true;
 		showActionMenu = null;
 	}
 
 	async function confirmDuplicate() {
 		if (!duplicateTargetProduct) return;
+		const target = duplicateTargetProduct;
 		duplicating = true;
+		duplicateError = '';
 		try {
-			await duplicateProduct(duplicateTargetProduct._id);
+			await duplicateProduct(target._id);
 			showDuplicateConfirm = false;
 			duplicateTargetProduct = null;
+			toast.success(`A draft copy of "${target.productName || 'this product'}" was created.`);
 			await loadProducts();
-		} catch (e) {
-			console.error('Failed to duplicate product', e);
+		} catch (e: any) {
+			duplicateError = e?.message || "Couldn't duplicate this product. Please try again.";
 		} finally {
 			duplicating = false;
 		}
@@ -189,12 +229,14 @@
 	}
 </script>
 
+<svelte:window on:keydown={handleWindowKeydown} />
+
 <div class="w-full text-[#101828]">
 	<!-- Header -->
 	<div class="mb-6 flex flex-col gap-4 rounded-2xl border border-white/85 bg-white/80 p-4 shadow-[0_1px_3px_rgba(19,21,23,0.04)] backdrop-blur-md sm:flex-row sm:items-center sm:justify-between sm:px-5">
 		<div class="flex items-center gap-3.5">
 			{#if logoUrl}
-				<img src={logoUrl} alt="logo" class="h-10 w-10 rounded-2xl object-cover ring-1 ring-black/8 shadow-xs" />
+				<img src={logoUrl} alt="" class="h-10 w-10 rounded-2xl object-cover ring-1 ring-black/8 shadow-xs" />
 			{:else}
 				<div class="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-[#8B5CF6] to-[#6366F1] text-white shadow-xs ring-1 ring-white/40">
 					<Icon icon="solar:shop-2-bold-duotone" class="h-5 w-5" />
@@ -208,6 +250,7 @@
 
 		<div class="flex flex-wrap items-center gap-2.5">
 			<button
+				type="button"
 				on:click={() => { editingProduct = null; showModal = true; }}
 				class="inline-flex items-center gap-2 rounded-full bg-[#17161E] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[#2A2836] active:scale-[0.98]"
 			>
@@ -216,16 +259,20 @@
 			</button>
 			<div class="inline-flex rounded-full border border-black/8 bg-white/75 p-0.5 backdrop-blur-sm">
 				<button
+					type="button"
 					class="rounded-full p-2 transition-all {viewMode === 'grid' ? 'bg-[#17161E] text-white shadow-xs' : 'text-[#6E6B7B] hover:text-[#17161E]'}"
 					on:click={() => (viewMode = 'grid')}
 					aria-label="Grid view"
+					aria-pressed={viewMode === 'grid'}
 				>
 					<Icon icon="mdi:view-grid-outline" class="h-4 w-4" />
 				</button>
 				<button
+					type="button"
 					class="rounded-full p-2 transition-all {viewMode === 'list' ? 'bg-[#17161E] text-white shadow-xs' : 'text-[#6E6B7B] hover:text-[#17161E]'}"
 					on:click={() => (viewMode = 'list')}
 					aria-label="List view"
+					aria-pressed={viewMode === 'list'}
 				>
 					<Icon icon="mdi:view-list-outline" class="h-4 w-4" />
 				</button>
@@ -239,10 +286,11 @@
 		<div class="flex flex-wrap items-center gap-2">
 			<!-- Search -->
 			<div class="relative flex h-9 w-full items-center rounded-full border border-black/8 bg-white/85 shadow-[0_1px_2px_rgba(19,21,23,0.03)] backdrop-blur-sm transition focus-within:border-black/20 sm:w-60">
-				<img class="absolute left-3.5 h-3.5 w-3.5 opacity-60" alt="search" src="/search.svg" />
+				<img class="absolute left-3.5 h-3.5 w-3.5 opacity-60" alt="" src="/search.svg" />
 				<input
 					type="text"
 					placeholder="Search products..."
+					aria-label="Search products and services"
 					bind:value={searchQuery}
 					on:input={handleSearch}
 					class="w-full bg-transparent py-2 pr-3.5 pl-9 text-xs text-[#17161E] placeholder:text-[#8E8B99] focus:outline-none"
@@ -251,18 +299,24 @@
 			<!-- Status Filter -->
 			<div class="relative">
 				<button
+					type="button"
+					bind:this={statusTrigger}
 					on:click={() => (showStatusDropdown = !showStatusDropdown)}
+					aria-expanded={showStatusDropdown}
+					aria-controls="vendor-products-status-options"
 					class="flex h-9 items-center gap-2 rounded-full border border-black/8 bg-white/85 px-3.5 text-xs font-medium text-[#3B3846] shadow-[0_1px_2px_rgba(19,21,23,0.03)] backdrop-blur-sm transition hover:bg-white"
 				>
-					<Icon icon="mdi:filter-variant" class="h-3.5 w-3.5 text-[#6E6B7B]" />
+					<Icon icon="mdi:filter-variant" class="h-3.5 w-3.5 text-[#6E6B7B]" aria-hidden="true" />
 					{statusFilter ? statusOptions.find(s => s.value === statusFilter)?.label : 'Status'}
-					<Icon icon="mdi:chevron-down" class="h-3.5 w-3.5 text-[#6E6B7B]" />
+					<Icon icon="mdi:chevron-down" class="h-3.5 w-3.5 text-[#6E6B7B]" aria-hidden="true" />
 				</button>
 				{#if showStatusDropdown}
-					<button class="fixed inset-0 z-40 cursor-default" on:click={() => (showStatusDropdown = false)} aria-label="Close dropdown"></button>
-					<div class="absolute left-0 z-50 mt-1.5 w-44 rounded-2xl border border-white/90 bg-white/95 p-1.5 shadow-xl backdrop-blur-xl sm:left-auto sm:right-0">
+					<button type="button" tabindex="-1" class="fixed inset-0 z-40 cursor-default" on:click={() => (showStatusDropdown = false)} aria-label="Close status filter"></button>
+					<div id="vendor-products-status-options" class="absolute left-0 z-50 mt-1.5 w-44 rounded-2xl border border-white/90 bg-white/95 p-1.5 shadow-xl backdrop-blur-xl sm:left-auto sm:right-0">
 						{#each statusOptions as opt}
 							<button
+								type="button"
+								aria-pressed={statusFilter === opt.value}
 								on:click={() => selectStatus(opt.value)}
 								class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs transition hover:bg-black/5 {statusFilter === opt.value ? 'bg-black/5 font-semibold text-[#17161E]' : 'text-[#3B3846]'}"
 							>
@@ -317,6 +371,13 @@
 			{/if}
 		</div>
 
+	{:else if loadError}
+		<InlineRetry
+			message="Couldn't load your products and services."
+			detail="Your catalog is unchanged. Check your connection and try again."
+			onRetry={loadProducts}
+		/>
+
 	{:else if products.length === 0}
 		<!-- Empty State -->
 		<div class="flex flex-col items-center justify-center rounded-3xl border border-white/85 bg-white/80 py-16 text-center shadow-[0_1px_3px_rgba(19,21,23,0.04)] backdrop-blur-md">
@@ -328,6 +389,7 @@
 				Start showcasing your offerings to event organizers. Add your first product or service to get discovered.
 			</p>
 			<button
+				type="button"
 				on:click={() => { editingProduct = null; showModal = true; }}
 				class="inline-flex items-center gap-2 rounded-full bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[#2A2836] active:scale-[0.98]"
 			>
@@ -341,6 +403,8 @@
 		{#if viewMode === 'grid'}
 			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
 				{#each products as product (product._id)}
+					<!-- P2-15: compute once and narrow; `stockBadge` returns null for unknown stock. -->
+					{@const sb = stockBadge(product)}
 					<div class="group relative rounded-2xl border border-white/85 bg-white/88 p-3.5 shadow-[0_1px_3px_rgba(19,21,23,0.04)] backdrop-blur-md transition-all hover:shadow-md">
 						<!-- Image -->
 						<div class="relative mb-3 h-[180px] overflow-hidden rounded-xl bg-black/5">
@@ -364,8 +428,7 @@
 							{#if product.createdAt}
 								<span class="text-[10px] text-gray-400">{timeAgo(product.createdAt)}</span>
 							{/if}
-							{#if stockBadge(product)}
-								{@const sb = stockBadge(product)}
+							{#if sb}
 								<span class="ml-auto rounded-full px-2 py-0.5 text-[10px] font-medium {sb.tone === 'out' ? 'bg-red-100 text-red-700' : sb.tone === 'warn' ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-600'}">
 									{sb.label}
 								</span>
@@ -374,30 +437,37 @@
 
 						<!-- Actions -->
 						<div class="mt-3 flex items-center gap-2">
-							<button on:click={() => handleView(product)} class="flex items-center gap-1 rounded-md bg-black px-3 py-1.5 text-[10px] font-bold text-white">
+							<button type="button" on:click={() => handleView(product)} class="flex items-center gap-1 rounded-md bg-black px-3 py-1.5 text-[10px] font-bold text-white">
 								<Icon icon="mdi:eye-outline" class="h-3 w-3" /> View
 							</button>
-							<button on:click={() => handleEdit(product)} class="flex items-center gap-1 rounded-md border border-gray-200 px-3 py-1.5 text-[10px] font-bold text-gray-600 hover:bg-gray-50">
+							<button type="button" on:click={() => handleEdit(product)} class="flex items-center gap-1 rounded-md border border-gray-200 px-3 py-1.5 text-[10px] font-bold text-gray-600 hover:bg-gray-50">
 								<Icon icon="mdi:pencil-outline" class="h-3 w-3" /> Edit
 							</button>
 							{#if vendorProfileSlug && product.slug && product.isPublic}
 								<a href="/v/{vendorProfileSlug}/{product.slug}" target="_blank" rel="noopener noreferrer"
+									aria-label="Open the public page for {product.productName} in a new tab"
 									class="flex items-center gap-1 rounded-md border border-gray-200 px-2 py-1.5 text-[10px] font-bold text-[#5D646F] hover:bg-gray-50">
-									<Icon icon="mdi:open-in-new" class="h-3 w-3" />
+									<Icon icon="mdi:open-in-new" class="h-3 w-3" aria-hidden="true" />
 								</a>
 							{/if}
 							<div class="relative ml-auto">
-								<button on:click={() => (showActionMenu = showActionMenu === product._id ? null : product._id)} class="rounded p-1 hover:bg-gray-100">
-									<Icon icon="mdi:dots-horizontal" class="h-4 w-4 text-gray-400" />
+								<button
+									type="button"
+									on:click={(e) => toggleActionMenu(e, product._id)}
+									aria-label="More actions for {product.productName}"
+									aria-expanded={showActionMenu === product._id}
+									class="rounded p-1 hover:bg-gray-100"
+								>
+									<Icon icon="mdi:dots-horizontal" class="h-4 w-4 text-gray-400" aria-hidden="true" />
 								</button>
 								{#if showActionMenu === product._id}
-									<button class="fixed inset-0 z-40 cursor-default" on:click={() => (showActionMenu = null)} aria-label="Close menu"></button>
+									<button type="button" tabindex="-1" class="fixed inset-0 z-40 cursor-default" on:click={() => (showActionMenu = null)} aria-label="Close menu"></button>
 									<div class="absolute right-0 bottom-full z-50 mb-1 w-36 rounded-lg border bg-white p-1 shadow-lg">
-										<button on:click={() => promptDuplicate(product)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs hover:bg-gray-50">
-											<Icon icon="mdi:content-duplicate" class="h-3.5 w-3.5 text-gray-500" /> Duplicate
+										<button type="button" on:click={() => promptDuplicate(product)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs hover:bg-gray-50">
+											<Icon icon="mdi:content-duplicate" class="h-3.5 w-3.5 text-gray-500" aria-hidden="true" /> Duplicate
 										</button>
-										<button on:click={() => promptDelete(product)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs text-red-500 hover:bg-red-50">
-											<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" /> Delete
+										<button type="button" on:click={() => promptDelete(product)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs text-red-500 hover:bg-red-50">
+											<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" aria-hidden="true" /> Delete
 										</button>
 									</div>
 								{/if}
@@ -411,6 +481,7 @@
 			<!-- List View -->
 			<div class="space-y-3">
 				{#each products as product (product._id)}
+					{@const sb = stockBadge(product)}
 					<div class="flex flex-col gap-3 rounded-xl border border-gray-100 bg-white p-4 shadow-sm sm:flex-row sm:items-center">
 						<!-- Image -->
 						<div class="relative h-24 w-full shrink-0 overflow-hidden rounded-lg bg-gray-100 sm:h-20 sm:w-20">
@@ -438,8 +509,7 @@
 								{#if product.createdAt}
 									<span class="text-[10px] text-gray-400">{timeAgo(product.createdAt)}</span>
 								{/if}
-								{#if stockBadge(product)}
-									{@const sb = stockBadge(product)}
+								{#if sb}
 									<span class="rounded-full px-2 py-0.5 text-[10px] font-medium {sb.tone === 'out' ? 'bg-red-100 text-red-700' : sb.tone === 'warn' ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-600'}">
 										{sb.label}
 									</span>
@@ -449,24 +519,30 @@
 
 						<!-- Actions -->
 						<div class="flex items-center gap-2 shrink-0">
-							<button on:click={() => handleView(product)} class="flex items-center gap-1 rounded-md bg-black px-3 py-1.5 text-[10px] font-bold text-white">
+							<button type="button" on:click={() => handleView(product)} class="flex items-center gap-1 rounded-md bg-black px-3 py-1.5 text-[10px] font-bold text-white">
 								<Icon icon="mdi:eye-outline" class="h-3 w-3" /> View
 							</button>
-							<button on:click={() => handleEdit(product)} class="flex items-center gap-1 rounded-md border border-gray-200 px-3 py-1.5 text-[10px] font-bold text-gray-600 hover:bg-gray-50">
+							<button type="button" on:click={() => handleEdit(product)} class="flex items-center gap-1 rounded-md border border-gray-200 px-3 py-1.5 text-[10px] font-bold text-gray-600 hover:bg-gray-50">
 								<Icon icon="mdi:pencil-outline" class="h-3 w-3" /> Edit
 							</button>
 							<div class="relative">
-								<button on:click={() => (showActionMenu = showActionMenu === product._id ? null : product._id)} class="rounded p-1 hover:bg-gray-100">
-									<Icon icon="mdi:dots-horizontal" class="h-4 w-4 text-gray-400" />
+								<button
+									type="button"
+									on:click={(e) => toggleActionMenu(e, product._id)}
+									aria-label="More actions for {product.productName}"
+									aria-expanded={showActionMenu === product._id}
+									class="rounded p-1 hover:bg-gray-100"
+								>
+									<Icon icon="mdi:dots-horizontal" class="h-4 w-4 text-gray-400" aria-hidden="true" />
 								</button>
 								{#if showActionMenu === product._id}
-									<button class="fixed inset-0 z-40 cursor-default" on:click={() => (showActionMenu = null)} aria-label="Close menu"></button>
+									<button type="button" tabindex="-1" class="fixed inset-0 z-40 cursor-default" on:click={() => (showActionMenu = null)} aria-label="Close menu"></button>
 									<div class="absolute right-0 bottom-full z-50 mb-1 w-36 rounded-lg border bg-white p-1 shadow-lg">
-										<button on:click={() => promptDuplicate(product)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs hover:bg-gray-50">
-											<Icon icon="mdi:content-duplicate" class="h-3.5 w-3.5 text-gray-500" /> Duplicate
+										<button type="button" on:click={() => promptDuplicate(product)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs hover:bg-gray-50">
+											<Icon icon="mdi:content-duplicate" class="h-3.5 w-3.5 text-gray-500" aria-hidden="true" /> Duplicate
 										</button>
-										<button on:click={() => promptDelete(product)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs text-red-500 hover:bg-red-50">
-											<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" /> Delete
+										<button type="button" on:click={() => promptDelete(product)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs text-red-500 hover:bg-red-50">
+											<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" aria-hidden="true" /> Delete
 										</button>
 									</div>
 								{/if}
@@ -495,8 +571,9 @@
 	icon="mdi:trash-can-outline"
 	iconColor="text-red-500"
 	loading={deleting}
+	errorMessage={deleteError}
 	onConfirm={confirmDelete}
-	onCancel={() => { deleteTargetProduct = null; }}
+	onCancel={() => { deleteTargetProduct = null; deleteError = ''; }}
 />
 
 <!-- Duplicate Confirmation Modal -->
@@ -509,6 +586,7 @@
 	icon="mdi:content-duplicate"
 	iconColor="text-gray-600"
 	loading={duplicating}
+	errorMessage={duplicateError}
 	onConfirm={confirmDuplicate}
-	onCancel={() => { duplicateTargetProduct = null; }}
+	onCancel={() => { duplicateTargetProduct = null; duplicateError = ''; }}
 />

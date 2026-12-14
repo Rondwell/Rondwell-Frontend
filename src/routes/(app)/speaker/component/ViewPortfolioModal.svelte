@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
 	import Icon from '@iconify/svelte';
 
@@ -30,32 +31,36 @@
 		return 'Not specified';
 	}
 
+	function close() { open = false; }
 	function handleEdit() { open = false; onEdit(portfolio); }
 	function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; }
 </script>
 
 {#if open && portfolio}
-<div on:click={() => (open = false)} on:keydown={(e) => e.key === 'Escape' && (open = false)}
+<div
+	use:modal={{ onClose: close }}
 	class="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-5 lg:justify-end lg:p-0 lg:pr-10"
-	role="dialog" aria-modal="true" tabindex="-1">
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-	<div class="flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none"
-		role="document" on:click|stopPropagation on:keydown|stopPropagation>
+	role="dialog"
+	aria-modal="true"
+	aria-labelledby="speaker-view-portfolio-title"
+>
+	<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close dialog" class="fixed inset-0 cursor-default" on:click={close}></button>
+	<div class="relative z-10 flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none">
 
 		<!-- Header -->
 		<div class="flex items-center justify-between border-b border-gray-200 px-4 py-3 sm:px-6 sm:py-4">
 			<div class="flex items-center gap-2">
-				<button aria-label="Close" on:click={() => (open = false)}>
-					<Icon icon="mdi:chevron-double-right" class="text-lg text-gray-500" />
+				<button type="button" aria-label="Close" class="-m-2 flex min-h-[44px] min-w-[44px] items-center justify-center" on:click={close}>
+					<Icon icon="mdi:chevron-double-right" class="text-lg text-gray-500" aria-hidden="true" />
 				</button>
 				<span class="text-sm font-semibold text-gray-700">Portfolio Details</span>
 			</div>
 			<div class="flex items-center gap-1.5 sm:gap-2">
-				<button on:click={handleEdit} class="hidden items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-gray-700 shadow-sm hover:bg-gray-50 sm:flex">
-					<Icon icon="mdi:pencil-outline" class="h-3.5 w-3.5" /> Edit Entry
+				<button type="button" on:click={handleEdit} class="hidden items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-gray-700 shadow-sm hover:bg-gray-50 sm:flex">
+					<Icon icon="mdi:pencil-outline" class="h-3.5 w-3.5" aria-hidden="true" /> Edit Entry
 				</button>
-				<button on:click={handleEdit} class="flex items-center rounded-md bg-white p-1.5 text-gray-700 shadow-sm hover:bg-gray-50 sm:hidden" aria-label="Edit Entry">
-					<Icon icon="mdi:pencil-outline" class="h-4 w-4" />
+				<button type="button" on:click={handleEdit} class="flex items-center rounded-md bg-white p-1.5 text-gray-700 shadow-sm hover:bg-gray-50 sm:hidden" aria-label="Edit Entry">
+					<Icon icon="mdi:pencil-outline" class="h-4 w-4" aria-hidden="true" />
 				</button>
 			</div>
 		</div>
@@ -81,7 +86,7 @@
 			<!-- Title & Status -->
 			<div class="mb-4">
 				<div class="mb-2 flex items-center gap-2">
-					<h2 class="text-lg font-bold text-gray-900">{portfolio.title}</h2>
+					<h2 id="speaker-view-portfolio-title" class="text-lg font-bold text-gray-900">{portfolio.title}</h2>
 					<span class="rounded-full px-2 py-0.5 text-[10px] font-medium {statusColor}">{portfolio.status}</span>
 				</div>
 				{#if portfolio.category}

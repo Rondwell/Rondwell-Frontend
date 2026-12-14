@@ -10,6 +10,8 @@
 		updateFeatureFlag
 	} from '$lib/services/adminRbac.services';
 	import { hydrateAdminRbac } from '$lib/stores/adminRbac.store';
+	import { modal } from '$lib/actions/modal';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
 	import { onMount } from 'svelte';
 
 	let loading = true;
@@ -176,13 +178,33 @@
 		}
 	}
 
+	/** Performs the toggle. Throws on failure so each caller picks where the error lands. */
+	async function applyToggle(f: any, enabled: boolean) {
+		await toggleFeatureFlag(f.key, enabled);
+		f.enabled = enabled;
+		flags = [...flags];
+		await hydrateAdminRbac(true);
+		showToast(`${f.key} ${enabled ? 'enabled' : 'disabled'}`);
+	}
+
+	/**
+	 * Switching a flag is the page's core gesture and is reversible in one click,
+	 * so it stays unconfirmed — except for the one direction that takes a live
+	 * capability away from production users (enabled + production env). Enabling,
+	 * and flipping flags that are not live in production, remain a single click.
+	 */
+	function requestToggle(f: any) {
+		if (f.enabled && f.environments?.production) {
+			actionError = '';
+			pendingAction = { kind: 'disable', flag: f };
+			return;
+		}
+		handleToggle(f);
+	}
+
 	async function handleToggle(f: any) {
 		try {
-			await toggleFeatureFlag(f.key, !f.enabled);
-			f.enabled = !f.enabled;
-			flags = [...flags];
-			await hydrateAdminRbac(true);
-			showToast(`${f.key} ${f.enabled ? 'enabled' : 'disabled'}`);
+			await applyToggle(f, !f.enabled);
 		} catch (e: any) {
 			showToast(e?.message || 'Failed to toggle flag', 'error');
 		}
@@ -198,14 +220,102 @@
 		}
 	}
 
-	async function handleDelete(f: any) {
+	// ─── Confirmed actions (one dialog for the whole list) ──────────────────
+	//
+	// Deleting a flag is NOT the same as switching it off, and the difference is
+	// the dangerous part: every gate in the backend reads a *registered* flag.
+	// `moduleRegistry.service.ts` guards with `if (flagRes && !flagRes.enabled)`
+	// and `isFeatureFlagEnabled()` ends with `if (!found) return true`, so an
+	// unregistered key means "no restriction" — delete a flag and whatever it was
+	// holding back is released to everyone. The dialog says exactly that.
+	type FlagAction = 'delete' | 'disable';
+	let pendingAction: { kind: FlagAction; flag: any } | null = null;
+	let actionBusy = false;
+	let actionError = '';
+
+	function requestDelete(f: any) {
+		actionError = '';
+		pendingAction = { kind: 'delete', flag: f };
+	}
+
+	function closePendingAction() {
+		if (actionBusy) return;
+		pendingAction = null;
+		actionError = '';
+	}
+
+	async function runPendingAction() {
+		const current = pendingAction;
+		if (!current || actionBusy) return;
+		actionBusy = true;
+		actionError = '';
 		try {
-			await deleteFeatureFlag(f.key);
-			showToast(`Deleted "${f.key}"`);
-			await loadFlags();
+			if (current.kind === 'delete') {
+				await deleteFeatureFlag(current.flag.key);
+				showToast(`Deleted "${current.flag.key}"`);
+				pendingAction = null;
+				await hydrateAdminRbac(true);
+				await loadFlags();
+			} else {
+				await applyToggle(current.flag, false);
+				pendingAction = null;
+			}
 		} catch (e: any) {
-			showToast(e?.message || 'Failed to delete flag', 'error');
+			actionError =
+				e?.message ||
+				(current.kind === 'delete' ? 'Failed to delete flag' : 'Failed to disable flag');
+		} finally {
+			actionBusy = false;
 		}
+	}
+
+	function buildActionCopy(a: { kind: FlagAction; flag: any } | null) {
+		if (!a) return null;
+		const f = a.flag;
+		const label = f.name || f.key;
+		const rollout = f.rolloutPercentage ?? 100;
+
+		if (a.kind === 'delete') {
+			return {
+				title: `Delete the "${label}" flag?`,
+				// `enabled` alone does not mean the flag is actually letting traffic
+				// through: `evaluateFlag` also returns false when the environment
+				// matrix disables it or the rollout is 0%. Treating a 0%-rollout
+				// flag as "on" would tell the operator the opposite of the truth,
+				// so the gating case is narrowed to enabled AND a live rollout.
+				// The environment matrix is per-environment and cannot be resolved
+				// from here, so it is named rather than claimed either way.
+				message: f.enabled && rollout > 0
+					? `Deleting "${f.key}" is not the same as switching it off. Gating code treats an unregistered key as "no restriction", so the feature behind this flag goes on for everyone — its ${rollout}% rollout, environment matrix and targeting rules stop applying the moment the flag is gone, and stay gone until someone registers that key again.`
+					: `"${f.key}" is currently holding its feature back${f.enabled ? ` (its rollout is ${rollout}%)` : ' (it is switched off)'}. Deleting it removes the block rather than keeping it: gating code treats an unregistered key as "no restriction", so that feature is released to every user at once.`,
+				detail:
+					'The flag row is deleted outright — its rollout, environment matrix, targeting lists and payload cannot be restored, only retyped from scratch. If you just want the feature off, use the switch instead: that keeps the configuration and is reversible in one click.',
+				confirmLabel: 'Delete flag',
+				cancelLabel: 'Keep flag',
+				tone: 'danger' as const,
+				phrase: f.key
+			};
+		}
+
+		return {
+			title: `Switch off "${label}" in production?`,
+			message: `"${f.key}" is enabled and live in production. Switching it off takes this feature away from everyone it currently reaches (${rollout}% rollout), on every surface at once, within about 15 seconds.`,
+			detail:
+				'Nothing is deleted. The rollout, environment matrix, targeting lists and payload stay exactly as they are, and switching it back on restores the same configuration.',
+			confirmLabel: 'Switch off',
+			cancelLabel: 'Leave it on',
+			tone: 'warning' as const,
+			phrase: ''
+		};
+	}
+
+	function closeFlagModal() {
+		if (saving) return;
+		showFlagModal = false;
+	}
+
+	function closeSim() {
+		simFlag = null;
 	}
 
 	async function runSim() {
@@ -218,6 +328,7 @@
 	}
 
 	$: enabledCount = flags.filter((f) => f.enabled).length;
+	$: actionCopy = buildActionCopy(pendingAction);
 </script>
 
 <svelte:head><title>Feature Flags | Rondwell HQ</title></svelte:head>
@@ -314,14 +425,16 @@
 								Configure
 							</button>
 							{#if !flag.isSystem}
-								<button on:click={() => handleDelete(flag)} class="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50">
+								<button on:click={() => requestDelete(flag)} class="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50">
 									Delete
 								</button>
 							{/if}
 							<button
 								type="button"
-								on:click={() => handleToggle(flag)}
-								aria-label="Toggle {flag.key}"
+								role="switch"
+								aria-checked={Boolean(flag.enabled)}
+								on:click={() => requestToggle(flag)}
+								aria-label="Enable {flag.key}"
 								class="relative inline-flex h-6 w-11 items-center rounded-full transition {flag.enabled ? 'bg-[#513BE2]' : 'bg-gray-300'}"
 							>
 								<span class="inline-block h-4 w-4 transform rounded-full bg-white transition {flag.enabled ? 'translate-x-6' : 'translate-x-1'}"></span>
@@ -336,11 +449,18 @@
 
 <!-- Create / Configure Modal -->
 {#if showFlagModal}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-		<div class="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+	<div
+		use:modal={{ onClose: closeFlagModal, closeOnEscape: !saving, disabled: saving, initialFocus: editingFlag ? '#ff-name' : '#ff-key' }}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="ff-modal-title"
+	>
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close dialog" class="fixed inset-0 cursor-default" disabled={saving} on:click={closeFlagModal}></button>
+		<div class="relative z-10 max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
 			<div class="mb-4 flex items-center justify-between">
-				<h2 class="text-lg font-semibold text-gray-900">{editingFlag ? `Configure Flag: ${editingFlag.key}` : 'Create Feature Flag'}</h2>
-				<button on:click={() => (showFlagModal = false)} class="text-gray-400 hover:text-gray-700">✕</button>
+				<h2 id="ff-modal-title" class="text-lg font-semibold text-gray-900">{editingFlag ? `Configure Flag: ${editingFlag.key}` : 'Create Feature Flag'}</h2>
+				<button type="button" on:click={closeFlagModal} disabled={saving} aria-label="Close" class="-m-2 flex min-h-[44px] min-w-[44px] items-center justify-center text-gray-400 hover:text-gray-700">✕</button>
 			</div>
 
 			<div class="space-y-4 text-sm">
@@ -411,8 +531,8 @@
 				</div>
 
 				<div class="flex justify-end gap-2 pt-2">
-					<button on:click={() => (showFlagModal = false)} class="rounded-xl border border-gray-200 px-4 py-2 text-sm">Cancel</button>
-					<button on:click={handleSave} disabled={saving} class="rounded-xl bg-black px-5 py-2 text-sm font-medium text-white disabled:opacity-60">
+					<button type="button" on:click={closeFlagModal} disabled={saving} class="rounded-xl border border-gray-200 px-4 py-2 text-sm">Cancel</button>
+					<button type="button" on:click={handleSave} disabled={saving} class="rounded-xl bg-black px-5 py-2 text-sm font-medium text-white disabled:opacity-60">
 						{saving ? 'Saving...' : 'Save Flag'}
 					</button>
 				</div>
@@ -423,25 +543,32 @@
 
 <!-- Simulator Modal -->
 {#if simFlag}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-		<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+	<div
+		use:modal={{ onClose: closeSim }}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="ff-sim-title"
+	>
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close dialog" class="fixed inset-0 cursor-default" on:click={closeSim}></button>
+		<div class="relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
 			<div class="mb-4 flex items-center justify-between">
-				<h2 class="text-lg font-semibold text-gray-900">Evaluate: {simFlag.key}</h2>
-				<button on:click={() => (simFlag = null)} class="text-gray-400 hover:text-gray-700">✕</button>
+				<h2 id="ff-sim-title" class="text-lg font-semibold text-gray-900">Evaluate: {simFlag.key}</h2>
+				<button type="button" on:click={closeSim} aria-label="Close" class="-m-2 flex min-h-[44px] min-w-[44px] items-center justify-center text-gray-400 hover:text-gray-700">✕</button>
 			</div>
 			<div class="space-y-3 text-xs">
-				<select bind:value={simCtx.environment} class="h-9 w-full rounded-xl border border-gray-200 bg-white px-3">
+				<select bind:value={simCtx.environment} aria-label="Environment" class="h-9 w-full rounded-xl border border-gray-200 bg-white px-3">
 					<option value="development">development</option>
 					<option value="staging">staging</option>
 					<option value="production">production</option>
 				</select>
-				<input type="text" bind:value={simCtx.userId} placeholder="userId (optional)" class="h-9 w-full rounded-xl border border-gray-200 px-3" />
-				<input type="text" bind:value={simCtx.email} placeholder="email (optional)" class="h-9 w-full rounded-xl border border-gray-200 px-3" />
-				<input type="text" bind:value={simCtx.roleSlug} placeholder="roleSlug (optional)" class="h-9 w-full rounded-xl border border-gray-200 px-3" />
-				<input type="text" bind:value={simCtx.plan} placeholder="plan e.g. PLUS (optional)" class="h-9 w-full rounded-xl border border-gray-200 px-3" />
-				<button on:click={runSim} class="w-full rounded-xl bg-[#513BE2] py-2 font-semibold text-white">Run Evaluation</button>
+				<input type="text" bind:value={simCtx.userId} placeholder="userId (optional)" aria-label="User ID (optional)" class="h-9 w-full rounded-xl border border-gray-200 px-3" />
+				<input type="text" bind:value={simCtx.email} placeholder="email (optional)" aria-label="Email (optional)" class="h-9 w-full rounded-xl border border-gray-200 px-3" />
+				<input type="text" bind:value={simCtx.roleSlug} placeholder="roleSlug (optional)" aria-label="Role slug (optional)" class="h-9 w-full rounded-xl border border-gray-200 px-3" />
+				<input type="text" bind:value={simCtx.plan} placeholder="plan e.g. PLUS (optional)" aria-label="Plan (optional)" class="h-9 w-full rounded-xl border border-gray-200 px-3" />
+				<button type="button" on:click={runSim} class="w-full rounded-xl bg-[#513BE2] py-2 font-semibold text-white">Run Evaluation</button>
 				{#if simResult}
-					<div class="rounded-xl border p-3 {simResult.enabled ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-gray-200 bg-gray-50 text-gray-800'}">
+					<div role="status" class="rounded-xl border p-3 {simResult.enabled ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-gray-200 bg-gray-50 text-gray-800'}">
 						<div>Result: <strong>{simResult.enabled ? 'ENABLED (true)' : 'DISABLED (false)'}</strong></div>
 						<div>Reason: <code class="font-mono">{simResult.reason}</code></div>
 					</div>
@@ -450,3 +577,25 @@
 		</div>
 	</div>
 {/if}
+
+<!--
+	One dialog for the whole list, driven by `pendingAction` — never one per row.
+	Delete demands the flag key typed back, because it is a hard delete that
+	releases whatever the flag was gating; the production switch-off is a plain
+	warning, because it is reversible and keeps the configuration.
+-->
+<ConfirmModal
+	open={pendingAction !== null}
+	title={actionCopy?.title ?? ''}
+	message={actionCopy?.message ?? ''}
+	detail={actionCopy?.detail ?? ''}
+	confirmLabel={actionCopy?.confirmLabel ?? 'Confirm'}
+	cancelLabel={actionCopy?.cancelLabel ?? 'Cancel'}
+	danger={actionCopy?.tone === 'danger'}
+	tone={actionCopy?.tone ?? 'warning'}
+	confirmPhrase={actionCopy?.phrase ?? ''}
+	busy={actionBusy}
+	errorMessage={actionError || null}
+	onConfirm={runPendingAction}
+	onCancel={closePendingAction}
+/>

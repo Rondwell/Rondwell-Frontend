@@ -36,6 +36,8 @@
 	import RegistrationModal from '../components/modal/RegistrationModal.svelte';
 	import AttendeeStatusCard from '../components/AttendeeStatusCard.svelte';
 	import EventSidebarMeta from '../components/EventSidebarMeta.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { formatInZone, formatDateInZone, zoneAbbreviation } from '$lib/utils/eventTime';
 
 	export let data: any = {};
@@ -72,6 +74,16 @@
 	let contributorWall: { name: string; message: string | null; at: string }[] = [];
 	let contributorSummary = { contributorCount: 0, raisedKobo: 0 };
 	let linkedCommunities: StandaloneCommunity[] = [];
+
+	// P1-10 — storefront sections whose data failed to load. Each renders an
+	// "unavailable — Retry" state instead of silently disappearing.
+	let eventDaysError = false;
+	let linkedCommunitiesError = false;
+	let contributorWallError = false;
+	/** `viewer-status` answers anonymous viewers too, so a null result means it failed. */
+	let viewerStatusError = false;
+	/** Gateway-redirect return: true only once the server confirmed the finalize. */
+	let paymentConfirmed = false;
 
 	// Viewer intelligence & state
 	let viewerStatus: ViewerEventStatus | null = null;
@@ -142,24 +154,83 @@
 		selectedTicket = available?._id ?? '';
 	}
 
+	/**
+	 * Apply a viewer-status answer. `null` is a failed lookup (the endpoint
+	 * answers anonymous viewers too), so keep the last known state and flag it
+	 * rather than falling back to the "not registered" ticket picker.
+	 */
+	function applyViewerStatus(status: ViewerEventStatus | null) {
+		viewerStatusError = status === null;
+		if (status) {
+			viewerStatus = status;
+		} else {
+			reportNonFatal('event-page:viewer-status', 'viewer status unavailable', { eventId });
+		}
+	}
+
 	async function loadViewerState() {
 		if (!eventId) return;
-		viewerStatus = await getViewerEventStatus(eventId);
+		applyViewerStatus(await getViewerEventStatus(eventId));
 	}
 
 	async function refreshAfterRegistration() {
 		if (!eventId) return;
 		try {
 			const [pubData, vStatus] = await Promise.all([
-				getPublicEventPage(eventId).catch(() => null),
+				// A failed refresh keeps the data loaded moments ago on screen.
+				getPublicEventPage(eventId).catch((err) => {
+					reportNonFatal('event-page:refresh-public-data', err, { eventId });
+					return null;
+				}),
 				getViewerEventStatus(eventId)
 			]);
 			if (pubData) applyPublicData(pubData);
-			viewerStatus = vStatus;
+			applyViewerStatus(vStatus);
 			showRegisterAnother = false;
 			resumeRegistrationPayload = null;
-		} catch {
-			/* ignore */
+		} catch (err) {
+			reportNonFatal('event-page:refresh-after-registration', err, { eventId });
+		}
+	}
+
+	/** Multi-day schedule fallback for payloads that omit `eventDays`. */
+	async function loadEventDays() {
+		eventDaysError = false;
+		try {
+			const days = await getEventDays(eventId);
+			eventDaysData = days;
+			// The service answers `[]` on a failed request, and this event lists
+			// its days, so an empty answer is a failed load.
+			if (days.length === 0) {
+				eventDaysError = true;
+				reportNonFatal('event-page:event-days', 'no days returned for a multi-day event', { eventId });
+			}
+		} catch (err) {
+			eventDaysError = true;
+			reportNonFatal('event-page:event-days', err, { eventId });
+		}
+	}
+
+	async function loadLinkedCommunities() {
+		linkedCommunitiesError = false;
+		try {
+			linkedCommunities = await getCommunitiesByLinkTarget('EVENT', eventId);
+		} catch (err) {
+			linkedCommunitiesError = true;
+			reportNonFatal('event-page:linked-communities', err, { eventId });
+		}
+	}
+
+	async function loadContributorWall() {
+		contributorWallError = false;
+		try {
+			const { getContributorWall } = await import('$lib/services/contribution.services');
+			const wall = await getContributorWall('EVENT', eventId);
+			contributorWall = wall.data;
+			contributorSummary = wall.summary;
+		} catch (err) {
+			contributorWallError = true;
+			reportNonFatal('event-page:contributor-wall', err, { eventId });
 		}
 	}
 
@@ -187,7 +258,9 @@
 			.then((res) => {
 				selectedTicketHasSeatLayout = !!(res?.layout && res.layout.elements?.length > 0);
 			})
-			.catch(() => {
+			.catch((err) => {
+				// Seat choice is optional, so this only decides whether 1-click is offered.
+				reportNonFatal('event-page:seat-layout', err, { eventId, ticketTypeId: selectedTicket });
 				selectedTicketHasSeatLayout = false;
 			});
 	}
@@ -227,8 +300,9 @@
 				const { trackPromoterClick } = await import('$lib/services/promoter.services');
 				trackPromoterClick(eventId, clean);
 			}
-		} catch {
-			/* a lost referral is a lost stat, never a broken page */
+		} catch (err) {
+			// A lost referral is a lost stat, never a broken page.
+			reportNonFatal('event-page:referral', err, { eventId });
 		}
 
 		try {
@@ -238,30 +312,17 @@
 				const freshData = await getPublicEventPage(eventId);
 				applyPublicData(freshData);
 				if (event?.isMultiDay && event?.eventDays?.length > 0 && !freshData.eventDays) {
-					eventDaysData = await getEventDays(eventId).catch(() => []);
+					await loadEventDays();
 				}
 			}
 
-			// Parallel non-blocking hydration for viewer state, linked communities, and contributor wall
-			const tasks: Promise<any>[] = [
-				loadViewerState(),
-				getCommunitiesByLinkTarget('EVENT', eventId)
-					.then((comms) => {
-						linkedCommunities = comms;
-					})
-					.catch(() => {})
-			];
+			// Parallel non-blocking hydration for viewer state, linked communities, and
+			// contributor wall. Each loader keeps its own error state, so one failing
+			// service never blanks the others.
+			const tasks: Promise<any>[] = [loadViewerState(), loadLinkedCommunities()];
 
 			if (features?.guestContributions?.enabled && features.guestContributions.showOnPublicPage) {
-				tasks.push(
-					import('$lib/services/contribution.services')
-						.then(({ getContributorWall }) => getContributorWall('EVENT', eventId))
-						.then((wall) => {
-							contributorWall = wall.data;
-							contributorSummary = wall.summary;
-						})
-						.catch(() => {})
-				);
+				tasks.push(loadContributorWall());
 			}
 
 			await Promise.all(tasks);
@@ -283,12 +344,25 @@
 		const callback = parsePaymentCallback(window.location.search);
 		if (callback.status === 'success' && callback.registrationId) {
 			const EVENT_URL = import.meta.env.VITE_EVENT_API_URL;
+			// Best-effort: the payment webhook performs the same finalize. The
+			// banner only says "confirmed" when this call actually confirmed it.
+			let confirmed = false;
 			try {
-				await fetch(`${EVENT_URL}/api/v1/events/${eventId}/registrations/finalize/${callback.registrationId}`, {
+				const res = await fetch(`${EVENT_URL}/api/v1/events/${eventId}/registrations/finalize/${callback.registrationId}`, {
 					method: 'POST',
 					headers: { 'Content-Type': 'application/json' },
 				});
-			} catch { /* finalization may already be handled by webhook */ }
+				if (res.ok) {
+					const body = await res.json().catch((err) => {
+						reportNonFatal('event-page:payment-callback-finalize', err, { eventId });
+						return null;
+					});
+					confirmed = body !== null && body?.status !== 'PENDING_PAYMENT_CONFIRMATION';
+				}
+			} catch (err) {
+				reportNonFatal('event-page:payment-callback-finalize', err, { eventId });
+			}
+			paymentConfirmed = confirmed;
 			paymentSuccess = true;
 			paymentRegId = callback.registrationId;
 			clearPaymentCallbackFromUrl();
@@ -594,7 +668,10 @@
 			let refCode = '';
 			try {
 				refCode = sessionStorage.getItem(`rondwell_ref_${eventId}`) || '';
-			} catch { /* ignore */ }
+			} catch (err) {
+				// Private browsing can block storage; a missing referral never blocks registration.
+				reportNonFatal('event-page:referral-read', err, { eventId });
+			}
 
 			const regRes = await fetch(`${EVENT_URL}/api/v1/events/${eventId}/registrations/register`, {
 				method: 'POST',
@@ -618,10 +695,20 @@
 			}
 			const registrationId = regData.registration?.registration_id;
 			if (registrationId) {
-				await fetch(`${EVENT_URL}/api/v1/events/${eventId}/registrations/finalize/${registrationId}`, {
+				const finalizeRes = await fetch(`${EVENT_URL}/api/v1/events/${eventId}/registrations/finalize/${registrationId}`, {
 					method: 'POST',
 					headers
 				});
+				// P1-10 — an unfinalized free registration stays PENDING, so it must
+				// not be announced as "You're registered!". The catch below opens the
+				// full form, which reuses the PENDING row and finalizes again.
+				const finalizeBody = await finalizeRes.json().catch((err) => {
+					reportNonFatal('event-page:one-click-finalize', err, { eventId, status: finalizeRes.status });
+					return null;
+				});
+				if (!finalizeRes.ok || finalizeBody?.status === 'PENDING_PAYMENT_CONFIRMATION') {
+					throw new Error("We couldn't confirm your registration. Please try the form.");
+				}
 			}
 			toast.success(
 				selectedTicketObj?.requiresApproval
@@ -721,8 +808,13 @@
 <div class="mb-4 w-full max-w-6xl rounded-xl p-4 flex items-center gap-3" style="background-color: #dcfce7; border: 1px solid #86efac;">
 	<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M9 12l2 2 4-4" stroke="#16a34a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="10" stroke="#16a34a" stroke-width="2"/></svg>
 	<div>
-		<p class="text-sm font-medium text-green-800">Payment successful! Your registration is confirmed.</p>
-		<p class="text-xs text-green-600">Check your email for your ticket, QR code, and event passcode.</p>
+		{#if paymentConfirmed}
+			<p class="text-sm font-medium text-green-800">Payment successful! Your registration is confirmed.</p>
+			<p class="text-xs text-green-600">Check your email for your ticket, QR code, and event passcode.</p>
+		{:else}
+			<p class="text-sm font-medium text-green-800">Payment received. We're still confirming your ticket.</p>
+			<p class="text-xs text-green-600">This usually takes a moment. Your ticket email arrives once it's confirmed, and you don't need to pay again.</p>
+		{/if}
 	</div>
 	<button class="ml-auto text-green-600 hover:text-green-800" on:click={() => paymentSuccess = false} aria-label="Dismiss">
 		<svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -855,7 +947,7 @@
 						on:click={() => goto(`/events/${eventId}`)}
 					>
 						Organize
-						<img src="/send-white.svg" alt="icon" class="ml-1 size-4" />
+						<img src="/send-white.svg" alt="" class="ml-1 size-4" />
 					</button>
 				</div>
 			</div>
@@ -868,6 +960,8 @@
 					{eventId}
 					{collectionInfo}
 					{linkedCommunities}
+					{linkedCommunitiesError}
+					onRetryLinkedCommunities={loadLinkedCommunities}
 					{features}
 					{organizerProfile}
 					{organizers}
@@ -967,7 +1061,11 @@
 				</div>
 
 				<!-- Multi-Day Tabs -->
-				{#if event.isMultiDay && event.eventDays?.length > 0}
+				{#if event.isMultiDay && event.eventDays?.length > 0 && eventDaysError}
+				<div class="mt-4">
+					<InlineRetry compact message="Day-by-day schedule unavailable." onRetry={loadEventDays} {themeColor} />
+				</div>
+				{:else if event.isMultiDay && event.eventDays?.length > 0}
 				<div class="mt-4 flex flex-wrap gap-2">
 					{#each event.eventDays as dayId, i}
 						{@const dayData = eventDaysData.find((d) => (d._id || d.id) === dayId)}
@@ -1249,6 +1347,18 @@
 						</button>
 					</div>
 				{/if}
+				{#if viewerStatusError && $isAuthenticated}
+					<!-- P1-10 — without viewer status we cannot tell a signed-in guest
+					     whether they already hold a ticket; say so instead of implying not. -->
+					<div class="mx-5 mt-4">
+						<InlineRetry
+							compact
+							message="Couldn't check whether you're already registered."
+							onRetry={loadViewerState}
+							{themeColor}
+						/>
+					</div>
+				{/if}
 				{#if hasParticipantBanner && !hasActiveRegistrationState && viewerStatus}
 					<div
 						class="mx-5 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs"
@@ -1285,11 +1395,23 @@
 					{@const salesLabel = getTicketSalesStatusLabel(ticket)}
 					{@const remaining = getTicketRemaining(ticket)}
 					{@const maxQty = getTicketMaxQty(ticket)}
-					<button
-						class="relative block w-full text-left rounded-lg border-2 p-4 transition-colors {available ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}"
+					{@const showQuantity = isGroupEnabled && available && selectedTicket === ticket._id}
+					<!--
+						P1-9 — the card is a container: the ticket picker and the quantity
+						stepper are sibling buttons. The stepper used to sit INSIDE the
+						picker button (nested <button>s are invalid HTML and break SSR
+						hydration) behind a click-swallowing <div>.
+					-->
+					<div
+						class="relative w-full rounded-lg border-2 transition-colors {available ? '' : 'opacity-60'}"
 						style="background-color: {themeColor.bg}; border-color: {selectedTicket === ticket._id ? themeColor.button : themeColor.toggle};"
+					>
+					<button
+						type="button"
+						class="block w-full rounded-lg p-4 text-left {showQuantity ? 'pb-0' : ''} {available ? 'cursor-pointer' : 'cursor-not-allowed'}"
 						on:click={() => { if (available) { selectedTicket = ticket._id; if (!ticketQuantity[ticket._id]) ticketQuantity[ticket._id] = 1; } }}
 						disabled={!available}
+						aria-pressed={selectedTicket === ticket._id}
 					>
 						<div class="flex items-start justify-between">
 							<div class="flex flex-wrap items-center gap-1.5 lg:flex-row lg:items-center">
@@ -1331,43 +1453,47 @@
 						<p class="mt-2 text-xs" style="color: {themeColor.lightText};">{salesLabel}</p>
 						{/if}
 
-						<!-- Group Registration Quantity Selector -->
-						{#if isGroupEnabled && available && selectedTicket === ticket._id}
-						<div class="mt-3 flex items-center justify-between rounded-lg px-3 py-2" style="background-color: {themeColor.smallCover};"
-							on:click|stopPropagation={() => {}}>
-							<span class="text-xs font-medium" style="color: {themeColor.lightText};">Quantity</span>
-							<div class="flex items-center gap-2">
-								<button
-									class="flex h-7 w-7 items-center justify-center rounded-full transition-colors"
-									style="background-color: {themeColor.toggle}; color: {themeColor.text};"
-									on:click|stopPropagation={() => {
-										const current = ticketQuantity[ticket._id] ?? 1;
-										if (current > 1) { ticketQuantity[ticket._id] = current - 1; ticketQuantity = ticketQuantity; }
-									}}
-									disabled={(ticketQuantity[ticket._id] ?? 1) <= 1}
-									aria-label="Decrease quantity"
-								>
-									<svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-								</button>
-								<span class="min-w-[24px] text-center text-sm font-semibold" style="color: {themeColor.text};">
-									{ticketQuantity[ticket._id] ?? 1}
-								</span>
-								<button
-									class="flex h-7 w-7 items-center justify-center rounded-full transition-colors"
-									style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
-									on:click|stopPropagation={() => {
-										const current = ticketQuantity[ticket._id] ?? 1;
-										if (current < maxQty) { ticketQuantity[ticket._id] = current + 1; ticketQuantity = ticketQuantity; }
-									}}
-									disabled={(ticketQuantity[ticket._id] ?? 1) >= maxQty}
-									aria-label="Increase quantity"
-								>
-									<svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-								</button>
-							</div>
-						</div>
-						{/if}
 					</button>
+
+					<!-- Group Registration Quantity Selector (same 12px gap / 16px inset as before) -->
+					{#if showQuantity}
+					<div class="mx-4 mb-4 mt-3 flex items-center justify-between rounded-lg px-3 py-2" style="background-color: {themeColor.smallCover};">
+						<span class="text-xs font-medium" style="color: {themeColor.lightText};">Quantity</span>
+						<div class="flex items-center gap-2">
+							<!-- ::before widens each 28px circle to a 44px tap target. -->
+							<button
+								type="button"
+								class="relative flex h-7 w-7 items-center justify-center rounded-full transition-colors before:absolute before:-inset-2 before:content-['']"
+								style="background-color: {themeColor.toggle}; color: {themeColor.text};"
+								on:click={() => {
+									const current = ticketQuantity[ticket._id] ?? 1;
+									if (current > 1) { ticketQuantity[ticket._id] = current - 1; ticketQuantity = ticketQuantity; }
+								}}
+								disabled={(ticketQuantity[ticket._id] ?? 1) <= 1}
+								aria-label="Decrease quantity"
+							>
+								<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+							</button>
+							<span class="min-w-[24px] text-center text-sm font-semibold" style="color: {themeColor.text};" aria-live="polite">
+								{ticketQuantity[ticket._id] ?? 1}
+							</span>
+							<button
+								type="button"
+								class="relative flex h-7 w-7 items-center justify-center rounded-full transition-colors before:absolute before:-inset-2 before:content-['']"
+								style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
+								on:click={() => {
+									const current = ticketQuantity[ticket._id] ?? 1;
+									if (current < maxQty) { ticketQuantity[ticket._id] = current + 1; ticketQuantity = ticketQuantity; }
+								}}
+								disabled={(ticketQuantity[ticket._id] ?? 1) >= maxQty}
+								aria-label="Increase quantity"
+							>
+								<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+							</button>
+						</div>
+					</div>
+					{/if}
+					</div>
 					{/each}
 
 					{#if ticketTypes.length === 0 && !isFreeNoTicketEvent}
@@ -1466,7 +1592,11 @@
 				sent by the API and must never be shown: publishing who gave how
 				much is a social harm, and the aggregate is all the page needs.
 			-->
-			{#if features?.guestContributions?.enabled && features.guestContributions.showOnPublicPage && contributorSummary.contributorCount > 0}
+			{#if features?.guestContributions?.enabled && features.guestContributions.showOnPublicPage && contributorWallError}
+			<div class="mb-5 max-w-2xl">
+				<InlineRetry message="Gifts & contributions couldn't be loaded." onRetry={loadContributorWall} {themeColor} />
+			</div>
+			{:else if features?.guestContributions?.enabled && features.guestContributions.showOnPublicPage && contributorSummary.contributorCount > 0}
 			<div class="mb-5 max-w-2xl rounded-2xl" style="background-color: {themeColor.cover};">
 				<div class="flex items-center justify-between gap-2 border-b p-5" style="border-color: {themeColor.toggle};">
 					<h2 class="flex items-center gap-2 text-lg font-medium" style="color: {themeColor.text};">
@@ -1568,6 +1698,8 @@
 					{eventId}
 					{collectionInfo}
 					{linkedCommunities}
+					{linkedCommunitiesError}
+					onRetryLinkedCommunities={loadLinkedCommunities}
 					{features}
 					{organizerProfile}
 					{organizers}

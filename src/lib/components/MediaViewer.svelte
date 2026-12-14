@@ -549,7 +549,8 @@
 							/>
 						{/if}
 					{:else if kind === 'video'}
-						<!-- svelte-ignore a11y-media-has-caption -->
+						<!-- Kept: user uploads, and the media API has no caption field, so there is no track to attach. -->
+						<!-- svelte-ignore a11y_media_has_caption -->
 						<video
 							src={current.url}
 							poster={current.thumbnailUrl}

@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import Icon from '@iconify/svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { isAuthenticated } from '$lib/stores/auth.store';
+	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import {
 		listNotifications,
 		markNotificationRead,
@@ -40,6 +43,11 @@
 		showMenu = false;
 	}
 
+	/** Anchored menu: Escape closes it (it is not a modal, so no focus trap). */
+	function handleWindowKeydown(event: KeyboardEvent) {
+		if (showMenu && event.key === 'Escape') onClose();
+	}
+
 	async function handleClick(n: InAppNotification) {
 		if (!n.read) {
 			items = items.map((it) => (it._id === n._id ? { ...it, read: true } : it));
@@ -53,8 +61,9 @@
 					const url = new URL(n.link);
 					if (url.origin === window.location.origin) goto(url.pathname + url.search);
 					else window.open(n.link, '_blank', 'noopener');
-				} catch {
-					/* ignore malformed link */
+				} catch (err) {
+					reportNonFatal('notification-menu:link', err, { link: n.link });
+					toast.error("This notification's link is broken.");
 				}
 			} else {
 				goto(n.link);
@@ -68,8 +77,9 @@
 			await markAllNotificationsRead();
 			items = items.map((it) => ({ ...it, read: true }));
 			resetUnread();
-		} catch {
-			/* ignore */
+		} catch (err) {
+			reportNonFatal('notification-menu:mark-all-read', err);
+			toast.error("Couldn't mark your notifications as read. Please try again.");
 		} finally {
 			markingAll = false;
 		}
@@ -108,15 +118,17 @@
 	}
 </script>
 
+<svelte:window on:keydown={handleWindowKeydown} />
+
 {#if showMenu}
-	<div
-		class="fixed inset-0 z-20 bg-black/10 backdrop-blur-[2px]"
-		on:click={onClose}
-		on:keydown={(e) => e.key === 'Escape' && onClose()}
-		role="button"
+	<!-- Click-outside target: a real button, kept out of the tab order. -->
+	<button
+		type="button"
 		tabindex="-1"
 		aria-label="Close notifications"
-	></div>
+		class="fixed inset-0 z-20 cursor-default bg-black/10 backdrop-blur-[2px]"
+		on:click={onClose}
+	></button>
 
 	<div
 		class="triangle bg custom-scrollbar z-30 flex max-h-[540px] w-83 flex-col overflow-hidden rounded-xl text-sm md:w-90 {className}"
@@ -133,9 +145,10 @@
 			</div>
 			{#if $unreadCount > 0}
 				<button
+					type="button"
 					on:click={handleMarkAll}
 					disabled={markingAll}
-					class="text-xs font-medium text-[#513BE2] hover:underline disabled:opacity-50"
+					class="min-h-[32px] text-xs font-medium text-[#513BE2] hover:underline disabled:opacity-50"
 				>
 					{markingAll ? '...' : 'Mark all read'}
 				</button>
@@ -149,7 +162,9 @@
 			{:else if loading}
 				<div class="px-5 py-10 text-center text-xs text-gray-400">Loading…</div>
 			{:else if error}
-				<div class="px-5 py-10 text-center text-xs text-red-500">{error}</div>
+				<div class="px-4 py-6">
+					<InlineRetry message="Couldn't load notifications." detail={error} onRetry={loadFirstPage} />
+				</div>
 			{:else if items.length === 0}
 				<div class="flex flex-col items-center gap-2 px-5 py-12 text-center">
 					<Icon icon="mdi:bell-sleep-outline" class="text-3xl text-gray-300" />
@@ -161,6 +176,7 @@
 					{#each items as n (n._id)}
 						<li>
 							<button
+								type="button"
 								on:click={() => handleClick(n)}
 								class="flex w-full items-start gap-3 px-4 py-3 text-left transition hover:bg-gray-50 {n.read ? '' : 'bg-[#F3F1FF]'}"
 							>
@@ -187,6 +203,7 @@
 		<!-- Footer -->
 		<div class="border-t border-gray-200/70 p-2">
 			<button
+				type="button"
 				on:click={() => {
 					onClose();
 					goto('/notifications');
@@ -234,6 +251,7 @@
 	.line-clamp-2 {
 		display: -webkit-box;
 		-webkit-line-clamp: 2;
+		line-clamp: 2;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}

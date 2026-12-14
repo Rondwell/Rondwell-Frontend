@@ -5,6 +5,7 @@
 	import { getAllProfiles } from '$lib/services/profile.services';
 	import { isAuthenticated } from '$lib/stores/auth.store';
 	import { setPostAuthRedirect } from '$lib/utils/redirect';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { onMount } from 'svelte';
 
 	let { children } = $props();
@@ -35,8 +36,11 @@
 						goto('/vendor/onboarding');
 						return;
 					}
-				} catch {
-					// If profile fetch fails, let them through (auth guard already passed)
+				} catch (e) {
+					// Deliberately let them through: the auth guard already passed, and
+					// blocking the whole portal on a flaky profile service is worse than
+					// skipping the onboarding check once. Still worth knowing about.
+					reportNonFatal('vendor-layout:onboarding-check', e);
 				}
 			}
 

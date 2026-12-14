@@ -4,6 +4,7 @@
 		CommunityRoomType,
 		CommunitySettings
 	} from '$lib/services/community.services';
+	import { modal } from '$lib/actions/modal';
 	import { DEFAULT_THEME, type Color } from '$lib/utils/colors';
 	import { portal } from '$lib/utils/portal';
 	import Icon from '@iconify/svelte';
@@ -95,18 +96,16 @@
 		});
 	}
 
-	function handleKeydown(e: KeyboardEvent) {
-		if (open && e.key === 'Escape' && !busy) {
-			onClose?.();
-		}
+	function close() {
+		if (busy) return;
+		onClose?.();
 	}
 </script>
-
-<svelte:window onkeydown={handleKeydown} />
 
 {#if open}
 	<div
 		use:portal
+		use:modal={{ onClose: close, closeOnEscape: !busy, disabled: busy, initialFocus: '#room-modal-name' }}
 		class="fixed inset-0 z-[900] flex items-end justify-center p-0 sm:items-center sm:p-4"
 		role="dialog"
 		aria-modal="true"
@@ -114,10 +113,12 @@
 	>
 		<button
 			type="button"
+			data-modal-backdrop
+			tabindex="-1"
 			class="absolute inset-0 bg-black/50 backdrop-blur-sm"
 			aria-label="Close"
 			disabled={busy}
-			onclick={() => !busy && onClose?.()}
+			onclick={close}
 		></button>
 		<div
 			class="relative z-10 flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] shadow-2xl sm:rounded-[26px]"
@@ -135,7 +136,7 @@
 					style="background-color: {themeColor.smallCover}; color: {themeColor.lightText};"
 					aria-label="Close"
 					disabled={busy}
-					onclick={() => !busy && onClose?.()}
+					onclick={close}
 				>
 					<Icon icon="mdi:close" width="18" />
 				</button>
@@ -146,6 +147,8 @@
 					{#each quickEmojis as qe}
 						<button
 							type="button"
+							aria-label="Use {qe} as room emoji"
+							aria-pressed={emoji === qe}
 							onclick={() => (emoji = qe)}
 							class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-base transition {emoji === qe
 								? 'scale-105'
@@ -168,8 +171,10 @@
 						style="background-color: {themeColor.cover}; border-color: {themeColor.toggle}; color: {themeColor.text};"
 					/>
 					<input
+						id="room-modal-name"
 						bind:value={name}
 						placeholder="Room name"
+						aria-label="Room name"
 						maxlength="60"
 						class="min-h-[42px] min-w-0 flex-1 rounded-xl border px-4 py-2.5 text-sm outline-none"
 						style="background-color: {themeColor.cover}; border-color: {themeColor.toggle}; color: {themeColor.text};"
@@ -179,6 +184,7 @@
 				<textarea
 					bind:value={description}
 					placeholder="What's this room about? (optional)"
+					aria-label="Room description"
 					rows="2"
 					class="mt-3 w-full resize-none rounded-xl border px-4 py-2.5 text-sm outline-none"
 					style="background-color: {themeColor.cover}; border-color: {themeColor.toggle}; color: {themeColor.text};"

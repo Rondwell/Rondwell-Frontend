@@ -15,6 +15,7 @@
 -->
 <script lang="ts">
 	import { createEventDispatcher, onDestroy, tick } from 'svelte';
+	import { modal } from '$lib/actions/modal';
 	import { portal } from '$lib/utils/portal';
 
 	export let open = false;
@@ -43,6 +44,7 @@
 	}
 
 	let panel: HTMLDivElement | null = null;
+	let backdrop: HTMLButtonElement | null = null;
 	let placement: 'bottom' | 'top' = 'bottom';
 	let isSheet = false;
 	let positionStyle = '';
@@ -108,6 +110,9 @@
 		if (!target) return false;
 		if (panel?.contains(target)) return true;
 		if (anchor?.contains(target)) return true;
+		// The sheet backdrop closes on its own click. Closing on its pointerdown
+		// removed it before the click landed, so the tap fell through to the page.
+		if (backdrop?.contains(target)) return true;
 		return ignore.some((el) => el?.contains(target));
 	}
 
@@ -190,18 +195,30 @@
 
 {#if open}
 	{#if isSheet}
-		<!-- svelte-ignore a11y-click-events-have-key-events -->
-		<!-- svelte-ignore a11y-no-static-element-interactions -->
-		<div
+		<!-- A real button, out of the tab order: Escape and the panel's own
+		     controls are the keyboard path, this is the tap-outside target. -->
+		<button
+			type="button"
+			tabindex="-1"
+			aria-label={label ? `Close ${label}` : 'Close'}
 			class="glass-sheet-backdrop"
 			use:portal
+			bind:this={backdrop}
 			on:click={requestClose}
-		></div>
+		></button>
 	{/if}
+	<!--
+		`use:modal` with every behaviour off except stacking: while the panel is
+		open it is the top-most layer, so a host dialog's focus trap does not
+		pull focus back out of this portaled panel (a CustomSelect or menu inside
+		a modal). Escape, outside-click and focus return stay with this component;
+		the search popover keeps focus in its anchor input, so no trap here.
+	-->
 	<div
 		class="glass-popover {isSheet ? 'is-sheet' : 'is-anchored'}"
 		style={styleAttr}
 		use:portal
+		use:modal={{ trapFocus: false, lockScroll: false, closeOnEscape: false, restoreFocus: false }}
 		bind:this={panel}
 		transition:pop
 		role="dialog"
@@ -222,6 +239,10 @@
 		position: fixed;
 		inset: 0;
 		z-index: 999;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		cursor: default;
 		background: rgba(15, 14, 23, 0.36);
 		-webkit-backdrop-filter: blur(2px);
 		backdrop-filter: blur(2px);

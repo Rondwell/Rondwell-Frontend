@@ -1,5 +1,14 @@
+<script module lang="ts">
+	/** Per-instance prefix so label `for` / input `id` pairs never collide. */
+	let instanceCount = 0;
+</script>
+
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { sanitizeHtml } from '$lib/security/sanitizeHtml';
 	import { safeHref } from '$lib/security/safeUrl';
 	import { page } from '$app/stores';
@@ -61,6 +70,9 @@
 	$: eventId = eventIdOverride || $page.params.id || eventData?._id || '';
 	$: themeColor = themeOverride ?? (eventId ? getEventTheme(eventId) : colors[0]);
 
+	const uid = `reg-modal-${++instanceCount}`;
+	const formId = `${uid}-form`;
+
 	function emitRegistrationSuccess(reg: any) {
 		if (!onRegistrationSuccess || !reg) return;
 		onRegistrationSuccess({
@@ -121,6 +133,77 @@
 	let uploadErrors: Record<string, string> = {};
 	$: anyUploading = Object.values(uploadingFields).some(Boolean);
 	let submitting = false;
+	/**
+	 * True while the Paystack ticket popup is open. The popup is an iframe on
+	 * <body>, outside this dialog, so the focus trap must stand down or it would
+	 * pull focus out of the card form.
+	 */
+	let paystackOpen = false;
+
+	/**
+	 * P1-8 — while a registration or payment request (or a Paystack popup) is in
+	 * flight the dialog cannot be dismissed: closing mid-request would hide the
+	 * result the guest is waiting for.
+	 */
+	$: modalBusy = submitting || contributionSubmitting || paystackOpen;
+
+	function closeModal() {
+		if (modalBusy) return;
+		open = false;
+	}
+
+	/** Step-1 CTA state, shared by the in-form button and the mobile sticky bar. */
+	$: step1Disabled = submitting || anyUploading;
+	$: step1Label = selectedTicket?.requiresApproval ? 'Request to Get In' : 'Register';
+	/** Measured height of the mobile sticky bar (0 on `sm+`, where it is hidden). */
+	let mobileCtaHeight = 0;
+	/** Same total the summary card shows, for the mobile sticky bar. */
+	$: summaryTotalLabel =
+		couponPreview && appliedCouponCode
+			? formatMoney(couponPreview.finalPrice, selectedTicket?.currency ?? 'NGN', { minimumFractionDigits: 0 })
+			: formatTicketTotalForQty(selectedTicket, isGroupRegistration ? ticketQuantity : 1);
+
+	/** Control id for each `errors` key, so a failed submit can show the first problem. */
+	function errorControlId(key: string): string {
+		const fixed: Record<string, string> = {
+			firstName: 'first-name',
+			email: 'email',
+			dateOfBirth: 'dob',
+			phone: 'phone',
+			ethAddress: 'eth-address',
+			solAddress: 'sol-address',
+		};
+		return fixed[key] ? `${uid}-${fixed[key]}` : `${uid}-field-${key}`;
+	}
+
+	/**
+	 * The sticky mobile CTA can be tapped from anywhere in the form, so a
+	 * validation failure has to bring the first invalid field into view —
+	 * centred, so it is not left behind the bar.
+	 */
+	async function revealFirstError() {
+		const firstKey = Object.keys(errors)[0];
+		if (!firstKey) return;
+		await tick();
+		const el = document.getElementById(errorControlId(firstKey));
+		if (!el) return;
+		el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+		el.focus({ preventScroll: true });
+	}
+
+	/**
+	 * Parse a JSON response body, or `null` when it is empty or not JSON. The
+	 * failure is reported rather than swallowed, and callers treat `null` as
+	 * "unknown" — never as success.
+	 */
+	async function readJsonBody(res: Response, scope: string): Promise<any | null> {
+		try {
+			return await res.json();
+		} catch (err) {
+			reportNonFatal(scope, err, { status: res.status, eventId });
+			return null;
+		}
+	}
 
 	function authJsonHeaders(): Record<string, string> {
 		const token = getToken();
@@ -297,6 +380,8 @@
 	let groupMemberRegistrations: any[] = [];
 	let loadingGroupMembers = false;
 	let groupMembersFetchAttempted = false;
+	/** P1-10 — the member tickets could not be loaded; shown as Retry, not hidden. */
+	let groupMembersError = false;
 	let groupQrIndex = 0;
 
 	// Group members state
@@ -365,7 +450,9 @@
 		groupMemberRegistrations = [];
 		loadingGroupMembers = false;
 		groupMembersFetchAttempted = false;
+		groupMembersError = false;
 		groupQrIndex = 0;
+		paystackOpen = false;
 	}
 
 	let prevOpen = false;
@@ -394,15 +481,23 @@
 			// Check if this ticket type has a seat layout
 			getPublicSeats(eventId, selectedTicketId).then(data => {
 				hasSeatLayout = !!(data.layout && data.layout.elements?.length > 0);
-			}).catch(() => { hasSeatLayout = false; });
+			}).catch((err) => {
+				// Seat choice is optional (the seat step offers "Skip"), so a failed
+				// layout lookup falls back to registering without one.
+				reportNonFatal('registration:seat-layout', err, { eventId, ticketTypeId: selectedTicketId });
+				hasSeatLayout = false;
+			});
 		}
 	}
 	$: prevOpen = open;
 
 	/**
-	 * FE-P3-05 — load every member registration for a group purchase. Best-
-	 * effort: if the endpoint isn't yet enabled we silently fall back to
-	 * the lead-only view.
+	 * FE-P3-05 — load every member registration for a group purchase.
+	 *
+	 * Runs once automatically (see the reactive trigger at the end of the
+	 * script); after that only the inline Retry calls it, so a failing endpoint
+	 * cannot loop. The service resolves `[]` on any failure, and a group
+	 * purchase always has member rows, so an empty answer is a failed load.
 	 */
 	async function loadGroupMemberRegistrations() {
 		if (!isGroupRegistration || !registrationResult) return;
@@ -415,13 +510,18 @@
 		if (!groupId) return;
 		loadingGroupMembers = true;
 		groupMembersFetchAttempted = true;
+		groupMembersError = false;
 		try {
 			const members = await getGroupRegistrationMembers(eventId, groupId);
 			if (Array.isArray(members) && members.length > 0) {
 				groupMemberRegistrations = members;
+			} else {
+				groupMembersError = true;
+				reportNonFatal('registration:group-members', 'no member registrations returned', { eventId, groupId });
 			}
-		} catch {
-			// Best-effort — don't retry on failure to avoid infinite loop.
+		} catch (err) {
+			groupMembersError = true;
+			reportNonFatal('registration:group-members', err, { eventId, groupId });
 		} finally {
 			loadingGroupMembers = false;
 		}
@@ -508,7 +608,10 @@
 			submitError = 'Please wait for file uploads to finish before continuing.';
 			return;
 		}
-		if (!validate()) return;
+		if (!validate()) {
+			void revealFirstError();
+			return;
+		}
 
 		// If group registration, go to group members step
 		if (isGroupRegistration && step === 'form') {
@@ -811,9 +914,20 @@
 					`${EVENT_URL}/api/v1/events/${eventId}/registrations/finalize/${registrationResult.registration_id}`,
 					{ method: 'POST', headers: authJsonHeaders() }
 				);
-				if (finalizeRes.ok) {
-					registrationResult.attendee_status = selectedTicket?.requiresApproval ? 'UNAPPROVED' : 'ATTENDING';
+				// P1-10 — a free registration that did not finalize stays PENDING
+				// (nothing else will finalize it), so it must not be shown as
+				// confirmed. Submitting again is safe: the server reuses the
+				// PENDING row and retries the finalize.
+				const finalizeBody = await readJsonBody(finalizeRes, 'registration:finalize-free');
+				if (!finalizeRes.ok || finalizeBody?.status === 'PENDING_PAYMENT_CONFIRMATION') {
+					reportNonFatal(
+						'registration:finalize-free',
+						finalizeBody?.error ?? finalizeBody?.message ?? 'registration not finalized',
+						{ eventId, status: finalizeRes.status }
+					);
+					throw new Error("We couldn't confirm your registration. Please try again.");
 				}
+				registrationResult.attendee_status = selectedTicket?.requiresApproval ? 'UNAPPROVED' : 'ATTENDING';
 				emitRegistrationSuccess(registrationResult);
 				step = nextStepAfterRegistration();
 			}
@@ -1124,6 +1238,11 @@
 						channels: ['card', 'bank', 'ussd', 'bank_transfer'],
 						callback: (_response: any) => {
 							const EVENT_URL = import.meta.env.VITE_EVENT_API_URL;
+							// The popup is gone; settlement is now in flight, so keep the
+							// dialog (and the Pay button) busy until the async block below
+							// resets `submitting`.
+							paystackOpen = false;
+							submitting = true;
 
 							/**
 							 * The money is captured by the time this fires, so we always
@@ -1183,38 +1302,47 @@
 										});
 
 									if (finalizeRes.ok) {
-										const body = await finalizeRes.json().catch(() => ({}));
+										// P1-10 — an unreadable body is "unknown", never "confirmed":
+										// both routes always answer with a JSON `status`.
+										const body = await readJsonBody(finalizeRes, 'registration:post-payment-finalize');
 										const state = body?.status ?? body?.data?.status;
-										confirmed = state !== 'PENDING_PAYMENT_CONFIRMATION';
+										confirmed = body !== null && state !== 'PENDING_PAYMENT_CONFIRMATION';
 									}
 								} catch (err) {
 									console.error('[payment] post-payment settlement/finalize failed:', err);
 								}
 
-								if (confirmed) {
-									registrationResult.attendee_status = selectedTicket?.requiresApproval ? 'UNAPPROVED' : 'ATTENDING';
-									pendingConfirmation = false;
-									emitRegistrationSuccess(registrationResult);
-								} else {
-									// Leave the status as the server last reported it and tell
-									// the user their ticket is still being confirmed, rather
-									// than showing them a confirmation that may not be true.
-									pendingConfirmation = true;
-								}
+								try {
+									if (confirmed) {
+										registrationResult.attendee_status = selectedTicket?.requiresApproval ? 'UNAPPROVED' : 'ATTENDING';
+										pendingConfirmation = false;
+										emitRegistrationSuccess(registrationResult);
+									} else {
+										// Leave the status as the server last reported it and tell
+										// the user their ticket is still being confirmed, rather
+										// than showing them a confirmation that may not be true.
+										pendingConfirmation = true;
+									}
 
-								// GAP 6 — offer the gift AFTER the ticket has settled.
-								// Bundling it into the ticket charge would break
-								// TicketPayment reconciliation and per-ticket refunds.
-								step = nextStepAfterRegistration();
-								submitting = false;
+									// GAP 6 — offer the gift AFTER the ticket has settled.
+									// Bundling it into the ticket charge would break
+									// TicketPayment reconciliation and per-ticket refunds.
+									step = nextStepAfterRegistration();
+								} finally {
+									// Released even if a parent's success callback throws, so the
+									// busy dialog can never get stuck open.
+									submitting = false;
+								}
 							})();
 						},
 						onClose: () => {
+							paystackOpen = false;
 							submitError = 'Payment window was closed. You can try again.';
 							submitting = false;
 						},
 					});
 					handler.openIframe();
+					paystackOpen = true;
 				} else {
 					// Non-Paystack gateways — redirect to checkout URL
 					window.location.href = paymentData.checkoutUrl;
@@ -1229,13 +1357,19 @@
 					`${EVENT_URL}/api/v1/events/${eventId}/registrations/finalize/${registrationResult.registration_id}`,
 					{ method: 'POST', headers: authJsonHeaders() }
 				);
+				const finalizeBody = await readJsonBody(finalizeRes, 'registration:finalize-zero-amount');
 				if (!finalizeRes.ok) {
-					const errBody = await finalizeRes.json().catch(() => ({}));
-					throw new Error(errBody?.message || 'Failed to finalize registration.');
+					throw new Error(finalizeBody?.message || 'Failed to finalize registration.');
 				}
-				registrationResult.attendee_status = selectedTicket?.requiresApproval ? 'UNAPPROVED' : 'ATTENDING';
-				pendingConfirmation = false;
-				emitRegistrationSuccess(registrationResult);
+				// P1-10 — same rule as the Paystack callback: only a readable,
+				// non-pending answer is shown as confirmed.
+				if (finalizeBody !== null && (finalizeBody?.status ?? finalizeBody?.data?.status) !== 'PENDING_PAYMENT_CONFIRMATION') {
+					registrationResult.attendee_status = selectedTicket?.requiresApproval ? 'UNAPPROVED' : 'ATTENDING';
+					pendingConfirmation = false;
+					emitRegistrationSuccess(registrationResult);
+				} else {
+					pendingConfirmation = true;
+				}
 				step = nextStepAfterRegistration();
 			} else {
 				throw new Error('No checkout URL received from payment gateway');
@@ -1266,22 +1400,48 @@
 	}
 </script>
 
+{#snippet step1CtaContent()}
+	{#if submitting}
+		<span class="inline-flex items-center gap-2">
+			<svg class="animate-spin h-4 w-4" viewBox="0 0 24 24" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+			Registering...
+		</span>
+	{:else}
+		{step1Label}
+	{/if}
+{/snippet}
+
 {#if open}
-<div class="fixed inset-0 z-[70] flex items-center justify-center">
+<!--
+	P1-8 — `use:modal` adds Escape-to-close, the Tab focus trap, body scroll lock
+	and focus restore; it stands down while `modalBusy`. This full-screen sheet
+	has never closed on an outside tap (a stray tap must not discard a
+	half-filled checkout), so the close button is the only pointer exit.
+-->
+<div
+	use:modal={{ onClose: closeModal, closeOnEscape: !modalBusy, disabled: modalBusy }}
+	class="fixed inset-0 z-[70] flex items-center justify-center"
+	role="dialog"
+	aria-modal="true"
+	aria-labelledby="{uid}-title {uid}-event-title"
+>
 	<div class="animate-fadeIn h-full w-full flex flex-col items-center justify-start px-5 overflow-y-auto"
 		style="background-color: {themeColor.bg}CC; backdrop-filter: blur(24px); padding-top: max(1rem, env(safe-area-inset-top)); padding-bottom: max(2rem, env(safe-area-inset-bottom));">
 
-		<!-- Close button -->
+		<!-- Close button (the ::before widens the tap target to 44px without changing the look) -->
 		<button
-			class="absolute right-5 flex h-8 w-8 items-center justify-center rounded-full transition-colors"
+			type="button"
+			class="absolute right-5 flex h-8 w-8 items-center justify-center rounded-full transition-colors before:absolute before:-inset-1.5 before:content-[''] disabled:cursor-not-allowed disabled:opacity-50"
 			style="top: calc(1.25rem + env(safe-area-inset-top)); background-color: {themeColor.smallCover}; color: {themeColor.text};"
-			on:click={() => (open = false)}
+			on:click={closeModal}
+			disabled={modalBusy}
 			aria-label="Close registration"
 		>
-			<Icon icon="mdi:close" class="text-lg font-bold" />
+			<Icon icon="mdi:close" class="text-lg font-bold" aria-hidden="true" />
 		</button>
 
-		<div class="mt-[77px] mb-13 flex flex-col md:flex-row-reverse gap-8 md:gap-11 items-start justify-start w-full max-w-[900px]">
+		<!-- `mt-14` on phones clears the close button (incl. the notch inset) without the 77px dead band. -->
+		<div class="mt-14 sm:mt-[77px] mb-13 flex flex-col md:flex-row-reverse gap-8 md:gap-11 items-start justify-start w-full max-w-[900px]">
 
 			<!-- Ticket Summary Card -->
 			<div class="max-w-[430px] w-full flex flex-col gap-[19px] rounded-[15px] p-5"
@@ -1293,7 +1453,7 @@
 					<div class="size-16 rounded-lg mr-3 flex items-center justify-center text-2xl" style="background-color: {themeColor.smallCover};">🎪</div>
 					{/if}
 					<div class="space-y-1">
-						<h2 class="text-xl font-medium" style="color: {themeColor.text};">{eventData?.title ?? 'Event'}</h2>
+						<h2 id="{uid}-event-title" class="text-xl font-medium" style="color: {themeColor.text};">{eventData?.title ?? 'Event'}</h2>
 						<p class="text-sm" style="color: {themeColor.lightText};">{formatDate(eventData?.startDateTime)}</p>
 					</div>
 				</div>
@@ -1348,7 +1508,7 @@
 			<div class="max-w-[430px] w-full">
 
 			{#if step === 'form'}
-				<h3 class="mb-6 text-2xl font-normal" style="color: {themeColor.text};">Attendance Registration</h3>
+				<h3 id="{uid}-title" class="mb-6 text-2xl font-normal" style="color: {themeColor.text};">Attendance Registration</h3>
 
 				{#if submitError}
 				<div class="mb-4 flex items-start gap-3 rounded-xl p-4 text-sm" style="background-color: #fef2f2; border: 1px solid #fecaca;">
@@ -1373,11 +1533,11 @@
 				</div>
 				{/if}
 
-				<form class="flex w-full flex-col gap-6" on:submit|preventDefault={handleSubmit}>
+				<form id={formId} class="flex w-full flex-col gap-6" on:submit|preventDefault={handleSubmit}>
 					<!-- First Name (always required) -->
 					<div class="w-full">
-						<label class="text-sm" style="color: {themeColor.lightText};">First Name *</label>
-						<input bind:value={firstName} type="text" placeholder="John"
+						<label for="{uid}-first-name" class="text-sm" style="color: {themeColor.lightText};">First Name *</label>
+						<input id="{uid}-first-name" bind:value={firstName} type="text" placeholder="John"
 							class="mt-2 w-full rounded-[9px] border px-4 py-3 text-sm transition-all focus:outline-none focus:ring-2"
 							style="background-color: {themeColor.cover}; border-color: {errors.firstName ? '#ef4444' : themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 						{#if errors.firstName}<p class="mt-1 text-xs text-red-500">{errors.firstName}</p>{/if}
@@ -1385,16 +1545,16 @@
 
 					<!-- Last Name -->
 					<div class="w-full">
-						<label class="text-sm" style="color: {themeColor.lightText};">Last Name</label>
-						<input bind:value={lastName} type="text" placeholder="Doe"
+						<label for="{uid}-last-name" class="text-sm" style="color: {themeColor.lightText};">Last Name</label>
+						<input id="{uid}-last-name" bind:value={lastName} type="text" placeholder="Doe"
 							class="mt-2 w-full rounded-[9px] border px-4 py-3 text-sm transition-all focus:outline-none focus:ring-2"
 							style="background-color: {themeColor.cover}; border-color: {themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 					</div>
 
 					<!-- Email (always required) -->
 					<div class="w-full">
-						<label class="text-sm" style="color: {themeColor.lightText};">Email *</label>
-						<input bind:value={email} type="email" placeholder="john@example.com"
+						<label for="{uid}-email" class="text-sm" style="color: {themeColor.lightText};">Email *</label>
+						<input id="{uid}-email" bind:value={email} type="email" placeholder="john@example.com"
 							class="mt-2 w-full rounded-[9px] border px-4 py-3 text-sm transition-all focus:outline-none focus:ring-2"
 							style="background-color: {themeColor.cover}; border-color: {errors.email ? '#ef4444' : themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 						{#if errors.email}<p class="mt-1 text-xs text-red-500">{errors.email}</p>{/if}
@@ -1403,11 +1563,11 @@
 					<!-- GAP 7 — Date of birth (age-restricted events only) -->
 					{#if ageGateOn}
 					<div class="w-full">
-						<label class="text-sm" style="color: {themeColor.lightText};" for="reg-dob">
+						<label class="text-sm" style="color: {themeColor.lightText};" for="{uid}-dob">
 							Date of Birth *
 						</label>
 						<input
-							id="reg-dob"
+							id="{uid}-dob"
 							bind:value={dateOfBirth}
 							type="date"
 							max={maxDobForAge}
@@ -1428,8 +1588,8 @@
 					<!-- Phone (from registrationFormSettings) -->
 					{#if phoneEnabled !== 'OFF'}
 					<div class="w-full">
-						<label class="text-sm" style="color: {themeColor.lightText};">Phone Number {phoneEnabled === 'REQUIRED' ? '*' : ''}</label>
-						<input bind:value={phone} type="tel" placeholder="+234..."
+						<label for="{uid}-phone" class="text-sm" style="color: {themeColor.lightText};">Phone Number {phoneEnabled === 'REQUIRED' ? '*' : ''}</label>
+						<input id="{uid}-phone" bind:value={phone} type="tel" placeholder="+234..."
 							class="mt-2 w-full rounded-[9px] border px-4 py-3 text-sm transition-all focus:outline-none focus:ring-2"
 							style="background-color: {themeColor.cover}; border-color: {errors.phone ? '#ef4444' : themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 						{#if errors.phone}<p class="mt-1 text-xs text-red-500">{errors.phone}</p>{/if}
@@ -1439,8 +1599,8 @@
 					<!-- Ethereum Address (from registrationFormSettings) -->
 					{#if ethAddressEnabled !== 'OFF'}
 					<div class="w-full">
-						<label class="text-sm" style="color: {themeColor.lightText};">Ethereum Address {ethAddressEnabled === 'REQUIRED' ? '*' : ''}</label>
-						<input bind:value={ethAddress} type="text" placeholder="0x..."
+						<label for="{uid}-eth-address" class="text-sm" style="color: {themeColor.lightText};">Ethereum Address {ethAddressEnabled === 'REQUIRED' ? '*' : ''}</label>
+						<input id="{uid}-eth-address" bind:value={ethAddress} type="text" placeholder="0x..."
 							class="mt-2 w-full rounded-[9px] border px-4 py-3 text-sm transition-all focus:outline-none focus:ring-2"
 							style="background-color: {themeColor.cover}; border-color: {errors.ethAddress ? '#ef4444' : themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 						{#if errors.ethAddress}<p class="mt-1 text-xs text-red-500">{errors.ethAddress}</p>{/if}
@@ -1450,8 +1610,8 @@
 					<!-- Solana Address (from registrationFormSettings) -->
 					{#if solAddressEnabled !== 'OFF'}
 					<div class="w-full">
-						<label class="text-sm" style="color: {themeColor.lightText};">Solana Address {solAddressEnabled === 'REQUIRED' ? '*' : ''}</label>
-						<input bind:value={solAddress} type="text" placeholder="Enter SOL address..."
+						<label for="{uid}-sol-address" class="text-sm" style="color: {themeColor.lightText};">Solana Address {solAddressEnabled === 'REQUIRED' ? '*' : ''}</label>
+						<input id="{uid}-sol-address" bind:value={solAddress} type="text" placeholder="Enter SOL address..."
 							class="mt-2 w-full rounded-[9px] border px-4 py-3 text-sm transition-all focus:outline-none focus:ring-2"
 							style="background-color: {themeColor.cover}; border-color: {errors.solAddress ? '#ef4444' : themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 						{#if errors.solAddress}<p class="mt-1 text-xs text-red-500">{errors.solAddress}</p>{/if}
@@ -1461,13 +1621,28 @@
 					<!-- Dynamic Custom Fields -->
 					{#each filteredFields as field (field._id ?? field.formId)}
 					{@const fid = field._id ?? field.formId}
+					{@const controlId = `${uid}-field-${fid}`}
+					{@const captionId = `${controlId}-caption`}
+					{@const isDropdownField = (field.fieldType === 'OPTIONS' && (field.selectionType === 'single' || field.selectionType === 'multiple')) || field.fieldType === 'MULTI_SELECT'}
+					{@const isCheckboxField = field.fieldType === 'CHECKBOX' || field.fieldType === 'TERMS_CHECKBOX'}
 					<div class="w-full">
-						<label class="text-sm" style="color: {themeColor.lightText};">
-							{field.fieldName} {field.isRequired ? '*' : ''}
-						</label>
+						<!-- P1-9 — a real `<label for>` when the field is a single native
+						     control. Checkbox kinds have their own wrapping label and the
+						     custom dropdown is named via aria-labelledby, so their caption
+						     is plain text. -->
+						{#if isDropdownField || isCheckboxField}
+							<span id={captionId} class="text-sm" style="color: {themeColor.lightText};">
+								{field.fieldName} {field.isRequired ? '*' : ''}
+							</span>
+						{:else}
+							<label for={controlId} id={captionId} class="text-sm" style="color: {themeColor.lightText};">
+								{field.fieldName} {field.isRequired ? '*' : ''}
+							</label>
+						{/if}
 
 						{#if field.fieldType === 'TEXT' || field.fieldType === 'SHORT_TEXT' || field.fieldType === 'COMPANY' || field.fieldType === 'EMAIL' || field.fieldType === 'PHONE' || field.fieldType === 'WEBSITE' || field.fieldType === 'WEB3_ETH_ADDRESS' || field.fieldType === 'WEB3_SOL_ADDRESS' || field.fieldType === 'SOCIAL_PROFILE'}
 							<input
+								id={controlId}
 								bind:value={answers[fid]}
 								type={getFieldInputType(field.fieldType)}
 								placeholder={field.fieldType === 'PHONE' ? '+234...' : field.fieldType === 'WEB3_ETH_ADDRESS' ? '0x...' : field.fieldType === 'SOCIAL_PROFILE' ? `Enter your ${field.platform || 'profile'} URL` : ''}
@@ -1476,6 +1651,7 @@
 
 						{:else if field.fieldType === 'LONG_TEXT' || field.fieldType === 'CUSTOM_TEXT'}
 							<textarea
+								id={controlId}
 								bind:value={answers[fid]}
 								rows="3"
 								class="mt-2 w-full rounded-[9px] border px-4 py-3 text-sm resize-none transition-all focus:outline-none focus:ring-2"
@@ -1485,7 +1661,7 @@
 						{:else if field.fieldType === 'CHECKBOX'}
 							<label class="mt-2 flex items-center gap-3 cursor-pointer select-none rounded-lg px-3 py-2.5 transition-colors hover:opacity-80"
 								style="background-color: {themeColor.cover};">
-								<input type="checkbox" bind:checked={answers[fid]}
+								<input id={controlId} type="checkbox" bind:checked={answers[fid]}
 									class="h-5 w-5 rounded border-2 transition-colors cursor-pointer"
 									style="accent-color: {themeColor.button};" />
 								<span class="text-sm" style="color: {themeColor.text};">{field.fieldName}</span>
@@ -1542,15 +1718,17 @@
 								{/if}
 								<label class="flex items-center gap-3 cursor-pointer select-none rounded-lg px-3 py-2.5 transition-colors hover:opacity-80"
 									style="background-color: {themeColor.cover};">
-									<input type="checkbox" bind:checked={answers[fid]}
+									<input id={controlId} type="checkbox" bind:checked={answers[fid]}
+										aria-describedby={captionId}
 										class="h-5 w-5 rounded border-2 cursor-pointer"
 										style="accent-color: {themeColor.button};" />
 									<span class="text-sm" style="color: {themeColor.text};">I accept the terms and conditions</span>
 								</label>
 								{#if field.collectSignature && answers[fid]}
 									<div class="mt-2">
-										<label class="text-xs" style="color: {themeColor.lightText};">Type your name as signature</label>
+										<label for="{controlId}-signature" class="text-xs" style="color: {themeColor.lightText};">Type your name as signature</label>
 										<input
+											id="{controlId}-signature"
 											bind:value={answers[fid + '_signature']}
 											type="text"
 											placeholder="Type your full name"
@@ -1563,6 +1741,8 @@
 						{:else if field.fieldType === 'OPTIONS' && field.selectionType === 'single'}
 							<div class="mt-2">
 								<Dropdown
+									id={controlId}
+									labelledBy={captionId}
 									options={(field.options ?? []).map((o: string) => ({ value: o, label: o }))}
 									value={answers[fid] ?? null}
 									placeholder="Select an option"
@@ -1574,6 +1754,8 @@
 						{:else if (field.fieldType === 'OPTIONS' && field.selectionType === 'multiple') || field.fieldType === 'MULTI_SELECT'}
 							<div class="mt-2">
 								<Dropdown
+									id={controlId}
+									labelledBy={captionId}
 									options={(field.options ?? []).map((o: string) => ({ value: o, label: o }))}
 									value={answers[fid] ?? []}
 									placeholder="Select options"
@@ -1586,6 +1768,7 @@
 						{:else if field.fieldType === 'UPLOAD'}
 							<div class="mt-2">
 								<input
+									id={controlId}
 									type="file"
 									accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx"
 									class="w-full text-sm"
@@ -1604,12 +1787,12 @@
 							</div>
 
 						{:else if field.fieldType === 'SIGNATURE'}
-							<input bind:value={answers[fid]} type="text" placeholder="Type your signature"
+							<input id={controlId} bind:value={answers[fid]} type="text" placeholder="Type your signature"
 								class="mt-2 w-full rounded-[9px] border px-4 py-3 text-lg italic transition-all focus:outline-none focus:ring-2"
 								style="background-color: {themeColor.cover}; border-color: {errors[fid] ? '#ef4444' : themeColor.toggle}; color: {themeColor.text}; font-family: 'Dancing Script', 'Brush Script MT', 'Segoe Script', cursive; --tw-ring-color: {themeColor.button}40;" />
 
 						{:else}
-							<input bind:value={answers[fid]} type="text"
+							<input id={controlId} bind:value={answers[fid]} type="text"
 								class="mt-2 w-full rounded-[9px] border px-4 py-3 text-sm transition-all focus:outline-none focus:ring-2"
 								style="background-color: {themeColor.cover}; border-color: {errors[fid] ? '#ef4444' : themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 						{/if}
@@ -1618,18 +1801,12 @@
 					</div>
 					{/each}
 
-					<!-- Submit -->
-					<button type="submit" disabled={submitting || anyUploading}
-						class="w-full rounded-lg py-3 text-base font-medium transition-all disabled:opacity-60"
+					<!-- Submit. On phones the sticky bar below is the only CTA; it submits
+					     this same form, so validation and disabled state are shared. -->
+					<button type="submit" disabled={step1Disabled}
+						class="hidden w-full rounded-lg py-3 text-base font-medium transition-all disabled:opacity-60 sm:block"
 						style="background-color: {themeColor.button}; color: {themeColor.buttonText};">
-						{#if submitting}
-							<span class="inline-flex items-center gap-2">
-								<svg class="animate-spin h-4 w-4" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-								Registering...
-							</span>
-						{:else}
-							{selectedTicket?.requiresApproval ? 'Request to Get In' : 'Register'}
-						{/if}
+						{@render step1CtaContent()}
 					</button>
 				</form>
 
@@ -1637,7 +1814,7 @@
 				<!-- Group Members Step -->
 				<div class="flex flex-col gap-5">
 					<div>
-						<h3 class="text-2xl font-normal" style="color: {themeColor.text};">Group Members</h3>
+						<h3 id="{uid}-title" class="text-2xl font-normal" style="color: {themeColor.text};">Group Members</h3>
 						<p class="mt-1 text-sm" style="color: {themeColor.lightText};">
 							Add details for the {groupMemberCount} additional attendee{groupMemberCount > 1 ? 's' : ''} in your group.
 						</p>
@@ -1675,30 +1852,31 @@
 						<div class="rounded-xl border-2 p-4" style="border-color: {themeColor.button}; background-color: {themeColor.cover};">
 							<div class="mb-3 flex items-center justify-between">
 								<p class="text-sm font-medium" style="color: {themeColor.text};">Attendee {i + 2}</p>
-								<button class="text-xs underline" style="color: {themeColor.lightText};" on:click={closeMemberEditor}>Cancel</button>
+								<button type="button" class="text-xs underline" style="color: {themeColor.lightText};" on:click={closeMemberEditor}>Cancel</button>
 							</div>
 							<div class="flex flex-col gap-3">
 								<div>
-									<label class="text-xs" style="color: {themeColor.lightText};">First Name *</label>
-									<input bind:value={memberFirstName} type="text" placeholder="First name"
+									<label for="{uid}-member-first-name" class="text-xs" style="color: {themeColor.lightText};">First Name *</label>
+									<input id="{uid}-member-first-name" bind:value={memberFirstName} type="text" placeholder="First name"
 										class="mt-1 w-full rounded-lg border px-3 py-2.5 text-sm focus:outline-none focus:ring-2"
 										style="background-color: {themeColor.bg}; border-color: {memberErrors.firstName ? '#ef4444' : themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 									{#if memberErrors.firstName}<p class="mt-1 text-xs text-red-500">{memberErrors.firstName}</p>{/if}
 								</div>
 								<div>
-									<label class="text-xs" style="color: {themeColor.lightText};">Last Name</label>
-									<input bind:value={memberLastName} type="text" placeholder="Last name"
+									<label for="{uid}-member-last-name" class="text-xs" style="color: {themeColor.lightText};">Last Name</label>
+									<input id="{uid}-member-last-name" bind:value={memberLastName} type="text" placeholder="Last name"
 										class="mt-1 w-full rounded-lg border px-3 py-2.5 text-sm focus:outline-none focus:ring-2"
 										style="background-color: {themeColor.bg}; border-color: {themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 								</div>
 								<div>
-									<label class="text-xs" style="color: {themeColor.lightText};">Email *</label>
-									<input bind:value={memberEmail} type="email" placeholder="email@example.com"
+									<label for="{uid}-member-email" class="text-xs" style="color: {themeColor.lightText};">Email *</label>
+									<input id="{uid}-member-email" bind:value={memberEmail} type="email" placeholder="email@example.com"
 										class="mt-1 w-full rounded-lg border px-3 py-2.5 text-sm focus:outline-none focus:ring-2"
 										style="background-color: {themeColor.bg}; border-color: {memberErrors.email ? '#ef4444' : themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 									{#if memberErrors.email}<p class="mt-1 text-xs text-red-500">{memberErrors.email}</p>{/if}
 								</div>
 								<button
+									type="button"
 									class="w-full rounded-lg py-2.5 text-sm font-medium transition-all"
 									style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 									on:click={saveMember}
@@ -1710,6 +1888,7 @@
 						{:else}
 						<!-- Member card (clickable) -->
 						<button
+							type="button"
 							class="flex items-center gap-3 rounded-xl border p-3 text-left transition-all hover:opacity-90"
 							style="border-color: {isFilled ? themeColor.button + '40' : themeColor.toggle}; background-color: {themeColor.cover};"
 							on:click={() => openMemberEditor(i)}
@@ -1738,6 +1917,7 @@
 
 					<!-- Continue button -->
 					<button
+						type="button"
 						class="w-full rounded-lg py-3 text-base font-medium transition-all disabled:opacity-60"
 						style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 						disabled={!groupMembersValid || submitting}
@@ -1756,7 +1936,7 @@
 						{/if}
 					</button>
 
-					<button class="text-sm underline" style="color: {themeColor.lightText};" on:click={() => { step = 'form'; submitError = ''; }}>
+					<button type="button" class="text-sm underline" style="color: {themeColor.lightText};" on:click={() => { step = 'form'; submitError = ''; }}>
 						Back to form
 					</button>
 				</div>
@@ -1764,7 +1944,7 @@
 			{:else if step === 'seats'}
 				<!-- Seat Selection Step -->
 				<div class="flex flex-col gap-4">
-					<h3 class="text-xl font-normal" style="color: {themeColor.text};">Choose Your Seat</h3>
+					<h3 id="{uid}-title" class="text-xl font-normal" style="color: {themeColor.text};">Choose Your Seat</h3>
 					<p class="text-sm" style="color: {themeColor.lightText};">
 						Select a seat from the layout below. Available seats are highlighted.
 					</p>
@@ -1810,6 +1990,7 @@
 
 					<div class="flex gap-3">
 						<button
+							type="button"
 							class="flex-1 rounded-lg py-3 text-base font-medium transition-all disabled:opacity-60"
 							style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 							disabled={submitting || !selectedSeatId}
@@ -1826,7 +2007,7 @@
 						</button>
 					</div>
 
-					<button class="text-sm underline" style="color: {themeColor.lightText};" on:click={() => { step = 'form'; submitError = ''; }}>
+					<button type="button" class="text-sm underline" style="color: {themeColor.lightText};" on:click={() => { step = 'form'; submitError = ''; }}>
 						Back to form
 					</button>
 
@@ -1837,7 +2018,7 @@
 						live during `proceedToRegistration`, so a second click
 						double-submitted the registration.
 					-->
-					<button class="text-xs disabled:opacity-50" style="color: {themeColor.lightText};"
+					<button type="button" class="text-xs disabled:opacity-50" style="color: {themeColor.lightText};"
 						disabled={submitting}
 						on:click={() => { selectedSeatId = ''; selectedSeatNumber = ''; selectedSeatHoldToken = ''; proceedToRegistration(); }}>
 						Skip seat selection
@@ -1847,7 +2028,7 @@
 			{:else if step === 'payment'}
 				<!-- Payment Gateway Selection -->
 				<div class="flex flex-col items-center gap-6">
-					<h3 class="text-2xl font-normal" style="color: {themeColor.text};">Choose Payment Method</h3>
+					<h3 id="{uid}-title" class="text-2xl font-normal" style="color: {themeColor.text};">Choose Payment Method</h3>
 					<p class="text-sm" style="color: {themeColor.lightText};">
 						Select your preferred payment gateway to complete your ticket purchase.
 					</p>
@@ -1863,6 +2044,7 @@
 
 					<div class="w-full flex flex-col gap-3">
 						<button
+							type="button"
 							class="flex items-center gap-4 w-full rounded-xl p-4 border-2 transition-all"
 							style="background-color: {themeColor.cover}; border-color: {selectedGateway === 'PAYSTACK' ? themeColor.button : themeColor.toggle};"
 							on:click={() => selectedGateway = 'PAYSTACK'}
@@ -1912,7 +2094,7 @@
 										{formatMoney(couponPreview.finalPrice, selectedTicket?.currency ?? 'NGN', { minimumFractionDigits: 0 })}
 									</span>
 								</div>
-								<button class="mt-2 text-xs underline" style="color: {themeColor.lightText};" on:click={clearCoupon}>
+								<button type="button" class="mt-2 text-xs underline" style="color: {themeColor.lightText};" on:click={clearCoupon}>
 									Remove code
 								</button>
 							{:else}
@@ -1920,11 +2102,13 @@
 									<input
 										bind:value={couponInput}
 										placeholder="Discount code"
+										aria-label="Discount code"
 										class="flex-1 rounded-lg border px-3 py-2 text-sm uppercase focus:outline-none"
 										style="border-color: {themeColor.toggle}; background-color: {themeColor.cover}; color: {themeColor.text};"
 										on:keydown={(e) => e.key === 'Enter' && applyCoupon()}
 									/>
 									<button
+										type="button"
 										class="rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50"
 										style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 										disabled={couponLoading}
@@ -1958,6 +2142,7 @@
 					</div>
 
 					<button
+						type="button"
 						class="w-full rounded-lg py-3 text-base font-medium transition-all disabled:opacity-60"
 						style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 						disabled={submitting}
@@ -1973,7 +2158,7 @@
 						{/if}
 					</button>
 
-					<button class="text-sm underline" style="color: {themeColor.lightText};" on:click={() => step = 'form'}>
+					<button type="button" class="text-sm underline" style="color: {themeColor.lightText};" on:click={() => step = 'form'}>
 						Back to form
 					</button>
 				</div>
@@ -1993,7 +2178,7 @@
 						<div class="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full" style="background-color: {themeColor.smallCover};">
 							<Icon icon="mdi:gift-outline" class="text-2xl" style="color: {themeColor.button};" />
 						</div>
-						<h3 class="text-2xl font-normal" style="color: {themeColor.text};">You're in! Add a gift?</h3>
+						<h3 id="{uid}-title" class="text-2xl font-normal" style="color: {themeColor.text};">You're in! Add a gift?</h3>
 						<p class="mt-2 text-sm" style="color: {themeColor.lightText};">
 							{contributionConfig?.message
 								? contributionConfig.message
@@ -2101,7 +2286,7 @@
 						<svg width="40" height="40" viewBox="0 0 24 24" fill="none"><path d="M9 12l2 2 4-4" stroke="{themeColor.button}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="10" stroke="{themeColor.button}" stroke-width="2"/></svg>
 					</div>
 
-					<h2 class="text-2xl font-semibold" style="color: {themeColor.text};">
+					<h2 id="{uid}-title" class="text-2xl font-semibold" style="color: {themeColor.text};">
 						{#if pendingConfirmation}
 							Payment Received
 						{:else}
@@ -2249,6 +2434,15 @@
 								{/if}
 							{/if}
 						</div>
+					{:else if isGroupRegistration && groupMembersError}
+						<!-- P1-10 — say the member tickets failed to load instead of hiding the panel. -->
+						<InlineRetry
+							class="w-full text-left"
+							message="Your group's tickets couldn't be loaded here."
+							detail="Each member still gets their own ticket email."
+							onRetry={loadGroupMemberRegistrations}
+							{themeColor}
+						/>
 					{/if}
 
 					{#if registrationResult}
@@ -2308,28 +2502,65 @@
 					{#if !$isAuthenticated}
 					<div class="w-full rounded-xl p-4" style="background-color: {themeColor.smallCover};">
 						<p class="text-sm mb-3" style="color: {themeColor.text};">Verify your email to access the event page and manage your registration.</p>
-						<button class="w-full rounded-lg py-2.5 text-sm font-medium"
+						<button type="button" class="w-full rounded-lg py-2.5 text-sm font-medium"
 							style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 							on:click={() => goto(`/auth?email=${encodeURIComponent(email.trim().toLowerCase())}`)}>
 							Verify Email & Create Account
 						</button>
 					</div>
 					{:else}
-					<button class="w-full rounded-lg py-2.5 text-sm font-medium"
+					<button type="button" class="w-full rounded-lg py-2.5 text-sm font-medium"
 						style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 						on:click={() => { open = false; goto(`/event-page/${eventId}`); }}>
 						Go to Event Page
 					</button>
 					{/if}
 
-					<button class="text-sm underline" style="color: {themeColor.lightText};" on:click={() => (open = false)}>
+					<button type="button" class="text-sm underline" style="color: {themeColor.lightText};" on:click={() => (open = false)}>
 						Close
 					</button>
 				</div>
 			{/if}
 			</div>
 		</div>
+
+		{#if step === 'form'}
+			<!-- Lets the last field scroll clear of the mobile sticky bar (0px on sm+, where the bar is hidden). -->
+			<div class="w-full shrink-0" style="height: {mobileCtaHeight}px;" aria-hidden="true"></div>
+		{/if}
 	</div>
+
+	{#if step === 'form'}
+		<!--
+			P1-8 — mobile sticky summary + step-1 CTA. It submits the same form via
+			`form=`, so the handler, validation and disabled state are exactly the
+			in-form button's (which is hidden below `sm`). Outside the scroll
+			container so it stays put while the form scrolls.
+		-->
+		<div
+			bind:clientHeight={mobileCtaHeight}
+			class="absolute inset-x-0 bottom-0 z-10 border-t px-5 pt-3 sm:hidden"
+			style="padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); background-color: {themeColor.cover}; border-color: {themeColor.toggle};"
+		>
+			<div class="mx-auto flex w-full max-w-[430px] items-center gap-3">
+				<div class="min-w-0 flex-1">
+					<p class="truncate text-xs" style="color: {themeColor.lightText};">
+						{selectedTicket?.name ?? 'Standard'}{#if isGroupRegistration} · {ticketQuantity} tickets{/if}
+					</p>
+					<p class="truncate text-base font-semibold" style="color: {themeColor.text};">{summaryTotalLabel}</p>
+				</div>
+				<button
+					type="submit"
+					form={formId}
+					disabled={step1Disabled}
+					class="min-h-[48px] shrink-0 whitespace-nowrap rounded-lg px-5 text-base font-medium transition-all disabled:opacity-60"
+					style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
+				>
+					{@render step1CtaContent()}
+				</button>
+			</div>
+		</div>
+	{/if}
 </div>
 {/if}
 

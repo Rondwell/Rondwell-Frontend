@@ -22,6 +22,7 @@
 	} from '$lib/services/admin.services';
 	import { toast } from '$lib/stores/toast.store';
 	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
+	import { modal } from '$lib/actions/modal';
 	import Icon from '@iconify/svelte';
 
 	$: canManagePlans = hasAdminPermission($adminRbac, 'subscriptions.manage');
@@ -118,6 +119,12 @@
 	function closeDetail() {
 		showDetail = false;
 		selected = null;
+	}
+
+	/** Escape, backdrop, ✕ and Cancel: stay open while a save is in flight. */
+	function requestCloseDetail() {
+		if (saving) return;
+		closeDetail();
 	}
 
 	/** Percent (e.g. 4) → fraction (0.04), rounded to avoid float noise. */
@@ -255,15 +262,19 @@
 
 <!-- ─── Editable detail drawer ─── -->
 {#if showDetail && selected}
-	<div class="fixed inset-0 z-50 flex justify-end bg-black/30" role="dialog" tabindex="-1"
-		on:click|self={closeDetail} on:keydown={(e) => e.key === 'Escape' && closeDetail()}>
-		<div class="h-full w-full max-w-xl overflow-y-auto bg-white shadow-xl">
+	<div
+		use:modal={{ onClose: requestCloseDetail, closeOnEscape: !saving, disabled: saving }}
+		class="fixed inset-0 z-50 flex justify-end bg-black/30"
+		role="dialog" aria-modal="true" aria-labelledby="subscriptions-edit-title">
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close dialog" class="fixed inset-0 cursor-default" disabled={saving} on:click={requestCloseDetail}></button>
+		<div class="relative z-10 h-full w-full max-w-xl overflow-y-auto bg-white shadow-xl">
 			<div class="sticky top-0 z-10 flex items-center justify-between border-b border-gray-100 bg-white px-6 py-4">
 				<div>
-					<h2 class="text-base font-semibold text-gray-900">Edit Rondwell {selected.planId === 'PLUS' ? 'PLUS' : 'Free'}</h2>
+					<h2 id="subscriptions-edit-title" class="text-base font-semibold text-gray-900">Edit Rondwell {selected.planId === 'PLUS' ? 'PLUS' : 'Free'}</h2>
 					<p class="text-xs text-gray-400">Numbers apply platform-wide. Use -1 for unlimited.</p>
 				</div>
-				<button on:click={closeDetail} aria-label="Close" class="text-gray-400 hover:text-gray-600">
+				<button type="button" on:click={requestCloseDetail} disabled={saving} aria-label="Close"
+					class="-m-2 flex min-h-[44px] min-w-[44px] items-center justify-center text-gray-400 hover:text-gray-600">
 					<Icon icon="mdi:close" class="text-xl" />
 				</button>
 			</div>
@@ -356,8 +367,8 @@
 
 				<!-- Features -->
 				<section>
-					<h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">Features (one per line)</h3>
-					<textarea bind:value={form.features} rows="8"
+					<h3 id="subscriptions-features-label" class="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">Features (one per line)</h3>
+					<textarea bind:value={form.features} rows="8" aria-labelledby="subscriptions-features-label"
 						class="w-full rounded-md border border-gray-200 px-3 py-2 text-sm"></textarea>
 				</section>
 
@@ -369,12 +380,12 @@
 			</div>
 
 			<div class="sticky bottom-0 flex items-center justify-end gap-3 border-t border-gray-100 bg-white px-6 py-4">
-				<button on:click={closeDetail} disabled={saving}
+				<button type="button" on:click={requestCloseDetail} disabled={saving}
 					class="rounded-lg border border-gray-200 bg-white px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
 					{canManagePlans ? 'Cancel' : 'Close'}
 				</button>
 				{#if canManagePlans}
-					<button on:click={save} disabled={saving}
+					<button type="button" on:click={save} disabled={saving}
 						class="rounded-lg bg-[#F31A7C] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#d1176b] disabled:opacity-50">
 						{saving ? 'Saving…' : 'Save changes'}
 					</button>

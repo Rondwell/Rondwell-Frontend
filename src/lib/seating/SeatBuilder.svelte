@@ -52,6 +52,10 @@
 		PublishValidationError
 	} from './api';
 	import { getTicketTypes } from '$lib/services/event.services';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { modal } from '$lib/actions/modal';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import type { VenueTemplate } from './templates';
 
 	export let eventId: string;
@@ -92,6 +96,18 @@
 	let toastTone: 'ok' | 'error' = 'ok';
 	let toastTimer: ReturnType<typeof setTimeout> | null = null;
 	let loadingLayout = true;
+	/** Set when the design being edited failed to load. */
+	let loadError = '';
+	/** Set when the event's ticket types failed to load. */
+	let ticketTypesError = '';
+	/** "Leave without saving?" dialog. */
+	let confirmLeave = false;
+	/**
+	 * Below Tailwind's `md` breakpoint, where the bottom sheet lives. A mouse
+	 * long-press also sets `mobilePanel`, so without this the sheet (and its
+	 * focus trap) would mount as an invisible `md:hidden` dialog on desktop.
+	 */
+	let narrow = false;
 
 	let showGrid = true;
 	let snapEnabled = true;
@@ -124,9 +140,37 @@
 
 	$: visibleTools = toolsByGroup(toolGroup, toolSearch);
 
+	/** A dialog is open over the canvas, so keystrokes are not canvas shortcuts. */
+	$: dialogOpen = showTemplates || showSeatTypes || showPublish || confirmLeave;
+
 	// ── Load ──
 
-	onMount(async () => {
+	onMount(() => {
+		const desktop = window.matchMedia('(min-width: 48rem)');
+		const syncNarrow = () => {
+			narrow = !desktop.matches;
+			if (!narrow) mobilePanel = 'none';
+		};
+		syncNarrow();
+		desktop.addEventListener('change', syncNarrow);
+
+		void init();
+		return () => desktop.removeEventListener('change', syncNarrow);
+	});
+
+	async function init() {
+		await loadTicketTypes();
+		if (layoutId) {
+			await loadLayout();
+		} else if (initialTemplate) {
+			applyTemplate(initialTemplate);
+		}
+		loadingLayout = false;
+		requestAnimationFrame(() => canvasRef?.fit());
+	}
+
+	async function loadTicketTypes() {
+		ticketTypesError = '';
 		try {
 			const raw = await getTicketTypes(eventId);
 			ticketTypes = (raw ?? []).map((t: any) => ({
@@ -135,24 +179,39 @@
 				price: t.price,
 				currency: t.currency
 			}));
-		} catch {
+		} catch (err) {
+			// The seat type manager would otherwise say the event has no ticket
+			// types, which is not what happened.
 			ticketTypes = [];
+			ticketTypesError = 'Could not load this event’s ticket types.';
+			reportNonFatal('seat-builder:ticket-types', err, { eventId });
 		}
+	}
 
-		if (layoutId) {
-			try {
-				const layout = await getLayout(eventId, layoutId);
-				store.load(layout);
-				view = layout.defaultView ?? '2D';
-			} catch (err: any) {
-				notify(err?.message ?? 'Could not load that design.', 'error');
-			}
-		} else if (initialTemplate) {
-			applyTemplate(initialTemplate);
+	/**
+	 * A failed load must not fall through to the empty "Start your seat map"
+	 * canvas: anything saved from there would be created as a second design
+	 * instead of updating this one.
+	 */
+	async function loadLayout() {
+		if (!layoutId) return;
+		loadError = '';
+		try {
+			const layout = await getLayout(eventId, layoutId);
+			store.load(layout);
+			view = layout.defaultView ?? '2D';
+		} catch (err: any) {
+			loadError = err?.message ?? 'Could not load that design.';
+			reportNonFatal('seat-builder:layout', err, { eventId, layoutId });
 		}
+	}
+
+	async function retryLoadLayout() {
+		loadingLayout = true;
+		await loadLayout();
 		loadingLayout = false;
 		requestAnimationFrame(() => canvasRef?.fit());
-	});
+	}
 
 	onDestroy(() => {
 		if (toastTimer) clearTimeout(toastTimer);
@@ -342,6 +401,9 @@
 	function onKeydown(ev: KeyboardEvent) {
 		if (ev.key === 'Shift') shiftHeld = true;
 
+		// Backspace on a dialog's button must not delete the selection behind it.
+		if (dialogOpen) return;
+
 		const target = ev.target as HTMLElement | null;
 		// Never steal keys from a field the organizer is typing in.
 		if (
@@ -424,6 +486,8 @@
 	// ── Save / publish ──
 
 	async function save(): Promise<string | null> {
+		// Saving an unloaded design would create a new, empty one.
+		if (loadError) return null;
 		if (saving) return s.layoutId;
 		saving = true;
 		try {
@@ -507,14 +571,34 @@
 	}
 
 	function requestClose() {
-		if (s.dirty && !confirm('You have unsaved changes. Leave the builder anyway?')) return;
+		if (s.dirty) {
+			confirmLeave = true;
+			return;
+		}
+		dispatch('close');
+	}
+
+	function leaveWithoutSaving() {
+		confirmLeave = false;
 		dispatch('close');
 	}
 </script>
 
 <svelte:window on:keydown={onKeydown} on:keyup={onKeyup} />
 
-<div class="fixed inset-0 z-50 flex h-screen w-full flex-col bg-[#F6F3F7]">
+<!--
+	Full-screen editor. `use:modal` locks the page behind it, keeps Tab inside
+	the builder (its own sheets and dialogs stack above it) and puts focus back
+	on close. Escape stays a canvas key — cancel the armed tool, clear the
+	selection — so the back arrow is the way out.
+-->
+<div
+	use:modal={{ closeOnEscape: false }}
+	class="fixed inset-0 z-50 flex h-screen w-full flex-col bg-[#F6F3F7]"
+	role="dialog"
+	aria-modal="true"
+	aria-label="Seat layout builder"
+>
 	<!-- ══ TOP BAR ══ -->
 	<header class="shrink-0 border-b bg-white">
 		<div class="flex items-center gap-2 px-3 py-2.5 sm:px-4">
@@ -562,14 +646,15 @@
 				<button
 					type="button"
 					class="hidden rounded-lg border px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-50 sm:block"
-					disabled={saving}
+					disabled={saving || !!loadError}
 					on:click={() => save()}
 				>
 					{saving ? 'Saving…' : 'Save'}
 				</button>
 				<button
 					type="button"
-					class="rounded-lg bg-gradient-to-r from-pink-500 to-indigo-600 px-3 py-2 text-sm font-medium text-white sm:px-4"
+					class="rounded-lg bg-gradient-to-r from-pink-500 to-indigo-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50 sm:px-4"
+					disabled={!!loadError}
 					on:click={openPublish}
 				>
 					{s.status === 'PUBLISHED' ? 'Update' : 'Publish'}
@@ -817,6 +902,17 @@
 				<div class="absolute inset-0 z-10 flex items-center justify-center bg-[#F6F3F7]">
 					<Icon icon="mdi:loading" class="h-7 w-7 animate-spin text-gray-400" />
 				</div>
+			{:else if loadError}
+				<!-- Above the placement layer (z-20) and hints (z-30): nothing can be
+				     edited until the saved design is actually on the canvas. -->
+				<div class="absolute inset-0 z-40 flex items-center justify-center bg-[#F6F3F7] p-6">
+					<InlineRetry
+						class="w-full max-w-sm"
+						message="This seat map didn’t load."
+						detail="{loadError} Your saved design has not been changed."
+						onRetry={retryLoadLayout}
+					/>
+				</div>
 			{/if}
 
 			{#if view === '2D'}
@@ -844,12 +940,13 @@
 					on:longPress={(e) => {
 						// Long-press is the touch equivalent of right-click:
 						// select what was pressed and open the inspector sheet.
+						// Desktop already shows the inspector in the sidebar.
 						if (seatMode && e.detail.seat) {
 							store.selectSeats([e.detail.seat.seatId]);
-							mobilePanel = 'inspect';
+							if (narrow) mobilePanel = 'inspect';
 						} else if (!seatMode && e.detail.element) {
 							store.select([e.detail.element.id]);
-							mobilePanel = 'inspect';
+							if (narrow) mobilePanel = 'inspect';
 						}
 					}}
 				/>
@@ -892,7 +989,7 @@
 					</div>
 				{/if}
 
-				{#if !armedTool && s.elements.length === 0 && !loadingLayout}
+				{#if !armedTool && s.elements.length === 0 && !loadingLayout && !loadError}
 					<div class="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
 						<div class="pointer-events-auto max-w-sm rounded-2xl bg-white/95 p-5 text-center shadow-sm ring-1 ring-black/5">
 							<Icon icon="mdi:seat-outline" class="mx-auto mb-2 h-8 w-8 text-gray-300" />
@@ -1049,7 +1146,7 @@
 			<button
 				type="button"
 				class="flex flex-1 flex-col items-center gap-0.5 py-2.5 text-gray-600 disabled:opacity-40"
-				disabled={saving}
+				disabled={saving || !!loadError}
 				on:click={() => save()}
 			>
 				<Icon icon="mdi:content-save-outline" class="h-5 w-5" />
@@ -1059,10 +1156,18 @@
 	</nav>
 
 	<!-- Mobile sheets -->
-	{#if mobilePanel !== 'none'}
-		<div class="fixed inset-0 z-[55] flex items-end md:hidden">
+	{#if mobilePanel !== 'none' && narrow}
+		<div
+			use:modal={{ onClose: () => (mobilePanel = 'none') }}
+			class="fixed inset-0 z-[55] flex items-end md:hidden"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="seat-builder-sheet-title"
+		>
 			<button
 				type="button"
+				data-modal-backdrop
+				tabindex="-1"
 				aria-label="Close panel"
 				class="absolute inset-0 bg-black/30"
 				on:click={() => (mobilePanel = 'none')}
@@ -1070,7 +1175,7 @@
 
 			<div class="relative max-h-[72vh] w-full overflow-y-auto rounded-t-2xl bg-white pb-4">
 				<div class="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-4 py-3">
-					<h2 class="text-sm font-semibold">
+					<h2 id="seat-builder-sheet-title" class="text-sm font-semibold">
 						{mobilePanel === 'tools' ? 'Add to the map' : 'Edit selection'}
 					</h2>
 					<button
@@ -1220,6 +1325,8 @@
 	bind:open={showSeatTypes}
 	seatTypes={s.seatTypes}
 	{ticketTypes}
+	{ticketTypesError}
+	onRetryTicketTypes={loadTicketTypes}
 	counts={seatTypeCounts}
 	onUpsert={(t) => store.upsertSeatType(t)}
 	onRemove={(id) => store.removeSeatType(id)}
@@ -1234,4 +1341,16 @@
 	isPublished={s.status === 'PUBLISHED'}
 	onPublish={doPublish}
 	onClose={() => (showPublish = false)}
+/>
+
+<!-- Leaving discards the in-memory design; only saved work survives. -->
+<ConfirmModal
+	open={confirmLeave}
+	title="Leave without saving?"
+	message="You have unsaved changes to this seat map. If you leave the builder now, they will be lost."
+	confirmLabel="Leave builder"
+	cancelLabel="Stay"
+	tone="warning"
+	onConfirm={leaveWithoutSaving}
+	onCancel={() => (confirmLeave = false)}
 />

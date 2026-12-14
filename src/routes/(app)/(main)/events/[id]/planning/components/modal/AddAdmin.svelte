@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import { EVENT_ADMIN_ROLES } from '$lib/constants/event-admin-roles';
 	import { inviteEventAdmin } from '$lib/services/event.services';
 	import { getUserSubscriptionInfo } from '$lib/services/wallet.services';
 	import { isPlanLimitError, mapPlanLimit, type PlanLimitCopy } from '$lib/utils/planLimitErrors';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import PlanLimitBanner from '$lib/components/PlanLimitBanner.svelte';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher, onMount } from 'svelte';
@@ -22,6 +24,8 @@
 	let saving = false;
 	let error = '';
 	let tier: string = 'FREE';
+	/** The plan lookup failed, so Plus-only roles are locked without proof. */
+	let tierUnknown = false;
 
 	$: if (open) {
 		step = 'search';
@@ -34,18 +38,36 @@
 		error = '';
 	}
 
-	onMount(async () => {
+	async function loadTier() {
 		try {
 			const sub = await getUserSubscriptionInfo();
 			tier = sub.tier || 'FREE';
-		} catch {
+			tierUnknown = false;
+		} catch (e) {
+			// Fail closed (the server enforces the plan anyway), but remember why
+			// so a Plus organizer is not told they need Plus.
+			reportNonFatal('event-admins:add-plan', e);
 			tier = 'FREE';
+			tierUnknown = true;
 		}
-	});
+	}
+
+	onMount(loadTier);
 
 	function isRoleAllowed(role: { requiresPlus?: boolean }): boolean {
 		if (!role.requiresPlus) return true;
 		return tier === 'PLUS';
+	}
+
+	function lockedRoleMessage(label: string): string {
+		return tierUnknown
+			? `We couldn't confirm your Rondwell Plus plan, so "${label}" is locked for now. Try again in a moment.`
+			: `The "${label}" role requires Rondwell Plus.`;
+	}
+
+	function close() {
+		if (saving) return;
+		open = false;
 	}
 
 	function selectEmail() {
@@ -59,9 +81,11 @@
 		step = 'configure';
 	}
 
-	function selectRole(role: (typeof EVENT_ADMIN_ROLES)[number]) {
+	async function selectRole(role: (typeof EVENT_ADMIN_ROLES)[number]) {
+		// A failed plan lookup gets another try before the role is refused.
+		if (!isRoleAllowed(role) && tierUnknown) await loadTier();
 		if (!isRoleAllowed(role)) {
-			error = `The "${role.label}" role requires Rondwell Plus.`;
+			error = lockedRoleMessage(role.label);
 			return;
 		}
 		selectedRole = role.value;
@@ -75,7 +99,7 @@
 		}
 		const def = EVENT_ADMIN_ROLES.find((r) => r.value === selectedRole);
 		if (def && !isRoleAllowed(def)) {
-			error = `The "${def.label}" role requires Rondwell Plus.`;
+			error = lockedRoleMessage(def.label);
 			return;
 		}
 		saving = true;
@@ -108,31 +132,45 @@
 
 {#if open}
 	<div
-		on:click={() => (open = false)}
-		on:keydown={(e) => e.key === 'Escape' && (open = false)}
+		use:modal={{
+			onClose: close,
+			closeOnEscape: !saving,
+			initialFocus: '#add-admin-email',
+			disabled: saving
+		}}
 		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3"
 		role="dialog"
 		aria-modal="true"
-		tabindex="-1"
+		aria-labelledby="add-admin-title"
 	>
-		<div
-			class="w-full max-w-md overflow-hidden rounded-xl bg-[#F4F5F6] shadow-xl"
-			role="document"
-			on:click|stopPropagation
-			on:keydown|stopPropagation
-		>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			class="fixed inset-0 cursor-default"
+			aria-label="Close dialog"
+			disabled={saving}
+			on:click={close}
+		></button>
+		<div class="relative z-10 w-full max-w-md overflow-hidden rounded-xl bg-[#F4F5F6] shadow-xl">
 			<div class="custom-scrollbar max-h-[80vh] overflow-y-auto px-6 py-6">
 				{#if step === 'search'}
 					<!-- Step 1: Search/Enter Email -->
 					<div class="mb-1 flex items-center justify-between">
 						<div class="flex h-12 w-12 items-center justify-center rounded-lg bg-gray-100">
-							<img src="/add admin.svg" alt="add admin" class="h-10 w-10" />
+							<img src="/add admin.svg" alt="" class="h-10 w-10" />
 						</div>
-						<button on:click={() => (open = false)}>
+						<button
+							type="button"
+							on:click={close}
+							disabled={saving}
+							aria-label="Close"
+							class="flex min-h-[44px] min-w-[44px] items-center justify-end disabled:opacity-50"
+						>
 							<Icon icon="mdi:close" class="text-xl text-gray-400" />
 						</button>
 					</div>
-					<h2 class="mt-3 text-xl font-semibold">Add Event Admin</h2>
+					<h2 id="add-admin-title" class="mt-3 text-xl font-semibold">Add Event Admin</h2>
 					<p class="mt-1 text-sm text-gray-500">
 						Add a co-organizer to help manage this event. They'll receive an email invitation
 						with the role you assign.
@@ -149,8 +187,9 @@
 					{/if}
 
 					<div class="mt-4">
-						<label class="mb-1 text-sm font-medium text-gray-900">Enter Email</label>
+						<label for="add-admin-email" class="mb-1 text-sm font-medium text-gray-900">Enter Email</label>
 						<input
+							id="add-admin-email"
 							type="email"
 							bind:value={emailSearch}
 							placeholder="Enter email address"
@@ -161,6 +200,7 @@
 
 					{#if emailSearch.includes('@')}
 						<button
+							type="button"
 							on:click={selectEmail}
 							class="mt-3 flex w-full items-center gap-3 rounded-lg border border-gray-200 bg-white p-3 text-left hover:bg-gray-50"
 						>
@@ -182,12 +222,24 @@
 					<!-- Step 2: Configure Admin -->
 					<div class="mb-1 flex items-center justify-between">
 						<div class="flex items-center gap-2">
-							<button on:click={() => (step = 'search')} aria-label="Back">
+							<button
+								type="button"
+								on:click={() => (step = 'search')}
+								disabled={saving}
+								aria-label="Back"
+								class="-m-[13px] flex items-center justify-center p-[13px] disabled:opacity-50"
+							>
 								<Icon icon="mdi:arrow-left" class="text-lg text-gray-500" />
 							</button>
-							<span class="font-medium">Configure Admin</span>
+							<span id="add-admin-title" class="font-medium">Configure Admin</span>
 						</div>
-						<button on:click={() => (open = false)}>
+						<button
+							type="button"
+							on:click={close}
+							disabled={saving}
+							aria-label="Close"
+							class="flex min-h-[44px] min-w-[44px] items-center justify-end disabled:opacity-50"
+						>
 							<Icon icon="mdi:close" class="text-xl text-gray-400" />
 						</button>
 					</div>
@@ -195,6 +247,7 @@
 					<div class="mt-3 flex items-center gap-2">
 						<div
 							class="flex h-8 w-8 items-center justify-center rounded-full bg-green-100 text-xs"
+							aria-hidden="true"
 						>
 							😊
 						</div>
@@ -215,9 +268,13 @@
 
 					<!-- Show on Event Page -->
 					<div class="mt-4 flex items-center justify-between">
-						<span class="text-sm font-medium text-gray-900">Show on the Event Page</span>
+						<span id="add-admin-show-label" class="text-sm font-medium text-gray-900">Show on the Event Page</span>
 						<button
-							aria-label="Toggle event page visibility"
+							type="button"
+							role="switch"
+							aria-checked={showOnEventPage}
+							aria-labelledby="add-admin-show-label"
+							aria-describedby="add-admin-show-hint"
 							on:click={() => (showOnEventPage = !showOnEventPage)}
 							class="relative h-6 w-10 rounded-full transition-colors duration-300"
 							class:bg-gray-300={!showOnEventPage}
@@ -229,7 +286,7 @@
 							></span>
 						</button>
 					</div>
-					<p class="mt-1 text-xs text-gray-400">
+					<p id="add-admin-show-hint" class="mt-1 text-xs text-gray-400">
 						Display this co-organizer on the public event page so attendees can see who's running
 						the event.
 					</p>
@@ -243,18 +300,21 @@
 							type="text"
 							bind:value={adminName}
 							placeholder="Full name (optional)"
+							aria-label="Full name (optional)"
+							aria-describedby="add-admin-name-hint"
 							maxlength="80"
 							class="flex-1 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm focus:border-gray-400 focus:outline-none"
 						/>
 					</div>
-					<p class="mt-1 text-xs text-gray-400">
+					<p id="add-admin-name-hint" class="mt-1 text-xs text-gray-400">
 						This will be displayed until they update their name on their own profile.
 					</p>
 
 					<!-- Personal Message -->
 					<div class="mt-4">
-						<label class="mb-1 text-xs text-gray-500">Personal message (optional)</label>
+						<label for="add-admin-message" class="mb-1 text-xs text-gray-500">Personal message (optional)</label>
 						<textarea
+							id="add-admin-message"
 							bind:value={personalMessage}
 							maxlength="500"
 							rows="3"
@@ -270,6 +330,8 @@
 						{#each EVENT_ADMIN_ROLES as role}
 							{@const allowed = isRoleAllowed(role)}
 							<button
+								type="button"
+								aria-pressed={selectedRole === role.value}
 								on:click={() => selectRole(role)}
 								class="flex w-full items-center justify-between rounded-lg border p-3 text-left transition {selectedRole === role.value ? 'border-gray-800' : 'border-gray-200'} {!allowed ? 'opacity-60' : ''}"
 							>
@@ -298,6 +360,7 @@
 
 					<!-- Send Invite -->
 					<button
+						type="button"
 						on:click={handleSendInvite}
 						disabled={saving}
 						class="mt-5 w-full rounded-lg bg-gray-900 py-3 text-center font-medium text-white disabled:opacity-50"

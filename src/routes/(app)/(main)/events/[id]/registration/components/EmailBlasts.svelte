@@ -5,6 +5,9 @@
 		type EventEmailSettings,
 		type FeedbackSummary
 	} from '$lib/services/eventEmailSettings.services';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import SendPostModal from '../../components/SendPostModal.svelte';
@@ -22,6 +25,9 @@
 	 * the widget shows "—" instead of a guessed FREE allowance while loading.
 	 */
 	let quota: EmailQuota | null = null;
+	/** Load failures are kept apart so neither reads as "no blasts" / "checking…" forever. */
+	let blastsError = '';
+	let quotaError = false;
 	let actionLoading = '';
 
 	$: eventTitle = eventData?.title ?? 'Untitled Event';
@@ -43,29 +49,48 @@
 
 	async function loadData() {
 		blastsLoading = true;
-		try {
-			const [blastData, quotaData] = await Promise.all([
-				getEventBlasts(eventId, { limit: '50' }),
-				getBlastQuota(eventId),
-			]);
-			blasts = blastData.blasts || [];
+		blastsError = '';
+		quotaError = false;
+		// Settled separately: a quota hiccup should not hide the blast history,
+		// and a failed history must not render as the "Send Marketings" empty state.
+		const [blastResult, quotaResult] = await Promise.allSettled([
+			getEventBlasts(eventId, { limit: '50' }),
+			getBlastQuota(eventId),
+		]);
+		if (blastResult.status === 'fulfilled') {
+			blasts = blastResult.value.blasts || [];
+		} else {
+			reportNonFatal('email-blasts:list', blastResult.reason, { eventId });
+			blastsError = blastResult.reason?.message || 'Could not load your blasts.';
+		}
+		if (quotaResult.status === 'fulfilled') {
 			// An unresolved plan is "unknown", not a guessed FREE allowance.
-			quota = quotaData.resolved ? quotaData : null;
-		} catch { blasts = []; }
-		finally { blastsLoading = false; }
+			quota = quotaResult.value.resolved ? quotaResult.value : null;
+		} else {
+			reportNonFatal('email-blasts:quota', quotaResult.reason, { eventId });
+			quota = null;
+			quotaError = true;
+		}
+		blastsLoading = false;
 	}
 
 	async function handleCancel(blastId: string) {
 		actionLoading = blastId;
 		try { await cancelEventBlast(eventId, blastId); loadData(); }
-		catch (e) { console.error(e); }
+		catch (e: any) {
+			console.error(e);
+			toast.error(e?.message || 'Could not cancel that blast.');
+		}
 		finally { actionLoading = ''; }
 	}
 
 	async function handleSendNow(blastId: string) {
 		actionLoading = blastId;
 		try { await sendBlastNow(eventId, blastId); loadData(); }
-		catch (e) { console.error(e); }
+		catch (e: any) {
+			console.error(e);
+			toast.error(e?.message || 'Could not send that blast.');
+		}
 		finally { actionLoading = ''; }
 	}
 
@@ -104,9 +129,11 @@
 		try {
 			await updateEvent(eventId, { notifyOrganizerOnRegistration: next } as any);
 			if (eventData) eventData.notifyOrganizerOnRegistration = next;
-		} catch {
-			// Put the switch back where it was rather than lie about the state.
+		} catch (e: any) {
+			// Put the switch back where it was rather than lie about the state,
+			// and say why it moved back.
 			notifyOnRegistration = !next;
+			toast.error(e?.message || 'Could not update the registration notification.');
 		} finally {
 			notifySaving = false;
 		}
@@ -118,14 +145,24 @@
 	let showFeedbackModal = false;
 	let emailSettings: EventEmailSettings | null = null;
 	let feedbackSummary: FeedbackSummary | null = null;
+	let emailSettingsError = false;
+	let emailSettingsLoading = false;
 
 	async function loadEmailSettings() {
+		emailSettingsLoading = true;
 		try {
 			const data = await getEventEmailSettings(eventId);
 			emailSettings = data.settings;
 			feedbackSummary = data.feedbackSummary;
-		} catch {
-			/* The summary lines fall back to generic copy — never block the tab. */
+			emailSettingsError = false;
+		} catch (e) {
+			// Never block the tab, but don't let the generic copy pass for the
+			// real state either: "Schedule" on a feedback email that already
+			// went out would be wrong. Both panels load their own settings.
+			reportNonFatal('email-blasts:email-settings', e, { eventId });
+			emailSettingsError = true;
+		} finally {
+			emailSettingsLoading = false;
 		}
 	}
 
@@ -158,12 +195,14 @@
 		? 'View'
 		: emailSettings?.feedback?.enabled
 			? 'Edit'
-			: 'Schedule';
+			: emailSettingsError
+				? 'Open'
+				: 'Schedule';
 </script>
 
 <div class="max-w-4xl">
 	<!-- Send Marketing Input -->
-	<button on:click={() => (showSendPostModal = true)} class="mb-6 flex w-full items-center gap-3 rounded-xl bg-[#FDFDFD] px-4 py-3.5 shadow-sm transition hover:bg-[#F9F9F9]">
+	<button type="button" aria-haspopup="dialog" on:click={() => (showSendPostModal = true)} class="mb-6 flex w-full items-center gap-3 rounded-xl bg-[#FDFDFD] px-4 py-3.5 shadow-sm transition hover:bg-[#F9F9F9]">
 		<div class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-[#DB3EC6] to-[#513BE2]">
 			<Icon icon="mdi:send-variant" class="h-4 w-4 text-white" />
 		</div>
@@ -201,8 +240,10 @@
 		{/if}
 		<div class="mt-1.5 flex items-center justify-between text-xs text-[#A5A6A6]">
 			<span>
-				{#if !quota}
-					Checking your allowance…
+				{#if quotaError}
+					<InlineRetry compact message="Allowance unavailable" retrying={blastsLoading} onRetry={loadData} />
+				{:else if !quota}
+					{blastsLoading ? 'Checking your allowance…' : "Your allowance isn't available right now."}
 				{:else if isUnlimited}
 					Unlimited emails on your plan
 				{:else}
@@ -213,6 +254,16 @@
 		</div>
 	</div>
 
+	{#if blastsError && !blastsLoading}
+		<!-- Shown instead of the lists: stale rows (or the "Send Marketings"
+		     empty state) would misreport what has been scheduled or sent. -->
+		<InlineRetry
+			class="mb-6"
+			message="Couldn't load your blasts"
+			detail={blastsError}
+			onRetry={loadData}
+		/>
+	{:else}
 	<!-- Scheduled Blasts -->
 	{#if scheduledBlasts.length > 0}
 		<div class="mb-6">
@@ -231,12 +282,12 @@
 							<p class="text-xs text-gray-400">{blast.recipientCount} recipients · Scheduled for {formatDate(blast.scheduledAt)}</p>
 						</div>
 						<div class="flex flex-shrink-0 items-center gap-2">
-							<button on:click={() => handleSendNow(blast._id)} disabled={actionLoading === blast._id}
-								class="rounded-lg bg-gray-800 px-3 py-1.5 text-[10px] font-medium text-white transition hover:bg-gray-700 disabled:opacity-50">
+							<button type="button" on:click={() => handleSendNow(blast._id)} disabled={actionLoading === blast._id}
+								class="relative rounded-lg bg-gray-800 px-3 py-1.5 text-[10px] font-medium text-white transition hover:bg-gray-700 disabled:opacity-50 after:absolute after:inset-x-0 after:-inset-y-2">
 								{actionLoading === blast._id ? '...' : 'Send Now'}
 							</button>
-							<button on:click={() => handleCancel(blast._id)} disabled={actionLoading === blast._id}
-								class="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-[10px] font-medium text-gray-600 transition hover:bg-gray-50 disabled:opacity-50">
+							<button type="button" on:click={() => handleCancel(blast._id)} disabled={actionLoading === blast._id}
+								class="relative rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-[10px] font-medium text-gray-600 transition hover:bg-gray-50 disabled:opacity-50 after:absolute after:inset-x-0 after:-inset-y-2">
 								Cancel
 							</button>
 						</div>
@@ -299,6 +350,7 @@
 			</div>
 		</div>
 	{/if}
+	{/if}
 
 	<!-- Loading -->
 	{#if blastsLoading}
@@ -328,19 +380,19 @@
 					<p class="text-sm font-medium text-gray-800">Attendee Registration Notification</p>
 					<p class="text-xs text-[#B9BABA]">Email sent to you when an attendee registers.</p>
 				</div>
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<!-- svelte-ignore a11y_click_events_have_key_events -->
-				<div
+				<button
+					type="button"
 					role="switch"
 					aria-checked={notifyOnRegistration}
 					aria-label="Attendee registration notification"
+					aria-busy={notifySaving}
 					on:click={toggleRegistrationNotice}
-					class="relative h-6 w-10 flex-shrink-0 cursor-pointer rounded-full transition-colors duration-300 {notifySaving ? 'opacity-60' : ''}"
+					class="relative h-6 w-10 flex-shrink-0 cursor-pointer rounded-full transition-colors duration-300 after:absolute after:-inset-2.5 {notifySaving ? 'opacity-60' : ''}"
 					class:bg-gray-300={!notifyOnRegistration}
 					class:bg-[#131517]={notifyOnRegistration}
 				>
 					<span class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform duration-300" class:translate-x-4={notifyOnRegistration}></span>
-				</div>
+				</button>
 			</div>
 
 			<!-- Event emails: countdown reminders + post-event thank-you -->
@@ -350,11 +402,22 @@
 				</div>
 				<div class="min-w-0 flex-1">
 					<p class="text-sm font-medium text-gray-800">Event Emails</p>
-					<p class="truncate text-xs text-[#B9BABA]">{reminderSummary}</p>
+					{#if emailSettingsError}
+						<InlineRetry
+							compact
+							message="Current status unavailable"
+							retrying={emailSettingsLoading}
+							onRetry={loadEmailSettings}
+						/>
+					{:else}
+						<p class="truncate text-xs text-[#B9BABA]">{reminderSummary}</p>
+					{/if}
 				</div>
 				<button
+					type="button"
+					aria-haspopup="dialog"
 					on:click={() => (showEventEmailsModal = true)}
-					class="flex-shrink-0 rounded-lg bg-[#F0EFF1] px-3 py-1.5 text-xs font-medium text-[#616265] transition hover:bg-[#E4E3E6]"
+					class="relative flex-shrink-0 rounded-lg bg-[#F0EFF1] px-3 py-1.5 text-xs font-medium text-[#616265] transition hover:bg-[#E4E3E6] after:absolute after:inset-x-0 after:-inset-y-2"
 				>
 					Manage
 				</button>
@@ -367,11 +430,22 @@
 				</div>
 				<div class="min-w-0 flex-1">
 					<p class="text-sm font-medium text-gray-800">Post-Event Feedback</p>
-					<p class="truncate text-xs text-[#B9BABA]">{feedbackStatus}</p>
+					{#if emailSettingsError}
+						<InlineRetry
+							compact
+							message="Current status unavailable"
+							retrying={emailSettingsLoading}
+							onRetry={loadEmailSettings}
+						/>
+					{:else}
+						<p class="truncate text-xs text-[#B9BABA]">{feedbackStatus}</p>
+					{/if}
 				</div>
 				<button
+					type="button"
+					aria-haspopup="dialog"
 					on:click={() => (showFeedbackModal = true)}
-					class="flex-shrink-0 rounded-lg bg-[#F0EFF1] px-3 py-1.5 text-xs font-medium text-[#616265] transition hover:bg-[#E4E3E6]"
+					class="relative flex-shrink-0 rounded-lg bg-[#F0EFF1] px-3 py-1.5 text-xs font-medium text-[#616265] transition hover:bg-[#E4E3E6] after:absolute after:inset-x-0 after:-inset-y-2"
 				>
 					{feedbackActionLabel}
 				</button>
@@ -387,7 +461,10 @@
 	{eventId}
 	{eventTitle}
 	eventStart={eventData?.startDateTime ?? null}
-	on:saved={(e) => (emailSettings = e.detail)}
+	on:saved={(e) => {
+		emailSettings = e.detail;
+		emailSettingsError = false;
+	}}
 />
 
 <PostEventFeedbackModal

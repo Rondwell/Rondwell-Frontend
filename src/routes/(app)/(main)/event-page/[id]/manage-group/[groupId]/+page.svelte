@@ -39,6 +39,7 @@
 		type GroupConsoleSeat
 	} from '$lib/services/groupConsole.services';
 	import { toast } from '$lib/stores/toast.store';
+	import { modal } from '$lib/actions/modal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
@@ -64,6 +65,8 @@
 	let otpRequesting = false;
 	let reassignSubmitting = false;
 	let reassignError = '';
+	/** A code request or the reassignment itself is in flight; the dialog stays open. */
+	$: reassignBusy = reassignSubmitting || otpRequesting;
 
 	// Revoke flow
 	let showRevoke = false;
@@ -148,6 +151,11 @@
 
 	function closeReassign() {
 		reassignSeat = null;
+	}
+
+	/** User dismissal (Escape, backdrop, Cancel): ignored while a request is in flight. */
+	function dismissReassign() {
+		if (!reassignBusy) closeReassign();
 	}
 
 	/**
@@ -298,6 +306,7 @@
 				</p>
 			{:else}
 				<button
+					type="button"
 					on:click={handleRecovery}
 					disabled={recoveryBusy}
 					class="mt-4 rounded-md bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50"
@@ -432,6 +441,7 @@
 							<div class="flex shrink-0 flex-wrap gap-2">
 								{#if seat.canResend}
 									<button
+										type="button"
 										on:click={() => handleResend(seat)}
 										disabled={busyEmail === seat.email}
 										class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
@@ -446,6 +456,7 @@
 
 								{#if seat.canReassign}
 									<button
+										type="button"
 										on:click={() => openReassign(seat)}
 										class="rounded-md bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800"
 									>
@@ -481,6 +492,7 @@
 				</p>
 				{#if !showRevoke}
 					<button
+						type="button"
 						on:click={() => {
 							showRevoke = true;
 							revokeError = '';
@@ -498,6 +510,7 @@
 								We'll email a 6-digit code to confirm it's you, then kill every existing link.
 							</p>
 							<button
+								type="button"
 								on:click={handleRequestRevokeOtp}
 								disabled={revokeBusy}
 								class="mt-2 rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
@@ -512,10 +525,12 @@
 								maxlength="6"
 								bind:value={revokeOtp}
 								placeholder="000000"
+								aria-label="6-digit verification code"
 								class="mt-2 w-32 rounded-md border border-red-200 px-3 py-2 font-mono text-sm tracking-widest focus:ring-1 focus:ring-red-300 focus:outline-none"
 							/>
 							<div class="mt-2 flex gap-2">
 								<button
+									type="button"
 									on:click={handleRevoke}
 									disabled={revokeBusy || revokeOtp.trim().length < 6}
 									class="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
@@ -523,6 +538,7 @@
 									{revokeBusy ? 'Revoking…' : 'Confirm revoke'}
 								</button>
 								<button
+									type="button"
 									on:click={() => (showRevoke = false)}
 									class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
 								>
@@ -543,20 +559,23 @@
 <!-- Reassign modal -->
 {#if reassignSeat}
 	<div
-		on:click={() => !reassignSubmitting && closeReassign()}
-		on:keydown={(e) => e.key === 'Escape' && !reassignSubmitting && closeReassign()}
+		use:modal={{ onClose: dismissReassign, closeOnEscape: !reassignBusy, disabled: reassignBusy }}
 		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
 		role="dialog"
 		aria-modal="true"
-		tabindex="-1"
+		aria-labelledby="manage-group-reassign-title"
 	>
-		<div
-			class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
-			role="document"
-			on:click|stopPropagation
-			on:keydown|stopPropagation
-		>
-			<h3 class="text-lg font-semibold text-gray-900">Give this seat to someone else</h3>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={reassignBusy}
+			on:click={dismissReassign}
+		></button>
+		<div class="relative z-10 w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+			<h3 id="manage-group-reassign-title" class="text-lg font-semibold text-gray-900">Give this seat to someone else</h3>
 			<p class="mt-1 text-sm text-gray-500">
 				Moving <span class="font-medium text-gray-800">{seatName(reassignSeat)}</span>'s seat. They'll
 				lose access and the new person will get their own invite. No new charge.
@@ -604,12 +623,15 @@
 
 				<div class="mt-5 flex justify-end gap-2">
 					<button
-						on:click={closeReassign}
-						class="rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+						type="button"
+						on:click={dismissReassign}
+						disabled={reassignBusy}
+						class="rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
 					>
 						Cancel
 					</button>
 					<button
+						type="button"
 						on:click={handleRequestOtp}
 						disabled={otpRequesting || !newEmail.trim()}
 						class="rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
@@ -629,6 +651,7 @@
 					maxlength="6"
 					bind:value={otp}
 					placeholder="000000"
+					aria-label="6-digit verification code"
 					class="mt-3 w-36 rounded-lg border border-gray-200 px-3 py-2 text-center font-mono text-lg tracking-[0.4em] focus:ring-1 focus:ring-pink-300 focus:outline-none"
 				/>
 
@@ -638,6 +661,7 @@
 
 				<div class="mt-5 flex justify-end gap-2">
 					<button
+						type="button"
 						on:click={() => (otpSentTo = '')}
 						disabled={reassignSubmitting}
 						class="rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
@@ -645,6 +669,7 @@
 						Back
 					</button>
 					<button
+						type="button"
 						on:click={handleReassign}
 						disabled={reassignSubmitting || otp.trim().length < 6}
 						class="rounded-lg bg-pink-600 px-4 py-2 text-sm font-medium text-white hover:bg-pink-700 disabled:opacity-50"

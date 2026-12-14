@@ -2,6 +2,7 @@
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import Seo from '$lib/components/Seo.svelte';
 	import ThemeBackdrop from '$lib/components/ThemeBackdrop.svelte';
 	import {
@@ -30,6 +31,7 @@
 	import { DEFAULT_THEME, resolveTheme, type Color } from '$lib/utils/colors';
 	import { formatMoney } from '$lib/utils/money';
 	import { clearPaymentCallbackFromUrl, parsePaymentCallback } from '$lib/utils/paymentCallback';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onDestroy, onMount } from 'svelte';
 
@@ -53,6 +55,11 @@
 	let showPayModal = false;
 	let selectedTierForModal = '';
 	let loadedSlug = '';
+	// A failed request is shown as such, never as "no links" / "no plans yet".
+	let linksFailed = false;
+	let tiersFailed = false;
+	/** Checkout returned "success" but the membership wasn't live by the end of polling. */
+	let settlementPending = false;
 
 	$: slug = $page.params.slug ?? '';
 	$: initialRoomId = $page.url.searchParams.get('room') ?? undefined;
@@ -62,12 +69,24 @@
 	$: isPending = !isMember && memberStatus === 'PENDING';
 	$: activeTiers = tiers.filter((t) => t.isActive !== false);
 
-	function applyDetailSnapshot(res: Awaited<ReturnType<typeof getStandaloneCommunity>>) {
+	type CommunityDetail = Awaited<ReturnType<typeof getStandaloneCommunity>>;
+
+	function isActiveMembership(res: CommunityDetail): boolean {
+		return (
+			!res.requiresPayment &&
+			(res.viewerMembership?.status === 'ACTIVE' ||
+				res.community?.viewerMemberStatus === 'ACTIVE' ||
+				res.viewerRole !== 'NONE')
+		);
+	}
+
+	function applyDetailSnapshot(res: CommunityDetail) {
 		community = res.community;
 		viewerMembership = res.viewerMembership ?? res.community?.viewerMembership ?? null;
 		viewerRole = res.viewerRole;
 		viewerFollowing = res.viewerFollowing;
 		requiresPayment = res.requiresPayment;
+		if (isActiveMembership(res)) settlementPending = false;
 	}
 
 	function sleep(ms: number) {
@@ -78,19 +97,75 @@
 		const delays = [400, 600, 800, 1000, 1000, 1200, 1200, 1500];
 		for (const ms of delays) {
 			await sleep(ms);
-			const refreshed = await getStandaloneCommunity(slugOrId).catch(() => null);
+			// Best effort: a missed tick just waits for the next one.
+			const refreshed = await getStandaloneCommunity(slugOrId).catch((e) => {
+				reportNonFatal('community-storefront:settle-poll', e, { slug: slugOrId });
+				return null;
+			});
 			if (!refreshed) continue;
 			applyDetailSnapshot(refreshed);
-			if (
-				!refreshed.requiresPayment &&
-				(refreshed.viewerMembership?.status === 'ACTIVE' ||
-					refreshed.community?.viewerMemberStatus === 'ACTIVE' ||
-					refreshed.viewerRole !== 'NONE')
-			) {
+			if (isActiveMembership(refreshed)) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/** "Check again" on the still-confirming notice. */
+	async function recheckMembership() {
+		if (!slug) return;
+		try {
+			const res = await getStandaloneCommunity(slug);
+			applyDetailSnapshot(res);
+			if (isActiveMembership(res)) {
+				toast.success(`Membership unlocked! Welcome to ${res.community.name}.`);
+			} else {
+				toast.info('Still confirming your payment. Try again in a moment.');
+			}
+		} catch (e) {
+			reportNonFatal('community-storefront:settle-recheck', e, { slug });
+			toast.error("Couldn't check your membership right now. Try again in a moment.");
+		}
+	}
+
+	function loadLinks(communityId: string) {
+		return listCommunityLinks(communityId)
+			.then((items) => {
+				linkedItems = items;
+				linksFailed = false;
+			})
+			.catch((e) => {
+				reportNonFatal('community-storefront:links', e, { communityId });
+				linksFailed = true;
+			});
+	}
+
+	function loadTiers(communityId: string, silent: boolean) {
+		return listCommunityTiers(communityId)
+			.then((resTiers) => {
+				tiers = resTiers ?? [];
+				tiersFailed = false;
+			})
+			.catch((e) => {
+				reportNonFatal('community-storefront:tiers', e, { communityId });
+				// A silent refresh keeps the server-rendered plans; only an empty
+				// list turns into the error state.
+				if (!silent || tiers.length === 0) {
+					tiers = [];
+					tiersFailed = true;
+				}
+			})
+			.finally(() => {
+				tiersLoaded = true;
+			});
+	}
+
+	function retryLinks() {
+		if (community) return loadLinks(community._id);
+	}
+
+	function retryTiers() {
+		if (community) return loadTiers(community._id, false);
 	}
 
 	async function loadCommunity(silent = false) {
@@ -99,6 +174,7 @@
 			loading = false;
 			return;
 		}
+		let settling = false;
 		loadedSlug = slug;
 		if (!silent) {
 			loading = true;
@@ -111,18 +187,9 @@
 			themeColor = resolveTheme(res.community.themeColor);
 			applyThemeColor(themeColor);
 
-			listCommunityLinks(res.community._id).then((items) => (linkedItems = items)).catch(() => {});
+			void loadLinks(res.community._id);
 			if (res.community.visibility === 'PAID') {
-				listCommunityTiers(res.community._id)
-					.then((resTiers) => {
-						tiers = resTiers ?? [];
-					})
-					.catch(() => {
-						if (!silent) tiers = [];
-					})
-					.finally(() => {
-						tiersLoaded = true;
-					});
+				void loadTiers(res.community._id, silent);
 			} else {
 				tiersLoaded = true;
 			}
@@ -133,35 +200,42 @@
 				const cb = parsePaymentCallback(window.location.search);
 				if (cb.status === 'success') {
 					activatingMembership = true;
+					settling = true;
 					loading = false;
+					// Settlement is best effort from here: the payment webhook settles
+					// server-side regardless, so failures are logged and polling continues.
 					try {
 						const raw = sessionStorage.getItem(`community_pay_tx_${communityId}`);
 						if (raw) {
 							const parsed = JSON.parse(raw);
 							const ref = cb.reference || parsed.reference;
 							if (ref && parsed.verificationToken) {
-								await verifyAndSettleCommunityMembership(ref, parsed.verificationToken).catch(() => null);
+								await verifyAndSettleCommunityMembership(ref, parsed.verificationToken).catch((e) =>
+									reportNonFatal('community-storefront:verify-settle', e, { communityId })
+								);
 							}
 							sessionStorage.removeItem(`community_pay_tx_${communityId}`);
 						}
-					} catch {
-						/* callback settlement fallback handled server-side */
+					} catch (e) {
+						reportNonFatal('community-storefront:settle-callback', e, { communityId });
 					}
 					clearPaymentCallbackFromUrl();
-					const immediate = await getStandaloneCommunity(slug).catch(() => null);
+					const immediate = await getStandaloneCommunity(slug).catch((e) => {
+						reportNonFatal('community-storefront:settle-refresh', e, { slug });
+						return null;
+					});
 					let settled = false;
 					if (immediate) {
 						applyDetailSnapshot(immediate);
-						settled =
-							!immediate.requiresPayment &&
-							(immediate.viewerMembership?.status === 'ACTIVE' ||
-								immediate.community?.viewerMemberStatus === 'ACTIVE' ||
-								immediate.viewerRole !== 'NONE');
+						settled = isActiveMembership(immediate);
 					}
 					if (!settled) {
 						settled = await pollSettledMembership(slug);
 					}
 					activatingMembership = false;
+					// Keeps a "still confirming" notice up instead of a bare plan list
+					// that invites paying twice.
+					settlementPending = !settled;
 					if (settled) {
 						toast.success(`Membership unlocked! Welcome to ${communityName}.`);
 					} else {
@@ -179,6 +253,8 @@
 			}
 		} finally {
 			loading = false;
+			// Never leave this call's "Confirming your membership" spinner up after an error.
+			if (settling) activatingMembership = false;
 		}
 	}
 
@@ -341,7 +417,7 @@
 			</div>
 		{:else}
 			<!-- Owner Banner if Paid Community has 0 published NGN tiers -->
-			{#if isStaff && community.visibility === 'PAID' && tiersLoaded && activeTiers.length === 0}
+			{#if isStaff && community.visibility === 'PAID' && tiersLoaded && !tiersFailed && activeTiers.length === 0}
 				<div class="mb-4 flex flex-col justify-between gap-3 rounded-2xl border border-amber-300/80 bg-amber-50/95 p-4 shadow-sm sm:flex-row sm:items-center">
 					<div class="flex min-w-0 items-start gap-3">
 						<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400/25 text-amber-800">
@@ -507,7 +583,14 @@
 			</div>
 
 			<!-- Linked Events & Collections -->
-			{#if linkedItems.length > 0}
+			{#if linksFailed && linkedItems.length === 0}
+				<div class="mt-5 rounded-2xl border border-black/8 bg-white/95 p-4 shadow-xs backdrop-blur-md sm:mt-6 sm:rounded-3xl sm:p-5">
+					<h2 class="mb-3 text-sm font-bold text-[#17161E]">
+						Events &amp; Collections by {community.name}
+					</h2>
+					<InlineRetry message="Linked events and collections couldn't be loaded." onRetry={retryLinks} />
+				</div>
+			{:else if linkedItems.length > 0}
 				<div class="mt-5 rounded-2xl border border-black/8 bg-white/95 p-4 shadow-xs backdrop-blur-md sm:mt-6 sm:rounded-3xl sm:p-5">
 					<h2 class="mb-3 text-sm font-bold text-[#17161E]">
 						Events &amp; Collections by {community.name}
@@ -552,6 +635,14 @@
 					</div>
 				{:else if requiresPayment && !isStaff}
 					<div class="space-y-5">
+						{#if settlementPending}
+							<InlineRetry
+								message="Payment received — confirming your membership."
+								detail="Spaces unlock as soon as the payment is confirmed."
+								retryLabel="Check again"
+								onRetry={recheckMembership}
+							/>
+						{/if}
 						<div class="rounded-2xl border border-black/8 bg-white/95 p-5 shadow-sm backdrop-blur-md sm:rounded-3xl sm:p-7">
 							<div class="flex flex-col justify-between gap-3 border-b border-black/6 pb-4 sm:flex-row sm:items-center">
 								<div>
@@ -578,6 +669,12 @@
 										<div class="h-44 animate-pulse rounded-2xl bg-[#F4F5F6]"></div>
 									{/each}
 								</div>
+							{:else if tiersFailed}
+								<InlineRetry
+									class="mt-5"
+									message="Membership plans couldn't be loaded."
+									onRetry={retryTiers}
+								/>
 							{:else if activeTiers.length > 0}
 								<div class="mt-5 grid grid-cols-1 gap-4 {activeTiers.length === 1 ? 'max-w-lg' : activeTiers.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3'}">
 									{#each activeTiers as tier, idx (tier._id)}

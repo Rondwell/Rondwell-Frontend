@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import { createEventDispatcher } from 'svelte';
 
 	export let open = false;
@@ -12,6 +13,37 @@
 
 	let search = '';
 	let searchInput: HTMLInputElement;
+
+	// Below `sm` the picker is a bottom sheet over a dimmed page, so it gets the
+	// full modal treatment. From `sm` up it is a popover anchored to its field:
+	// Escape still closes it, but scroll and focus stay free so a click
+	// elsewhere in the form lands where the organizer clicked.
+	let isSheet = false;
+	let opener: HTMLElement | null = null;
+	let wasOpen = false;
+
+	$: syncOpenState(open);
+
+	function syncOpenState(isOpen: boolean) {
+		if (isOpen === wasOpen) return;
+		wasOpen = isOpen;
+		if (!isOpen || typeof window === 'undefined') return;
+		isSheet = window.matchMedia('(max-width: 639px)').matches;
+		opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+	}
+
+	function close() {
+		open = false;
+	}
+
+	/** Escape. The sheet's modal action restores focus itself; the popover hands it back here. */
+	function dismiss() {
+		const target = opener;
+		close();
+		if (!isSheet && target?.isConnected) {
+			requestAnimationFrame(() => target.focus({ preventScroll: true }));
+		}
+	}
 
 	interface TzEntry {
 		iana: string;
@@ -122,14 +154,21 @@
 
 {#if open}
 	<!-- Mobile backdrop -->
-	<div
-		class="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] sm:hidden"
-		role="presentation"
-		on:click={() => (open = false)}
-	></div>
+	<button
+		type="button"
+		data-modal-backdrop
+		tabindex="-1"
+		aria-label="Close timezone selector"
+		class="fixed inset-0 z-40 cursor-default bg-black/35 backdrop-blur-[1px] sm:hidden"
+		on:click={close}
+	></button>
 
 	<div
 		id="timezone"
+		use:modal={{ onClose: dismiss, lockScroll: isSheet, trapFocus: isSheet, restoreFocus: isSheet }}
+		role="dialog"
+		aria-modal={isSheet ? 'true' : 'false'}
+		aria-label="Select timezone"
 		class="fixed inset-x-3 bottom-4 z-50 mx-auto max-w-[400px] sm:absolute sm:inset-x-auto sm:bottom-auto sm:top-full sm:z-40 sm:mt-2 sm:w-[340px] {align === 'left' ? 'sm:left-0 sm:right-auto' : 'sm:left-auto sm:right-0'}"
 	>
 		<div class="relative overflow-hidden rounded-2xl border border-gray-200/80 bg-[#FFFCFC] shadow-2xl">
@@ -140,7 +179,7 @@
 					type="button"
 					aria-label="Close timezone selector"
 					class="flex h-7 w-7 items-center justify-center rounded-full bg-gray-100 text-xs font-semibold text-gray-600"
-					on:click={() => (open = false)}
+					on:click={close}
 				>
 					✕
 				</button>
@@ -153,6 +192,7 @@
 					bind:value={search}
 					type="text"
 					placeholder="Search city, country or GMT offset…"
+					aria-label="Search timezones"
 					class="w-full bg-transparent text-sm text-gray-800 placeholder-gray-400 focus:outline-none"
 				/>
 			</div>

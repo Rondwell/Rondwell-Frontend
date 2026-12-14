@@ -33,6 +33,7 @@
 		type CalendarLinks
 	} from '$lib/services/calendar.services';
 	import { toast } from '$lib/stores/toast.store';
+	import { modal } from '$lib/actions/modal';
 	import { listNav, portal } from '$lib/utils/portal';
 
 	export let eventId: string;
@@ -60,6 +61,8 @@
 	let links: CalendarLinks | null = null;
 	let triggerEl: HTMLButtonElement | null = null;
 	let menuEl: HTMLDivElement | null = null;
+	/** Portaled host for the menu (and, as a sheet, its backdrop). */
+	let hostEl: HTMLDivElement | null = null;
 	let isSheet = false;
 	let positionStyle = '';
 	let resizeObserver: ResizeObserver | null = null;
@@ -113,6 +116,9 @@
 	}
 
 	async function toggle() {
+		// Decide sheet vs anchored menu before mounting, so the host opens with
+		// the right modal behaviour instead of switching a frame later.
+		if (!open && browser) isSheet = window.innerWidth < 640;
 		open = !open;
 		if (open) await ensureLinks();
 	}
@@ -207,7 +213,10 @@
 	function onDocumentPointerDown(event: PointerEvent) {
 		if (!open) return;
 		const target = event.target as Node | null;
-		if (!target || menuEl?.contains(target) || triggerEl?.contains(target)) return;
+		// The sheet backdrop closes on its own click. Closing here, on
+		// pointerdown, removed it before the click landed, so the tap fell
+		// through to whatever was underneath.
+		if (!target || hostEl?.contains(target) || triggerEl?.contains(target)) return;
 		open = false;
 	}
 
@@ -288,24 +297,43 @@
 	</button>
 
 	{#if open}
-		{#if isSheet}
-			<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-			<div
-				use:portal
-				class="fixed inset-0 z-[999] bg-black/35 backdrop-blur-[2px]"
-				on:click={close}
-				aria-hidden="true"
-			></div>
-		{/if}
 		<!--
 			Portaled to <body> so parent overflow-hidden cards, registration modals,
 			and narrow mobile columns never clip the menu. On viewports < 640px it
 			becomes a safe-area-aware bottom sheet; on larger screens it anchors to
 			the trigger and clamps cleanly inside the viewport.
+
+			`use:modal` puts the open menu on top of the modal stack, so a host
+			dialog (the registration modal) stops pulling focus back out of this
+			portaled menu. As a sheet it is also a real modal: the page behind is
+			scroll-locked and Tab stays inside. Escape is handled by `onKeydown`.
 		-->
 		<div
-			bind:this={menuEl}
+			bind:this={hostEl}
 			use:portal
+			use:modal={{
+				lockScroll: isSheet,
+				trapFocus: isSheet,
+				closeOnEscape: false,
+				restoreFocus: false
+			}}
+			class={isSheet ? 'fixed inset-0 z-[1000]' : 'contents'}
+			role={isSheet ? 'dialog' : 'presentation'}
+			aria-modal={isSheet ? 'true' : 'false'}
+			aria-label={isSheet ? 'Add to calendar' : undefined}
+		>
+		{#if isSheet}
+			<button
+				type="button"
+				data-modal-backdrop
+				tabindex="-1"
+				aria-label="Close calendar menu"
+				class="fixed inset-0 cursor-default bg-black/35 backdrop-blur-[2px]"
+				on:click={close}
+			></button>
+		{/if}
+		<div
+			bind:this={menuEl}
 			use:listNav
 			role="menu"
 			aria-label="Choose a calendar"
@@ -419,8 +447,40 @@
 							</button>
 						</div>
 					{/if}
+
+					{#if !links}
+						<!-- The link request failed (the service returns null), which is why
+						     the hosted calendars above are greyed out. Say so, and retry. -->
+						<div class="border-t" style="border-color:{themeColor.toggle};">
+							<button
+								type="button"
+								role="menuitem"
+								data-option
+								on:click={ensureLinks}
+								class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors {isSheet
+									? 'min-h-[48px]'
+									: ''}"
+								style="color:{themeColor.text};"
+								on:mouseenter={(e) =>
+									(e.currentTarget.style.backgroundColor = themeColor.smallCover)}
+								on:mouseleave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+								on:focus={(e) =>
+									(e.currentTarget.style.backgroundColor = themeColor.smallCover)}
+								on:blur={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+							>
+								<Icon icon="mdi:refresh" class="shrink-0 text-[18px]" />
+								<span class="flex-1 leading-tight">
+									Try loading the other calendars again
+									<span class="block text-[11px]" style="color:{themeColor.lightText};">
+										Google, Outlook and Yahoo links didn’t load
+									</span>
+								</span>
+							</button>
+						</div>
+					{/if}
 				{/if}
 			</div>
+		</div>
 		</div>
 	{/if}
 </div>

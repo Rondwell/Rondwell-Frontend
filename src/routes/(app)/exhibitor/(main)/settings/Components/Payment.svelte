@@ -1,116 +1,140 @@
 <script lang="ts">
-	let paymentMethod = 'Paystack';
-  let currency = 'USD';
-  let companyDescription = '';
+	/**
+	 * Exhibitor → Settings → Payment & Price.
+	 *
+	 * Rewritten for audit items P0-3 / P1-9 / P2-14. The previous version was a
+	 * static mock: no service imports, no persistence, and zero click handlers on
+	 * "Link Bank Account" and "Save Changes". It also claimed funds were "stored
+	 * securely by PayPal & Flutterwave" and defaulted the currency to USD —
+	 * neither is true. Rondwell settles bank payouts in NGN through Paystack.
+	 *
+	 * Payout accounts come from the shared `PayoutAccountsCard` (also used by the
+	 * Speaker and Vendor screens); every action there is a real payment-service
+	 * call.
+	 *
+	 * There is NO exhibitor tax-ID endpoint (user-service exposes no tax route
+	 * under `/profile/...` at all), so the tax card is an honest unavailable
+	 * state instead of a form that silently drops what the user types. The
+	 * company description that used to live here is editable — and actually
+	 * persisted — on the Business Details tab.
+	 */
+	import PayoutAccountsCard from '$lib/components/settings/PayoutAccountsCard.svelte';
+	import Icon from '@iconify/svelte';
 </script>
 
-<div class="p-4">
-	<h1 class="text-lg font-bold text-gray-900">Payment & Financial Settings</h1>
-	<p class="text-sm text-gray-400">Configure how you'll receive payments and set your default currency</p>
-		<hr class="mt-4 w-[90%] border-gray-200" />
-		<div class="pt-4">
-			<h2 class="text-lg font-medium text-gray-900 mb-1">
-        Payment Methods
-      </h2>
-      <p class="text-sm text-gray-500 mb-6">
-        Your saved payment methods are encrypted and stored securely by PayPal & Flutterwave.
-      </p>
+<div class="space-y-6">
+	<!-- Intro -->
+	<div>
+		<h1 class="text-lg font-bold tracking-tight text-[#17161E] sm:text-xl">Payment & Payouts</h1>
+		<p class="mt-1 text-sm text-[#6B6878]">
+			Manage the bank accounts Rondwell settles to, and review how your exhibitor payments are handled.
+		</p>
+	</div>
 
-      <!-- Selects -->
-	      <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-	        <div>
-	          <label class="block text-sm font-medium text-gray-700 mb-1">
-	            Select Payment Method <img src="/info-itallic.svg" class="w-6 h-6 ml-1 inline"/>
-	          </label>
-		          <div class="relative">
-		            <select
-		              bind:value={paymentMethod}
-		              class="w-full appearance-none rounded-lg border border-gray-300 bg-white pl-4 pr-10 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
-		            >
-		              <option>Paystack</option>
-		              <option>Flutterwave</option>
-		              <option>PayPal</option>
-		            </select>
-		            <img
-		              src="/arrow-dropdown.svg"
-		              alt="Dropdown arrow"
-		              class="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2"
-		            />
-		          </div>
-	        </div>
+	<!-- ── Payout accounts ─────────────────────────────────────────────── -->
+	<PayoutAccountsCard
+		emptyDescription="Link a Nigerian bank account so you can withdraw your Rondwell wallet balance."
+	/>
 
-        <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1">
-            Select Preferred Currency <img src="/info-itallic.svg" class="w-6 h-6 ml-1 inline"/>
-          </label>
-          <div class="relative">
-            <select
-              bind:value={currency}
-              class="w-full appearance-none rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
-            >
-              <option value="USD">US Dollar ($)</option>
-              <option value="NGN">Nigerian Naira (₦)</option>
-              <option value="GBP">British Pound (£)</option>
-            </select>
-			 <img
-		              src="/arrow-dropdown.svg"
-		              alt="Dropdown arrow"
-		              class="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2"
-		            />
-          </div>
-        </div>
+	<!-- ── Settlement currency & gateway ───────────────────────────────── -->
+	<section
+		class="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6"
+	>
+		<div class="mb-4 flex items-start gap-3">
+			<div
+				class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-[#513BE2] sm:h-10 sm:w-10"
+			>
+				<Icon icon="mdi:cash-multiple" class="text-xl" />
+			</div>
+			<div class="min-w-0">
+				<h2 class="text-base font-bold tracking-tight text-[#17161E] sm:text-lg">Settlement & Currency</h2>
+				<p class="mt-0.5 text-xs text-[#6B6878] sm:text-sm">
+					How money moves between you, organizers and Rondwell.
+				</p>
+			</div>
 		</div>
-		<!-- Buttons -->
-      <div class="flex items-center gap-4 pb-2">
-        <button class="px-5 py-2.5 bg-gray-900 text-white text-sm font-medium rounded-lg hover:bg-gray-800 transition">
-          <img src="/plus.svg" class="w-4 h-4 mr-2 inline"/>Link Bank Account
-        </button>
-      </div>
-	  <hr class="my-6 w-[90%] border-gray-200" />
-		 <!-- Tax Information -->
-    <div class=" p-2">
-      <h2 class="text-lg font-medium text-gray-900 mb-1">
-        Tax Information
-      </h2>
-      <p class="text-sm text-gray-500 mb-6">
-        Enter your tax identification number if applicable
-      </p>
 
-      <!-- Company Description -->
-      <div class="mb-2">
-	        <label class="block text-sm font-medium text-gray-700 mb-1">
-	          Company Description <span class="text-blue-500">*</span> <span class="text-gray-400">(Optional)</span>
-	        </label>
-		        <div class="relative">
-			          <textarea
-			            bind:value={companyDescription}
-			            rows="1"
-			            maxlength="200"
-			            placeholder="Describe your company..."
-			            class="w-full resize-none rounded-lg border border-gray-300 pl-4 pr-28 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
-			          />
-			          <p class="pointer-events-none absolute right-10 top-1/2 -translate-y-1/2 text-xs text-gray-400">
-			            {companyDescription.length}/200
-			          </p>
-			          <img
-			            src="/Resize.svg"
-			            alt="Resize icon"
-			            class="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2"
-			          />
-		        </div>
+		<dl class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+			<div class="rounded-xl border border-gray-200/80 bg-[#FAFAFC] p-3.5">
+				<dt class="text-[11px] font-semibold tracking-wider text-[#6B6878] uppercase">
+					Settlement currency
+				</dt>
+				<dd class="mt-1.5 flex items-center gap-2 text-sm font-semibold text-[#17161E]">
+					<Icon icon="mdi:currency-ngn" class="text-lg text-[#513BE2]" />
+					Nigerian Naira (NGN)
+				</dd>
+				<p class="mt-1.5 text-[11px] leading-relaxed text-[#6B6878]">
+					Bank payouts settle in NGN only. Invoices issued to you in another currency are converted by the
+					gateway at checkout.
+				</p>
+			</div>
 
-	        <div class="mt-1">
-	          <p class="text-xs text-gray-400">
-	            <img src="/info-itallic.svg" class="w-6 h-6 mr-1 inline"/>Rondwell does not provide tax advice. Please consult with a tax professional.
-	          </p>
-	        </div>
-	      </div>
+			<div class="rounded-xl border border-gray-200/80 bg-[#FAFAFC] p-3.5">
+				<dt class="text-[11px] font-semibold tracking-wider text-[#6B6878] uppercase">Payment gateway</dt>
+				<dd class="mt-1.5 flex items-center gap-2 text-sm font-semibold text-[#17161E]">
+					<Icon icon="mdi:shield-check-outline" class="text-lg text-emerald-600" />
+					Paystack
+				</dd>
+				<p class="mt-1.5 text-[11px] leading-relaxed text-[#6B6878]">
+					Card details are entered on Paystack's hosted form and are never stored by Rondwell. Only your
+					bank account name and number are kept here.
+				</p>
+			</div>
+		</dl>
 
-      <!-- Save -->
-      <button class="mt-6 inline-flex items-center gap-2 px-6 py-3 bg-gray-900 text-white text-sm font-medium rounded-lg hover:bg-gray-800 transition">
-        <img src="/profile-gear.svg" class="pr-2"/>Save Changes
-      </button>
-	    </div>
-			
-</div>
+		<a
+			href="/exhibitor/collab?tab=payments"
+			class="mt-3 flex min-h-[44px] items-center justify-between gap-3 rounded-xl border border-gray-200/80 bg-white p-3.5 transition hover:border-[#513BE2]/30 hover:bg-[#513BE2]/[0.03]"
+		>
+			<span class="flex min-w-0 items-center gap-3">
+				<span
+					class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600"
+				>
+					<Icon icon="mdi:receipt-text-outline" class="text-lg" />
+				</span>
+				<span class="min-w-0">
+					<span class="block text-sm font-semibold text-[#17161E]">Booth invoices & payment history</span>
+					<span class="block truncate text-xs text-[#6B6878]">
+						Every invoice an organizer has issued you, and its payment status.
+					</span>
+				</span>
+			</span>
+			<Icon icon="mdi:chevron-right" class="shrink-0 text-xl text-gray-400" />
+		</a>
+	</section>
+
+	<!-- ── Tax information (honest unavailable state) ──────────────────── -->
+	<section
+		class="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6"
+	>
+		<div class="mb-4 flex items-start gap-3">
+			<div
+				class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 sm:h-10 sm:w-10"
+			>
+				<Icon icon="mdi:file-document-outline" class="text-xl" />
+			</div>
+			<div class="min-w-0">
+				<h2 class="text-base font-bold tracking-tight text-[#17161E] sm:text-lg">Tax Information</h2>
+				<p class="mt-0.5 text-xs text-[#6B6878] sm:text-sm">
+					Tax identification for your exhibitor business.
+				</p>
+			</div>
+		</div>
+
+		<div
+			class="flex flex-col items-center justify-center rounded-xl border border-dashed border-gray-200 bg-[#FAFAFC] px-4 py-8 text-center"
+		>
+			<Icon icon="mdi:clock-outline" class="mb-1.5 text-3xl text-gray-300" />
+			<p class="text-sm font-medium text-[#17161E]">TIN management isn't available for exhibitors yet</p>
+			<p class="mt-0.5 max-w-sm text-xs text-[#6B6878]">
+				Rondwell has no exhibitor tax-ID endpoint today, so there is nothing here that could be saved. VAT on
+				invoices you pay is applied by the organizer at checkout and itemised on your receipt.
+			</p>
+		</div>
+
+		<p class="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed text-[#6B6878]">
+			<Icon icon="mdi:information-outline" class="mt-px shrink-0 text-sm" />
+			<span>Rondwell does not provide tax advice. Please consult a tax professional.</span>
+		</p>
+	</section>
 </div>

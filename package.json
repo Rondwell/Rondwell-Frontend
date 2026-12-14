@@ -8,13 +8,14 @@
     "build": "vite build",
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
-    "check": "node scripts/check-csp.mjs && node scripts/check-og-image-hosts.mjs && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "check": "node scripts/check-csp.mjs && node scripts/check-og-image-hosts.mjs && node scripts/check-a11y-suppressions.mjs && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "format": "prettier --write .",
     "lint": "prettier --check . && eslint .",
     "check:csp": "node scripts/check-csp.mjs",
+		"check:a11y": "node scripts/check-a11y-suppressions.mjs",
     "check:og-images": "node scripts/check-og-image-hosts.mjs",
-    "prebuild": "node scripts/check-csp.mjs && node scripts/check-og-image-hosts.mjs",
+    "prebuild": "node scripts/check-csp.mjs && node scripts/check-og-image-hosts.mjs && node scripts/check-a11y-suppressions.mjs",
     "verify:seat-overrides": "npx tsx ../scripts/verify-seat-overrides.ts"
   },
   "devDependencies": {

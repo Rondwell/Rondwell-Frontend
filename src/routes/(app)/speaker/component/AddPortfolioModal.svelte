@@ -1,10 +1,13 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import {
 		createSpeakerPortfolio,
 		deleteSpeakerPortfolioMedia,
 		updateSpeakerPortfolio,
 		uploadSpeakerPortfolioMedia
 	} from '$lib/services/speaker.services';
+	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onDestroy } from 'svelte';
 
@@ -58,15 +61,29 @@
 	let removedMediaUrls: string[] = [];
 	let isDragging = false;
 	let fileInput: HTMLInputElement;
+	// Mirrors the products-service upload middleware behind `/portfolio/upload`:
+	// 5 MB per file, JPEG/PNG/WEBP/PDF/MP4 only. Drag & drop bypasses the
+	// picker's `accept`, so the type is checked here too.
 	const MAX_FILE_SIZE = 5 * 1024 * 1024;
+	const ACCEPTED_MEDIA_MIME = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'video/mp4'];
+	const ACCEPTED_MEDIA_ATTR = '.jpg,.jpeg,.png,.webp,.pdf,.mp4';
 
 	function browseFiles() { fileInput?.click(); }
 	function handleFiles(fl: FileList | null) {
 		if (!fl) return;
+		const problems: string[] = [];
 		for (const f of Array.from(fl)) {
-			if (f.size > MAX_FILE_SIZE) { error = `File "${f.name}" exceeds 5MB limit.`; continue; }
+			if (!ACCEPTED_MEDIA_MIME.includes(f.type)) { problems.push(`"${f.name}" isn't a JPEG, PNG, WEBP, PDF or MP4 file.`); continue; }
+			if (f.size > MAX_FILE_SIZE) { problems.push(`"${f.name}" exceeds the 5 MB limit.`); continue; }
 			files = [...files, { file: f, preview: URL.createObjectURL(f) }];
 		}
+		if (problems.length > 0) error = problems.join(' ');
+	}
+	function handleFileInput(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		handleFiles(input.files);
+		// Reset so picking the same file again still fires `change`.
+		input.value = '';
 	}
 	function removeFile(i: number) {
 		URL.revokeObjectURL(files[i].preview);
@@ -81,6 +98,8 @@
 
 	function toggle(s: Section) { openSection = openSection === s ? null : s; }
 	function closeModal() { show = false; editPortfolio = null; resetForm(); }
+	// User-initiated close (Escape, backdrop, X, Cancel) waits for an in-flight save.
+	function requestClose() { if (!submitting) closeModal(); }
 
 	function resetForm() {
 		title = ''; description = ''; category = 'General'; originalEventName = '';
@@ -146,26 +165,22 @@
 		if (!description.trim() || description.trim().length < 10) { error = 'Description must be at least 10 characters.'; openSection = 'details'; return; }
 		submitting = true;
 		try {
-			// 1. Upload new media files
+			// 1. Upload new media files. A failed file doesn't block the save, but
+			// the speaker is told which ones are missing.
 			const newMedia: { url: string; type: 'IMAGE' | 'VIDEO' | 'DOCUMENT' }[] = [];
+			const failedUploads: string[] = [];
 			for (const f of files) {
 				try {
 					const url = await uploadSpeakerPortfolioMedia(f.file);
 					const fileType = f.file.type.startsWith('video') ? 'VIDEO' : f.file.type === 'application/pdf' ? 'DOCUMENT' : 'IMAGE';
 					newMedia.push({ url, type: fileType });
 				} catch (uploadErr: any) {
-					console.error('Upload failed for', f.file.name, uploadErr);
+					reportNonFatal('speaker-portfolio:media-upload', uploadErr, { file: f.file.name });
+					failedUploads.push(f.file.name);
 				}
 			}
 
-			// 2. Delete removed media from S3
-			if (isEditMode) {
-				for (const url of removedMediaUrls) {
-					try { await deleteSpeakerPortfolioMedia(url); } catch (e) { console.error('Failed to delete media:', e); }
-				}
-			}
-
-			// 3. Combine media
+			// 2. Combine media
 			const allMedia = [...existingMedia, ...newMedia];
 
 			// 4. Build payload
@@ -189,13 +204,32 @@
 			if (feeCurrency) payload.feeCurrency = feeCurrency;
 			if (feeNotes.trim()) payload.feeNotes = feeNotes.trim();
 
-			if (isEditMode) {
+			const wasEdit = isEditMode;
+			if (wasEdit) {
 				await updateSpeakerPortfolio(editPortfolio._id, payload);
 			} else {
 				await createSpeakerPortfolio(payload);
 			}
+
+			// 3. Only after the entry no longer references them, delete removed
+			// media from storage (it used to run before the save, so a failed save
+			// left the entry pointing at deleted files). Best-effort: an orphaned
+			// object is invisible to the speaker.
+			if (wasEdit) {
+				for (const url of removedMediaUrls) {
+					try { await deleteSpeakerPortfolioMedia(url); } catch (e) { reportNonFatal('speaker-portfolio:media-delete', e, { url }); }
+				}
+			}
+
 			closeModal();
 			onSuccess();
+			if (failedUploads.length > 0) {
+				toast.warning(
+					failedUploads.length === 1
+						? `Saved, but "${failedUploads[0]}" couldn't be uploaded. Edit the entry to add it again.`
+						: `Saved, but ${failedUploads.length} files couldn't be uploaded. Edit the entry to add them again.`
+				);
+			}
 		} catch (e: any) {
 			error = e.message || `Failed to ${isEditMode ? 'update' : 'create'} portfolio entry.`;
 		} finally {
@@ -206,29 +240,24 @@
 
 {#if show}
 <div
+	use:modal={{ onClose: requestClose, closeOnEscape: !submitting, disabled: submitting }}
 	class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-	on:click|self={closeModal}
-	on:keydown={(e) => e.key === 'Escape' && closeModal()}
 	role="dialog"
 	aria-modal="true"
-	tabindex="-1"
+	aria-labelledby="speaker-portfolio-form-title"
 >
-	<div
-		class="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-[#FDFCFB]"
-		on:click|stopPropagation
-		on:keydown|stopPropagation
-		role="document"
-	>
+	<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close dialog" class="fixed inset-0 cursor-default" disabled={submitting} on:click={requestClose}></button>
+	<div class="relative z-10 flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-[#FDFCFB]">
 		<!-- ═══ HEADER ═══ -->
 		<div class="relative border-b border-[#EBEBEB] px-6 pb-5 pt-6">
-			<button on:click={closeModal} class="absolute right-4 top-4 rounded-full bg-[#EBECED] p-2 hover:bg-gray-200" aria-label="Close modal">
-				<Icon icon="heroicons:x-mark" class="h-4 w-4 text-[#5C5C5C]" />
+			<button type="button" on:click={requestClose} disabled={submitting} class="absolute right-4 top-4 rounded-full bg-[#EBECED] p-2 hover:bg-gray-200 disabled:opacity-50" aria-label="Close">
+				<Icon icon="heroicons:x-mark" class="h-4 w-4 text-[#5C5C5C]" aria-hidden="true" />
 			</button>
 			<div class="flex flex-col items-center text-center">
 				<div class="mb-3 flex h-[72px] w-[72px] items-center justify-center rounded-full bg-[#F0F0F0]">
-					<Icon icon="mdi:microphone-variant" class="h-8 w-8 text-gray-500" />
+					<Icon icon="mdi:microphone-variant" class="h-8 w-8 text-gray-500" aria-hidden="true" />
 				</div>
-				<h2 class="text-xl font-semibold text-[#171717]">{isEditMode ? 'Edit Portfolio Entry' : 'Add Portfolio Entry'}</h2>
+				<h2 id="speaker-portfolio-form-title" class="text-xl font-semibold text-[#171717]">{isEditMode ? 'Edit Portfolio Entry' : 'Add Portfolio Entry'}</h2>
 				<p class="text-sm text-[#5C5C5C]">{isEditMode ? 'Update the details of your speaking engagement.' : 'Provide details of your speaking engagement.'}</p>
 			</div>
 		</div>
@@ -236,7 +265,7 @@
 		<!-- ═══ SCROLLABLE BODY ═══ -->
 		<div class="custom-scrollbar flex-1 overflow-y-auto px-4 py-5 sm:px-6">
 			{#if error}
-				<div class="mb-4 rounded-lg bg-red-50 px-4 py-2.5 text-sm text-red-600">{error}</div>
+				<div role="alert" class="mb-4 rounded-lg bg-red-50 px-4 py-2.5 text-sm text-red-600">{error}</div>
 			{/if}
 
 			<!-- Upload Area -->
@@ -252,9 +281,9 @@
 				>
 					<img src="/upload.svg" alt="" class="mb-2 h-7 w-7 opacity-50" />
 					<p class="text-sm text-[#171717]">Choose a file or drag & drop it here.</p>
-					<p class="mt-1 text-xs text-[#737373]">JPEG, PNG, PDF, and MP4 formats, up to 5 MB.</p>
+					<p class="mt-1 text-xs text-[#737373]">JPEG, PNG, WEBP, PDF or MP4, up to 5 MB each.</p>
 					<button type="button" on:click={browseFiles} class="mt-3 rounded-lg border border-gray-300 px-5 py-1.5 text-sm font-medium text-[#5C5C5C] hover:bg-gray-50">Browse File</button>
-					<input bind:this={fileInput} type="file" class="hidden" multiple accept=".jpg,.jpeg,.png,.pdf,.mp4" on:change={(e) => handleFiles((e.target as HTMLInputElement).files)} />
+					<input bind:this={fileInput} type="file" class="hidden" multiple accept={ACCEPTED_MEDIA_ATTR} aria-label="Choose portfolio media files" on:change={handleFileInput} />
 				</div>
 
 				<!-- Existing media -->
@@ -275,8 +304,8 @@
 										<p class="text-[10px] text-gray-400"><span class="text-green-600">✓ Uploaded</span></p>
 									</div>
 								</div>
-								<button on:click={() => removeExistingMedia(idx)} class="shrink-0 p-1 text-gray-400 hover:text-red-500" aria-label="Remove file">
-									<Icon icon="mdi:trash-can-outline" class="h-4 w-4" />
+								<button type="button" on:click={() => removeExistingMedia(idx)} class="shrink-0 p-1 text-gray-400 hover:text-red-500" aria-label="Remove file">
+									<Icon icon="mdi:trash-can-outline" class="h-4 w-4" aria-hidden="true" />
 								</button>
 							</div>
 						{/each}
@@ -298,11 +327,12 @@
 									{/if}
 									<div class="min-w-0">
 										<p class="truncate text-xs font-medium">{item.file.name}</p>
-										<p class="text-[10px] text-gray-400">{(item.file.size / 1024).toFixed(0)} KB · <span class="text-green-600">✓ Completed</span></p>
+										<!-- Nothing is uploaded until the entry is saved; don't claim otherwise. -->
+										<p class="text-[10px] text-gray-400">{(item.file.size / 1024).toFixed(0)} KB · Uploads when you save</p>
 									</div>
 								</div>
-								<button on:click={() => removeFile(idx)} class="shrink-0 p-1 text-gray-400 hover:text-red-500" aria-label="Remove file">
-									<Icon icon="mdi:trash-can-outline" class="h-4 w-4" />
+								<button type="button" on:click={() => removeFile(idx)} class="shrink-0 p-1 text-gray-400 hover:text-red-500" aria-label="Remove {item.file.name}">
+									<Icon icon="mdi:trash-can-outline" class="h-4 w-4" aria-hidden="true" />
 								</button>
 							</div>
 						{/each}
@@ -314,15 +344,15 @@
 			<div class="space-y-3">
 				<!-- ── Details ── -->
 				<div>
-					<button on:click={() => toggle('details')} class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
-						<span class="flex items-center gap-2"><Icon icon="mdi:help-circle-outline" class="h-4 w-4 text-gray-400" /> Details</span>
-						<Icon icon={openSection === 'details' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" />
+					<button type="button" on:click={() => toggle('details')} aria-expanded={openSection === 'details'} aria-controls="speaker-portfolio-section-details" class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
+						<span class="flex items-center gap-2"><Icon icon="mdi:help-circle-outline" class="h-4 w-4 text-gray-400" aria-hidden="true" /> Details</span>
+						<Icon icon={openSection === 'details' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" aria-hidden="true" />
 					</button>
 					{#if openSection === 'details'}
-						<div class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
+						<div id="speaker-portfolio-section-details" class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
 							<!-- Title -->
 							<div>
-								<label for="port-title" class="mb-1 flex items-center gap-1 text-sm font-medium">Title of Session / Talk <Icon icon="mdi:information-outline" class="h-3.5 w-3.5 text-gray-400" /></label>
+								<label for="port-title" class="mb-1 flex items-center gap-1 text-sm font-medium">Title of Session / Talk <Icon icon="mdi:information-outline" class="h-3.5 w-3.5 text-gray-400" aria-hidden="true" /></label>
 								<input id="port-title" bind:value={title} placeholder="e.g. The Future of AI in Business" class="w-full rounded-lg border border-[#EBEBEB] bg-white px-3 py-2.5 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-300" />
 							</div>
 							<!-- Category -->
@@ -351,11 +381,11 @@
 									<textarea id="port-desc" bind:value={description} maxlength="5000" rows="3" placeholder="Provide a detailed overview of your session, target audience, and key takeaways." class="w-full resize-none rounded-lg border border-[#EBEBEB] bg-white px-3 py-2.5 pr-16 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-300"></textarea>
 									<span class="pointer-events-none absolute right-3 bottom-2 text-[10px] text-gray-400">{description.length}/5000</span>
 								</div>
-								<p class="mt-1 flex items-center gap-1 text-[10px] text-gray-400"><Icon icon="mdi:information-outline" class="h-3 w-3" /> Describe your session, target audience, and key takeaways.</p>
+								<p class="mt-1 flex items-center gap-1 text-[10px] text-gray-400"><Icon icon="mdi:information-outline" class="h-3 w-3" aria-hidden="true" /> Describe your session, target audience, and key takeaways.</p>
 							</div>
 							<!-- Engagement Style -->
-							<div>
-								<label class="mb-1 block text-sm font-medium">Audience Engagement Style <span class="text-gray-400">(Optional)</span></label>
+							<fieldset>
+								<legend class="mb-1 block text-sm font-medium">Audience Engagement Style <span class="text-gray-400">(Optional)</span></legend>
 								<div class="grid grid-cols-2 gap-2 text-sm text-gray-700">
 									{#each ENGAGEMENT_STYLES as style}
 										<label class="flex items-center gap-2 cursor-pointer">
@@ -364,14 +394,14 @@
 										</label>
 									{/each}
 								</div>
-							</div>
+							</fieldset>
 							<!-- Learning Outcomes -->
 							<div>
 								<div class="mb-2 flex items-center justify-between">
-									<label class="text-sm font-medium">Key Learning Outcomes <span class="text-gray-400">(Optional)</span></label>
+									<label for="port-outcome" class="text-sm font-medium">Key Learning Outcomes <span class="text-gray-400">(Optional)</span></label>
 								</div>
 								<div class="flex items-center gap-2 mb-2">
-									<input bind:value={newOutcome} on:keydown={(e) => e.key === 'Enter' && addOutcome()} placeholder="Type a learning outcome..." class="flex-1 rounded-lg border border-[#EBEBEB] bg-white px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-300" />
+									<input id="port-outcome" bind:value={newOutcome} on:keydown={(e) => e.key === 'Enter' && addOutcome()} placeholder="Type a learning outcome..." class="flex-1 rounded-lg border border-[#EBEBEB] bg-white px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-300" />
 									<button type="button" on:click={addOutcome} class="rounded-lg bg-black px-3 py-2 text-xs font-medium text-white hover:bg-gray-800">Add</button>
 								</div>
 								{#if learningOutcomes.length > 0}
@@ -379,8 +409,8 @@
 										{#each learningOutcomes as outcome, idx}
 											<div class="flex items-center justify-between rounded-lg border bg-white px-3 py-2">
 												<span class="text-xs text-gray-700">{outcome}</span>
-												<button on:click={() => removeOutcome(idx)} class="p-1 text-gray-400 hover:text-red-500" aria-label="Remove outcome">
-													<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" />
+												<button type="button" on:click={() => removeOutcome(idx)} class="p-1 text-gray-400 hover:text-red-500" aria-label="Remove outcome">
+													<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" aria-hidden="true" />
 												</button>
 											</div>
 										{/each}
@@ -393,18 +423,18 @@
 
 				<!-- ── Media ── -->
 				<div>
-					<button on:click={() => toggle('media')} class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
-						<span class="flex items-center gap-2"><Icon icon="mdi:play-circle-outline" class="h-4 w-4 text-gray-400" /> Media & Video Links</span>
-						<Icon icon={openSection === 'media' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" />
+					<button type="button" on:click={() => toggle('media')} aria-expanded={openSection === 'media'} aria-controls="speaker-portfolio-section-media" class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
+						<span class="flex items-center gap-2"><Icon icon="mdi:play-circle-outline" class="h-4 w-4 text-gray-400" aria-hidden="true" /> Media & Video Links</span>
+						<Icon icon={openSection === 'media' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" aria-hidden="true" />
 					</button>
 					{#if openSection === 'media'}
-						<div class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
+						<div id="speaker-portfolio-section-media" class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
 							<div>
 								<div class="mb-2 flex items-center justify-between">
-									<label class="text-sm font-medium">Speaker Reels / Demo Videos <span class="text-gray-400">(Optional)</span></label>
+									<label for="port-video" class="text-sm font-medium">Speaker Reels / Demo Videos <span class="text-gray-400">(Optional)</span></label>
 								</div>
 								<div class="flex items-center gap-2 mb-2">
-									<input bind:value={newVideoLink} on:keydown={(e) => e.key === 'Enter' && addVideoLink()} placeholder="https://youtube.com/watch?v=..." class="flex-1 rounded-lg border border-[#EBEBEB] bg-white px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-300" />
+									<input id="port-video" bind:value={newVideoLink} on:keydown={(e) => e.key === 'Enter' && addVideoLink()} placeholder="https://youtube.com/watch?v=..." class="flex-1 rounded-lg border border-[#EBEBEB] bg-white px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-300" />
 									<button type="button" on:click={addVideoLink} class="rounded-lg bg-black px-3 py-2 text-xs font-medium text-white hover:bg-gray-800">Add</button>
 								</div>
 								{#if videoLinks.length > 0}
@@ -412,8 +442,8 @@
 										{#each videoLinks as link, idx}
 											<div class="flex items-center justify-between rounded-lg border bg-white px-3 py-2">
 												<span class="text-xs text-blue-600 truncate">{link}</span>
-												<button on:click={() => removeVideoLink(idx)} class="shrink-0 p-1 text-gray-400 hover:text-red-500" aria-label="Remove link">
-													<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" />
+												<button type="button" on:click={() => removeVideoLink(idx)} class="shrink-0 p-1 text-gray-400 hover:text-red-500" aria-label="Remove link">
+													<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" aria-hidden="true" />
 												</button>
 											</div>
 										{/each}
@@ -426,12 +456,12 @@
 
 				<!-- ── References & Testimonials ── -->
 				<div>
-					<button on:click={() => toggle('testimonials')} class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
-						<span class="flex items-center gap-2"><Icon icon="mdi:message-text-outline" class="h-4 w-4 text-gray-400" /> References & Testimonials</span>
-						<Icon icon={openSection === 'testimonials' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" />
+					<button type="button" on:click={() => toggle('testimonials')} aria-expanded={openSection === 'testimonials'} aria-controls="speaker-portfolio-section-testimonials" class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
+						<span class="flex items-center gap-2"><Icon icon="mdi:message-text-outline" class="h-4 w-4 text-gray-400" aria-hidden="true" /> References & Testimonials</span>
+						<Icon icon={openSection === 'testimonials' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" aria-hidden="true" />
 					</button>
 					{#if openSection === 'testimonials'}
-						<div class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
+						<div id="speaker-portfolio-section-testimonials" class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
 							<div class="space-y-3 rounded-lg border border-gray-100 p-3">
 								<div>
 									<label for="test-event" class="mb-1 block text-xs font-medium">Event Name <span class="text-[#335CFF]">*</span></label>
@@ -446,35 +476,37 @@
 									<textarea id="test-quote" bind:value={newTestimonial.quote} maxlength="500" rows="2" placeholder="Enter testimonial quote..." class="w-full resize-none rounded-lg border border-[#EBEBEB] bg-white px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-300"></textarea>
 								</div>
 								<button type="button" on:click={addTestimonial} class="flex items-center gap-1 rounded-lg bg-black px-3 py-2 text-xs font-medium text-white hover:bg-gray-800">
-									<Icon icon="mdi:plus" class="h-3 w-3" /> Add Testimonial
+									<Icon icon="mdi:plus" class="h-3 w-3" aria-hidden="true" /> Add Testimonial
 								</button>
 							</div>
 							{#if testimonials.length > 0}
 								<div class="overflow-hidden rounded-lg border">
-									<table class="w-full text-xs">
-										<thead class="bg-gray-50 text-gray-500">
-											<tr>
-												<th class="px-3 py-2 text-left font-medium">Testimonial</th>
-												<th class="px-3 py-2 text-left font-medium">Event</th>
-												<th class="px-3 py-2 text-left font-medium">Organizer</th>
-												<th class="px-3 py-2 text-center font-medium w-16">Action</th>
-											</tr>
-										</thead>
-										<tbody class="divide-y">
-											{#each testimonials as t, idx}
+									<div class="table-scroll">
+										<table class="w-full min-w-[480px] text-xs">
+											<thead class="bg-gray-50 text-gray-500">
 												<tr>
-													<td class="px-3 py-2 truncate max-w-[120px]">{t.quote || '—'}</td>
-													<td class="px-3 py-2 truncate max-w-[120px]">{t.eventName}</td>
-													<td class="px-3 py-2 truncate max-w-[120px]">{t.organizerName}</td>
-													<td class="px-3 py-2 text-center">
-														<button on:click={() => removeTestimonial(idx)} class="p-1 text-gray-400 hover:text-red-500" aria-label="Remove testimonial">
-															<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" />
-														</button>
-													</td>
+													<th class="px-3 py-2 text-left font-medium">Testimonial</th>
+													<th class="px-3 py-2 text-left font-medium">Event</th>
+													<th class="px-3 py-2 text-left font-medium">Organizer</th>
+													<th class="px-3 py-2 text-center font-medium w-16">Action</th>
 												</tr>
-											{/each}
-										</tbody>
-									</table>
+											</thead>
+											<tbody class="divide-y">
+												{#each testimonials as t, idx}
+													<tr>
+														<td class="px-3 py-2 truncate max-w-[120px]">{t.quote || '—'}</td>
+														<td class="px-3 py-2 truncate max-w-[120px]">{t.eventName}</td>
+														<td class="px-3 py-2 truncate max-w-[120px]">{t.organizerName}</td>
+														<td class="px-3 py-2 text-center">
+															<button type="button" on:click={() => removeTestimonial(idx)} class="p-1 text-gray-400 hover:text-red-500" aria-label="Remove testimonial from {t.organizerName}">
+																<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" aria-hidden="true" />
+															</button>
+														</td>
+													</tr>
+												{/each}
+											</tbody>
+										</table>
+									</div>
 								</div>
 							{/if}
 						</div>
@@ -483,12 +515,12 @@
 
 				<!-- ── Availability & Fees ── -->
 				<div>
-					<button on:click={() => toggle('fees')} class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
-						<span class="flex items-center gap-2"><Icon icon="mdi:currency-usd" class="h-4 w-4 text-gray-400" /> Availability & Fees</span>
-						<Icon icon={openSection === 'fees' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" />
+					<button type="button" on:click={() => toggle('fees')} aria-expanded={openSection === 'fees'} aria-controls="speaker-portfolio-section-fees" class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
+						<span class="flex items-center gap-2"><Icon icon="mdi:currency-usd" class="h-4 w-4 text-gray-400" aria-hidden="true" /> Availability & Fees</span>
+						<Icon icon={openSection === 'fees' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" aria-hidden="true" />
 					</button>
 					{#if openSection === 'fees'}
-						<div class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
+						<div id="speaker-portfolio-section-fees" class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
 							<!-- General Availability -->
 							<div>
 								<label for="port-avail" class="mb-1 block text-sm font-medium">General Availability <span class="text-gray-400">(Optional)</span></label>
@@ -498,8 +530,8 @@
 								</div>
 							</div>
 							<!-- Speaking Fees -->
-							<div>
-								<label class="mb-2 block text-sm font-medium">Speaking Fees <span class="text-gray-400">(Optional)</span></label>
+							<fieldset>
+								<legend class="mb-2 block text-sm font-medium">Speaking Fees <span class="text-gray-400">(Optional)</span></legend>
 								<div class="grid grid-cols-2 gap-2 text-sm text-gray-700">
 									<label class="flex items-center gap-2 cursor-pointer">
 										<input type="radio" name="feeType" value="FIXED" bind:group={feeType} class="h-3.5 w-3.5 accent-black" />
@@ -518,7 +550,7 @@
 										<span class="text-xs">Not Applicable / Private</span>
 									</label>
 								</div>
-							</div>
+							</fieldset>
 							{#if feeType === 'FIXED' || feeType === 'VARIABLE'}
 								<div class="grid grid-cols-2 gap-3">
 									<div>
@@ -558,19 +590,20 @@
 		<!-- ═══ FOOTER ═══ -->
 		<div class="border-t border-[#EBEBEB] px-6 py-4">
 			<div class="flex items-center justify-end gap-3">
-				<button on:click={closeModal} class="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-medium text-[#5C5C5C] hover:bg-gray-50">
+				<button type="button" on:click={requestClose} disabled={submitting} class="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-medium text-[#5C5C5C] hover:bg-gray-50 disabled:opacity-50">
 					Cancel
 				</button>
 				<button
+					type="button"
 					on:click={handleSubmit}
 					disabled={submitting}
 					class="flex items-center gap-2 rounded-lg bg-black px-6 py-2.5 text-sm font-bold text-white transition hover:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed"
 				>
 					{#if submitting}
-						<Icon icon="mdi:loading" class="h-4 w-4 animate-spin" />
+						<Icon icon="mdi:loading" class="h-4 w-4 animate-spin" aria-hidden="true" />
 						{isEditMode ? 'Saving...' : 'Creating...'}
 					{:else}
-						<Icon icon={isEditMode ? 'mdi:content-save-outline' : 'mdi:plus'} class="h-4 w-4" />
+						<Icon icon={isEditMode ? 'mdi:content-save-outline' : 'mdi:plus'} class="h-4 w-4" aria-hidden="true" />
 						{isEditMode ? 'Save Changes' : 'Create Entry'}
 					{/if}
 				</button>

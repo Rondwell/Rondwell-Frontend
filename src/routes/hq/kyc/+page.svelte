@@ -15,6 +15,10 @@
 	} from '$lib/services/kyc.services';
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
 	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
+	import { toast } from '$lib/stores/toast.store';
+	import { modal } from '$lib/actions/modal';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
+	import { rowClick } from '$lib/actions/rowClick';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
@@ -59,6 +63,8 @@
 	let revokingMode = false;
 	let revokeReason = '';
 	let actionSuccess = '';
+	/** Approve/reject/revoke failures render inside the sheet; the page-level banner is hidden behind it. */
+	let actionError = '';
 
 	onMount(loadPending);
 
@@ -121,7 +127,11 @@
 		revokeReason = '';
 		reviewerNotes = '';
 		actionSuccess = '';
+		actionError = '';
 		docError = '';
+		// Never let a confirmation opened on a previous row act on this one.
+		pendingRevoke = null;
+		revokeError = null;
 	}
 
 	// The stored `idDocumentUrl` is an identifier — the document itself is not
@@ -148,37 +158,95 @@
 	 * This action previously did not exist anywhere: `reject` filters on
 	 * PENDING_REVIEW server-side, so a forged document discovered after approval
 	 * left the account with uncapped withdrawal rights and no remedy in the UI.
-	 * Revoking blocks withdrawals immediately (the payment service's KYC cache is
-	 * invalidated by the published decision event).
+	 *
+	 * Server-side the revoke sets `status: REJECTED`, `tier: UNVERIFIED` and
+	 * clears `verifiedAt`; `KycService.kycCheck` then answers the payment
+	 * service's `internal.rpc.kycCheck` with `canWithdraw: false` and
+	 * `dailyLimitKobo: 0`. The published `kyc.revoked` event busts the payment
+	 * service's 60s KYC cache, so the block takes hold at once rather than up to
+	 * a minute later. The dialog copy states exactly this.
+	 *
+	 * The reason textarea is data entry, not consent — the confirmation below is
+	 * the point at which a reviewer commits, so nothing mutates until it is
+	 * accepted.
 	 */
-	async function handleRevoke() {
-		if (!selected || revokeReason.trim().length < 3) return;
-		processingId = selected.id;
+	let pendingRevoke: { item: KycReviewItem; reason: string; notes?: string } | null = null;
+	let revokeBusy = false;
+	let revokeError: string | null = null;
+
+	/** Opens the confirmation on a snapshot of the row + typed reason. Mutates nothing. */
+	function requestRevoke() {
+		if (!selected || revokeReason.trim().length < 3 || revokeBusy) return;
+		revokeError = null;
+		pendingRevoke = {
+			item: selected,
+			reason: revokeReason.trim(),
+			notes: reviewerNotes.trim() || undefined
+		};
+	}
+
+	/** Cancel leaves the sheet, the typed reason and the profile exactly as they were. */
+	function closeRevokeConfirm() {
+		if (revokeBusy) return;
+		pendingRevoke = null;
+		revokeError = null;
+	}
+
+	async function confirmRevoke() {
+		const target = pendingRevoke;
+		if (!target || revokeBusy) return;
+		revokeBusy = true;
+		revokeError = null;
 		actionSuccess = '';
+		actionError = '';
+		// Keeps the sheet behind the dialog locked while the decision is in flight.
+		processingId = target.item.id;
 		try {
-			await revokeKyc(selected.id, revokeReason.trim(), reviewerNotes.trim() || undefined);
-			approvedItems = approvedItems.filter((i) => i.id !== selected!.id);
-			actionSuccess = 'Verification withdrawn. The user has been notified and withdrawals are paused.';
+			await revokeKyc(target.item.id, target.reason, target.notes);
+			approvedItems = approvedItems.filter((i) => i.id !== target.item.id);
+			actionSuccess = 'Verification withdrawn. The user has been notified and payouts are paused.';
+			toast.success(
+				`${target.item.userName || target.item.userEmail || 'This user'} is no longer verified — payouts are blocked.`
+			);
 			revokingMode = false;
+			pendingRevoke = null;
 			// Refresh the rejected list so the revocation is immediately auditable.
 			rejectedItems = [];
 			setTimeout(closeDetail, 1800);
 		} catch (e: any) {
-			error = financialErrorMessage(e);
+			// Surface in the dialog, and behind it, so dismissing does not lose it.
+			const message = financialErrorMessage(e);
+			revokeError = message;
+			actionError = message;
 		} finally {
+			revokeBusy = false;
 			processingId = '';
 		}
+	}
+
+	/** Trimmed so a long reason cannot push the dialog past the viewport. */
+	function shortReason(reason: string): string {
+		return reason.length > 120 ? `${reason.slice(0, 119).trimEnd()}…` : reason;
 	}
 
 	function closeDetail() {
 		showDetail = false;
 		selected = null;
+		pendingRevoke = null;
+		revokeError = null;
+	}
+
+	/** Escape, backdrop and the header button: stay open while a decision is being saved. */
+	function requestCloseDetail() {
+		if (processingId) return;
+		closeDetail();
 	}
 
 	async function handleApprove() {
 		if (!selected) return;
 		processingId = selected.id;
 		actionSuccess = '';
+		actionError = '';
 		try {
 			await approveKyc(selected.id, reviewerNotes.trim() || undefined);
 			pendingItems = pendingItems.filter((i) => i.id !== selected!.id);
@@ -186,7 +254,7 @@
 			approvedItems = [];
 			setTimeout(closeDetail, 1500);
 		} catch (e: any) {
-			error = financialErrorMessage(e);
+			actionError = financialErrorMessage(e);
 		} finally {
 			processingId = '';
 		}
@@ -196,6 +264,7 @@
 		if (!selected || !rejectReason.trim()) return;
 		processingId = selected.id;
 		actionSuccess = '';
+		actionError = '';
 		try {
 			await rejectKyc(selected.id, rejectReason.trim(), reviewerNotes.trim() || undefined);
 			pendingItems = pendingItems.filter((i) => i.id !== selected!.id);
@@ -206,7 +275,7 @@
 			rejectedItems = [];
 			setTimeout(closeDetail, 1500);
 		} catch (e: any) {
-			error = financialErrorMessage(e);
+			actionError = financialErrorMessage(e);
 		} finally {
 			processingId = '';
 		}
@@ -294,15 +363,19 @@
 						</thead>
 						<tbody>
 							{#each pendingItems as item (item.id)}
+								<!-- Row click is a mouse shortcut; the name and Review buttons are the accessible controls. -->
 								<tr class="cursor-pointer border-b border-gray-50 transition last:border-b-0 hover:bg-gray-50"
-									on:click={() => openDetail(item)}>
+									use:rowClick={() => openDetail(item)}>
 									<td class="px-4 py-3">
 										<div class="flex items-center gap-3">
 											<div class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-[#F2E4F8] text-xs font-semibold text-[#AB46DD]">
 												{(item.userName || item.userEmail || '?').charAt(0).toUpperCase()}
 											</div>
 											<div class="min-w-0">
-												<p class="truncate text-sm font-medium text-gray-800">{item.userName || 'Unknown'}</p>
+												<button type="button" on:click={() => openDetail(item)}
+													class="block max-w-full truncate text-left text-sm font-medium text-gray-800 hover:text-[#513BE2] hover:underline">
+													{item.userName || 'Unknown'}
+												</button>
 												<p class="truncate text-xs text-gray-400">{item.userEmail || '—'}</p>
 											</div>
 										</div>
@@ -315,7 +388,9 @@
 									</td>
 									<td class="px-4 py-3 text-xs text-gray-500">{formatDate(item.submittedAt)}</td>
 									<td class="px-4 py-3 text-right">
-										<button class="rounded-md bg-gray-100 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-200">
+										<button type="button" on:click={() => openDetail(item)}
+											aria-label="Review {item.userName || item.userEmail || 'submission'}"
+											class="rounded-md bg-gray-100 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-200">
 											Review
 										</button>
 									</td>
@@ -363,14 +438,17 @@
 						<tbody>
 							{#each approvedItems as item (item.id)}
 								<tr class="cursor-pointer border-b border-gray-50 transition last:border-b-0 hover:bg-gray-50"
-									on:click={() => openDetail(item)}>
+									use:rowClick={() => openDetail(item)}>
 									<td class="px-4 py-3">
 										<div class="flex items-center gap-3">
 											<div class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-green-100 text-xs font-semibold text-green-700">
 												{(item.userName || item.userEmail || '?').charAt(0).toUpperCase()}
 											</div>
 											<div class="min-w-0">
-												<p class="truncate text-sm font-medium text-gray-800">{item.userName || 'Unknown'}</p>
+												<button type="button" on:click={() => openDetail(item)}
+													class="block max-w-full truncate text-left text-sm font-medium text-gray-800 hover:text-[#513BE2] hover:underline">
+													{item.userName || 'Unknown'}
+												</button>
 												<p class="truncate text-xs text-gray-400">{item.userEmail || '—'}</p>
 											</div>
 										</div>
@@ -429,14 +507,17 @@
 						<tbody>
 							{#each rejectedItems as item (item.id)}
 								<tr class="cursor-pointer border-b border-gray-50 transition last:border-b-0 hover:bg-gray-50"
-									on:click={() => openDetail(item)}>
+									use:rowClick={() => openDetail(item)}>
 									<td class="px-4 py-3">
 										<div class="flex items-center gap-3">
 											<div class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-red-100 text-xs font-semibold text-red-700">
 												{(item.userName || item.userEmail || '?').charAt(0).toUpperCase()}
 											</div>
 											<div class="min-w-0">
-												<p class="truncate text-sm font-medium text-gray-800">{item.userName || 'Unknown'}</p>
+												<button type="button" on:click={() => openDetail(item)}
+													class="block max-w-full truncate text-left text-sm font-medium text-gray-800 hover:text-[#513BE2] hover:underline">
+													{item.userName || 'Unknown'}
+												</button>
 												<p class="truncate text-xs text-gray-400">{item.userEmail || '—'}</p>
 											</div>
 										</div>
@@ -471,26 +552,34 @@
 
 <!-- Side Sheet Detail -->
 {#if showDetail && selected}
-	<div on:click={closeDetail} on:keydown={(e) => e.key === 'Escape' && closeDetail()}
+	<div
+		use:modal={{ onClose: requestCloseDetail, closeOnEscape: !processingId, disabled: !!processingId }}
 		class="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-5 lg:justify-end lg:p-0"
-		role="dialog" aria-modal="true" tabindex="-1">
-		<div class="flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none"
-			role="document" on:click|stopPropagation on:keydown|stopPropagation>
+		role="dialog" aria-modal="true" aria-labelledby="kyc-detail-title">
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close verification details" class="fixed inset-0 cursor-default" disabled={!!processingId} on:click={requestCloseDetail}></button>
+		<div class="relative z-10 flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none">
 
 			<!-- Header -->
 			<div class="flex items-center justify-between border-b border-gray-200 bg-white px-6 py-4">
-				<button on:click={closeDetail} class="text-gray-500 hover:text-gray-700">
+				<button type="button" on:click={requestCloseDetail} disabled={!!processingId} aria-label="Close verification details"
+					class="-m-3 flex min-h-[44px] min-w-[44px] items-center justify-center text-gray-500 hover:text-gray-700">
 					<Icon icon="mdi:chevron-double-right" class="text-xl" />
 				</button>
-				<span class="text-sm font-medium text-gray-500">Verification Details</span>
+				<h2 id="kyc-detail-title" class="text-sm font-medium text-gray-500">Verification Details</h2>
 			</div>
 
 			<!-- Content -->
 			<div class="flex-1 overflow-y-auto px-6 pt-5 pb-6">
 				{#if actionSuccess}
-					<div class="mb-4 flex items-center gap-2 rounded-lg bg-green-50 p-3 text-sm text-green-700">
+					<div class="mb-4 flex items-center gap-2 rounded-lg bg-green-50 p-3 text-sm text-green-700" role="status">
 						<Icon icon="mdi:check-circle" class="text-green-600" />
 						{actionSuccess}
+					</div>
+				{/if}
+				{#if actionError}
+					<div class="mb-4 flex items-start gap-2 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">
+						<Icon icon="mdi:alert-circle-outline" class="mt-0.5 shrink-0 text-red-600" />
+						<span>{actionError}</span>
 					</div>
 				{/if}
 
@@ -701,10 +790,11 @@
 								class="rounded-md border border-gray-200 bg-white px-4 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50">
 								Cancel
 							</button>
-							<button on:click={handleRevoke}
+							<!-- Opens the confirmation; the revoke itself runs from there. -->
+							<button on:click={requestRevoke}
 								disabled={revokeReason.trim().length < 3 || !!processingId}
 								class="rounded-md bg-orange-600 px-4 py-2 text-xs font-medium text-white hover:bg-orange-700 disabled:opacity-50">
-								{processingId ? 'Revoking…' : 'Confirm Revocation'}
+								{processingId ? 'Revoking…' : 'Withdraw verification…'}
 							</button>
 						</div>
 					</div>
@@ -758,3 +848,29 @@
 		</div>
 	</div>
 {/if}
+
+<!--
+	The page's single confirmation, driven by `pendingRevoke` and rendered outside
+	the sheet so it can never be duplicated per row. It holds a snapshot of the
+	row and the typed reason, so switching rows mid-flow cannot revoke the wrong
+	profile.
+-->
+<ConfirmModal
+	open={pendingRevoke !== null}
+	title={pendingRevoke
+		? `Withdraw ${pendingRevoke.item.userName || pendingRevoke.item.userEmail || 'this user'}'s verification?`
+		: ''}
+	message={pendingRevoke
+		? `${pendingRevoke.item.userName || pendingRevoke.item.userEmail || 'This user'} drops from Verified to Unverified. Payouts and withdrawals stop being authorised immediately — their daily limit goes to zero the moment this is saved, rather than at the end of the payment service's cache window. Their wallet balance is not touched.`
+		: ''}
+	detail={pendingRevoke
+		? `This is reversible, and not always by you: they are emailed your reason — "${shortReason(pendingRevoke.reason)}" — and can re-submit. A fresh BVN/NIN match on its own restores them to Basic tier immediately, without returning to this queue; only a submission that includes an ID document comes back to Pending for review. The decision is written to the review history and listed under Rejected as "Revoked".`
+		: ''}
+	confirmLabel="Withdraw verification"
+	cancelLabel="Keep verified"
+	danger
+	busy={revokeBusy}
+	errorMessage={revokeError}
+	onConfirm={confirmRevoke}
+	onCancel={closeRevokeConfirm}
+/>

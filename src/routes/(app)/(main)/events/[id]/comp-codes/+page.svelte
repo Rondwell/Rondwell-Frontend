@@ -7,8 +7,8 @@
 	  - POST  /api/v1/payment/comp-codes/:id/disable
 -->
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
 	import {
 		createCompCode,
 		disableCompCode,
@@ -19,6 +19,8 @@
 	import { getTicketTypes } from '$lib/services/event.services';
 	import { getEventCache } from '$lib/stores/eventCache.store';
 	import { toast } from '$lib/stores/toast.store';
+	import { modal } from '$lib/actions/modal';
+	import { portal } from '$lib/utils/portal';
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
@@ -36,6 +38,16 @@
 	let showCreate = false;
 	let creating = false;
 	let createError = '';
+
+	/**
+	 * Disable is confirmed in-app rather than with `window.confirm()`: the
+	 * blocking native dialog cannot say what disabling actually does, and the
+	 * distinction matters here — the code stops working for everyone, but the
+	 * registrations already created from it are untouched.
+	 */
+	let disableTarget: CompCode | null = null;
+	let disabling = false;
+	let disableError = '';
 
 	let newCode: CreateCompCodeBody = {
 		code: '',
@@ -83,6 +95,11 @@
 		createError = '';
 	}
 
+	function closeCreate() {
+		if (creating) return;
+		showCreate = false;
+	}
+
 	async function handleCreate() {
 		if (!newCode.code.trim()) {
 			createError = 'Code is required.';
@@ -111,14 +128,45 @@
 		}
 	}
 
-	async function handleDisable(code: CompCode) {
-		if (!window.confirm(`Disable comp code "${code.code}"?`)) return;
+	function askDisable(code: CompCode) {
+		disableTarget = code;
+		disableError = '';
+	}
+
+	function cancelDisable() {
+		if (disabling) return;
+		disableTarget = null;
+		disableError = '';
+	}
+
+	/** Redemptions already made survive a disable — say so, and count them. */
+	function disableMessage(code: CompCode | null): string {
+		if (!code) return '';
+		const used = code.timesUsed ?? 0;
+		const redeemed =
+			used === 0
+				? 'Nobody has redeemed it yet.'
+				: used === 1
+					? 'The 1 attendee who already redeemed it keeps their ticket.'
+					: `The ${used} attendees who already redeemed it keep their tickets.`;
+		return `“${code.code}” stops working at checkout immediately. ${redeemed}`;
+	}
+
+	async function confirmDisable() {
+		const code = disableTarget;
+		if (!code || disabling) return;
+		disabling = true;
+		disableError = '';
 		try {
 			await disableCompCode(code.id);
-			toast.success('Code disabled.');
+			toast.success(`Comp code “${code.code}” disabled.`);
+			disableTarget = null;
 			await loadAll();
 		} catch (e: any) {
-			toast.error(financialErrorMessage(e));
+			// Stay open with the reason attached so the organizer can retry.
+			disableError = financialErrorMessage(e);
+		} finally {
+			disabling = false;
 		}
 	}
 
@@ -150,12 +198,12 @@
 <div class="max-w-5xl">
 	<div class="mb-6 flex flex-wrap items-start justify-between gap-3">
 		<div>
-			<button
-				on:click={() => goto(`/events/${eventId}`)}
-				class="mb-3 flex items-center gap-2 text-sm text-gray-500 hover:text-gray-700"
+			<a
+				href="/events/{eventId}"
+				class="mb-3 -ml-1 flex min-h-[44px] items-center gap-2 px-1 text-sm text-gray-500 hover:text-gray-700"
 			>
 				<Icon icon="mdi:arrow-left" /> Back to event
-			</button>
+			</a>
 			<h1 class="text-2xl font-bold sm:text-3xl">Comp / freebie codes</h1>
 			<p class="mt-1 text-sm text-[#8C8F93]">
 				Issue 100%-off codes to staff, press, or VIPs. Audited as `COMP_TICKET` registrations — no
@@ -163,11 +211,12 @@
 			</p>
 		</div>
 		<button
+			type="button"
 			on:click={() => {
 				resetCreate();
 				showCreate = true;
 			}}
-			class="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800"
+			class="flex min-h-[44px] items-center rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800"
 		>
 			<Icon icon="mdi:plus" class="mr-1 inline" /> New code
 		</button>
@@ -198,7 +247,7 @@
 				<div class="w-1/5">Expiry</div>
 				<div class="w-1/5 text-right">Status</div>
 			</div>
-			{#each codes as c}
+			{#each codes as c (c.id)}
 				<div
 					class="flex flex-col gap-2 border-b px-4 py-3 last:border-none lg:flex-row lg:items-center lg:gap-0"
 				>
@@ -222,8 +271,10 @@
 					<div class="lg:w-1/5 lg:text-right">
 						{#if c.isActive}
 							<button
-								on:click={() => handleDisable(c)}
-								class="rounded-md border border-gray-200 bg-white px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+								type="button"
+								on:click={() => askDisable(c)}
+								disabled={disabling && disableTarget?.id === c.id}
+								class="inline-flex min-h-[44px] items-center rounded-md border border-gray-200 bg-white px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 lg:min-h-0 lg:py-1.5"
 							>
 								Disable
 							</button>
@@ -240,24 +291,39 @@
 <!-- Create modal -->
 {#if showCreate}
 	<div
-		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3 backdrop-blur-sm"
-		on:click={() => (showCreate = false)}
-		on:keydown={(e) => {
-			if (e.key === 'Escape') showCreate = false;
+		use:portal
+		use:modal={{
+			onClose: closeCreate,
+			closeOnEscape: !creating,
+			initialFocus: '#cc-code',
+			disabled: creating,
 		}}
+		class="fixed inset-0 z-[900] flex items-end justify-center px-0 sm:items-center sm:px-3"
 		role="dialog"
 		aria-modal="true"
-		tabindex="-1"
+		aria-labelledby="cc-create-title"
 	>
+		<button
+			type="button"
+			data-modal-backdrop
+			class="absolute inset-0 bg-black/50 backdrop-blur-sm"
+			aria-label="Close new comp code dialog"
+			disabled={creating}
+			on:click={closeCreate}
+		></button>
+
 		<div
-			class="w-full max-w-lg rounded-xl bg-white shadow-xl"
-			role="document"
-			on:click|stopPropagation
-			on:keydown|stopPropagation
+			class="relative z-10 max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] shadow-xl sm:max-h-[90vh] sm:rounded-xl sm:pb-0"
 		>
 			<div class="flex items-center justify-between border-b px-5 py-4">
-				<h2 class="text-lg font-semibold">New comp code</h2>
-				<button on:click={() => (showCreate = false)} class="text-gray-400 hover:text-gray-600">
+				<h2 id="cc-create-title" class="text-lg font-semibold">New comp code</h2>
+				<button
+					type="button"
+					on:click={closeCreate}
+					disabled={creating}
+					aria-label="Close"
+					class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-gray-400 hover:bg-gray-50 hover:text-gray-600 disabled:opacity-50"
+				>
 					<Icon icon="mdi:close" class="text-xl" />
 				</button>
 			</div>
@@ -316,15 +382,23 @@
 				</div>
 
 				<div>
-					<label class="text-xs font-medium text-gray-700">Ticket types</label>
+					<span id="cc-ticket-types-label" class="block text-xs font-medium text-gray-700">
+						Ticket types
+					</span>
 					<p class="text-[11px] text-gray-400">Leave empty to allow all ticket types.</p>
-					<div class="mt-2 flex flex-wrap gap-1">
+					<div
+						class="mt-2 flex flex-wrap gap-1"
+						role="group"
+						aria-labelledby="cc-ticket-types-label"
+					>
 						{#each ticketTypes as t}
 							{@const id = t._id ?? t.id}
+							{@const selected = (newCode.ticketTypeIds ?? []).includes(id)}
 							<button
 								type="button"
+								aria-pressed={selected}
 								on:click={() => toggleTicketType(id)}
-								class="rounded-full border px-2 py-0.5 text-[11px] {(newCode.ticketTypeIds ?? []).includes(id)
+								class="min-h-[36px] rounded-full border px-3 py-0.5 text-[11px] {selected
 									? 'border-pink-500 bg-pink-50 text-pink-700'
 									: 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'}"
 							>
@@ -348,17 +422,20 @@
 				</div>
 			</div>
 
-			<div class="flex items-center justify-end gap-2 border-t px-5 py-3">
+			<div class="sticky bottom-0 flex items-center justify-end gap-2 border-t bg-white px-5 py-3">
 				<button
-					on:click={() => (showCreate = false)}
-					class="rounded-md border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50"
+					type="button"
+					on:click={closeCreate}
+					disabled={creating}
+					class="min-h-[44px] rounded-md border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50"
 				>
 					Cancel
 				</button>
 				<button
+					type="button"
 					on:click={handleCreate}
 					disabled={creating || !newCode.code.trim()}
-					class="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+					class="min-h-[44px] rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
 				>
 					{creating ? 'Creating…' : 'Create code'}
 				</button>
@@ -366,3 +443,21 @@
 		</div>
 	</div>
 {/if}
+
+<!--
+	One dialog for the whole list, driven by `disableTarget` — a ConfirmModal
+	per row would mount a focus trap per code.
+-->
+<ConfirmModal
+	open={disableTarget !== null}
+	title={disableTarget ? `Disable “${disableTarget.code}”?` : 'Disable comp code?'}
+	message={disableMessage(disableTarget)}
+	detail="Disabling is permanent — there is no re-enable here. Issue a new code if you need one again."
+	confirmLabel={disabling ? 'Disabling…' : 'Disable code'}
+	cancelLabel="Keep active"
+	tone="warning"
+	busy={disabling}
+	errorMessage={disableError || null}
+	onConfirm={confirmDisable}
+	onCancel={cancelDisable}
+/>

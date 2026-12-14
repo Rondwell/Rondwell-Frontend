@@ -1,19 +1,28 @@
 <script lang="ts">
 	import { getDashboardStats } from '$lib/services/admin.services';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { onMount } from 'svelte';
 
 	let stats: any = null;
 	let loading = true;
+	/** A failed fetch must not render as a dashboard of zeros and "No users yet". */
+	let statsError = '';
 
-	onMount(async () => {
+	async function loadStats() {
+		loading = true;
+		statsError = '';
 		try {
 			stats = await getDashboardStats();
-		} catch (e) {
-			console.error('Failed to load dashboard stats', e);
+		} catch (e: any) {
+			reportNonFatal('hq-dashboard:stats', e);
+			statsError = e?.message || 'Could not load dashboard stats.';
 		} finally {
 			loading = false;
 		}
-	});
+	}
+
+	onMount(loadStats);
 
 	const statsCards = [
 		{ title: 'Total Users', key: 'totalUsers', icon: 'users', color: '#AB46DD', bg: '#F2E4F8' },
@@ -96,6 +105,14 @@
 				</div>
 			{/each}
 		</div>
+	</div>
+{:else if statsError}
+	<div>
+		<div class="mb-8">
+			<h1 class="text-3xl font-semibold text-gray-900">Dashboard</h1>
+			<p class="mt-1 text-sm text-gray-500">Platform overview and key metrics</p>
+		</div>
+		<InlineRetry message="Dashboard stats unavailable" detail={statsError} onRetry={loadStats} />
 	</div>
 {:else}
 	<div>

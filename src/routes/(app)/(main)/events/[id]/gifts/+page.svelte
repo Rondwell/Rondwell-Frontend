@@ -17,9 +17,12 @@
 	import { page } from '$app/stores';
 	import Icon from '@iconify/svelte';
 	import Nav from '../../../../components/Nav.svelte';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getEventCache, invalidateEventCache } from '$lib/stores/eventCache.store';
 	import { toast } from '$lib/stores/toast.store';
 	import { cleanErrorMessage } from '$lib/utils/errorMessage';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { formatMoney, majorToKobo, koboToMajor } from '$lib/utils/money';
 	import {
 		createWishlist,
@@ -76,19 +79,34 @@
 	$: raisedKobo = wishlist?.totals?.raisedAmountKobo ?? 0;
 	$: shareUrl = wishlist ? `${typeof window !== 'undefined' ? window.location.origin : ''}/w/${wishlist.slug}` : '';
 
+	/**
+	 * P1-10 — cash gifts failed to load. This used to fall back to an empty
+	 * list, so "Received" read "No cash gifts yet" and "Thank-you" read "No
+	 * cash gifts to thank anyone for" while money had in fact come in.
+	 */
+	let contributionsError = false;
+
+	async function loadContributions() {
+		contributionsError = false;
+		try {
+			const res = await getEventContributions(eventId, { kind: 'WISHLIST', status: 'COMPLETED', limit: 100 });
+			contributions = res.data;
+		} catch (e) {
+			contributionsError = true;
+			reportNonFatal('gifts:contributions', e, { eventId });
+		}
+	}
+
 	async function load() {
 		loading = true;
 		try {
 			wishlist = await getEventWishlist(eventId);
 			items = (wishlist?.items ?? []) as WishlistItem[];
 			if (wishlist) {
-				const [contribRes, claimRes] = await Promise.all([
-					getEventContributions(eventId, { kind: 'WISHLIST', status: 'COMPLETED', limit: 100 }).catch(
-						() => ({ data: [] as ContributionRow[], pagination: { skip: 0, limit: 0, total: 0 }, rollup: [] })
-					),
+				const [, claimRes] = await Promise.all([
+					loadContributions(),
 					getWishlistClaims(String(wishlist._id ?? wishlist.id))
 				]);
-				contributions = contribRes.data;
 				claimsData = claimRes;
 			}
 		} catch (e: any) {
@@ -163,6 +181,11 @@
 		showItemModal = true;
 	}
 
+	function closeItemModal() {
+		if (savingItem) return;
+		showItemModal = false;
+	}
+
 	async function saveItem() {
 		if (!wishlist || !fTitle.trim()) return;
 		savingItem = true;
@@ -222,8 +245,9 @@
 					const updated = await updateWishlistItem(wid, id, { status: 'ARCHIVED' } as any);
 					items = items.map((i) => (String(i._id ?? i.id) === id ? updated : i));
 					toast.info('Archived instead — the history is kept.');
-				} catch {
-					/* leave the original error standing */
+				} catch (archiveErr) {
+					// The removal error toast above already tells the host it failed.
+					reportNonFatal('gifts:archive-fallback', archiveErr, { itemId: id });
 				}
 			}
 		}
@@ -236,6 +260,7 @@
 	}
 	async function onDrop(i: number) {
 		if (dragIndex < 0 || dragIndex === i || !wishlist) return;
+		const previous = items;
 		const next = [...items];
 		const [moved] = next.splice(dragIndex, 1);
 		next.splice(i, 0, moved);
@@ -247,6 +272,8 @@
 				items.map((x) => String(x._id ?? x.id))
 			);
 		} catch {
+			// Put the cards back: leaving the new order on screen would claim it saved.
+			items = previous;
 			toast.error('Could not save the new order.');
 		}
 	}
@@ -378,7 +405,7 @@
 				<span class="hidden sm:inline">{collectionName}</span>
 			</a>
 			{#if wishlist}
-				<button
+				<button type="button"
 					on:click={copyShareLink}
 					class="flex items-center gap-1.5 rounded-md bg-[#F0EFF1] px-3 py-1.5 text-sm font-medium text-[#5D646F] transition-colors hover:bg-[#E4E3E6]"
 				>
@@ -408,7 +435,7 @@
 				Add the things you actually want. Guests can buy them, or chip in cash towards the bigger
 				ones — and by default you won't see who claimed what, so the surprise holds.
 			</p>
-			<button
+			<button type="button"
 				on:click={createRegistry}
 				disabled={creating}
 				class="mt-5 rounded-md bg-[#F31A7C] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#d81869] disabled:opacity-50"
@@ -430,7 +457,7 @@
 					</p>
 				</div>
 			</div>
-			<button
+			<button type="button"
 				on:click={openNewItem}
 				class="flex items-center gap-1.5 rounded-md bg-[#F31A7C] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#d81869]"
 			>
@@ -524,13 +551,13 @@
 							{/if}
 
 							<div class="mt-auto flex gap-2 pt-3">
-								<button
+								<button type="button"
 									on:click={() => openEditItem(item)}
 									class="flex-1 rounded-md bg-[#EBECED] px-2 py-1.5 text-xs font-medium text-[#5D646F] hover:bg-gray-200"
 								>
 									Edit
 								</button>
-								<button
+								<button type="button"
 									on:click={() => removeItem(item)}
 									aria-label="Remove gift"
 									class="rounded-md px-2 py-1.5 text-xs text-gray-400 hover:bg-red-50 hover:text-red-600"
@@ -551,12 +578,35 @@
 		</p>
 
 		<h3 class="mb-2 text-sm font-semibold text-gray-700">Cash gifts</h3>
-		{#if contributions.length === 0}
+		{#if contributionsError}
+			<InlineRetry class="mb-6" message="Cash gifts couldn't be loaded." onRetry={loadContributions} />
+		{:else if contributions.length === 0}
 			<div class="mb-6 rounded-xl border border-dashed border-gray-200 p-6 text-center text-sm text-[#83808D]">
 				No cash gifts yet.
 			</div>
 		{:else}
-			<div class="mb-6 overflow-x-auto rounded-xl bg-[#FDFDFD] shadow-sm">
+			<!-- P2-12 — phones get stacked cards; the four-column table starts at md. -->
+			<div class="mb-6 space-y-2 md:hidden">
+				{#each contributions as c (c._id)}
+					<div class="rounded-xl bg-[#FDFDFD] p-4 shadow-sm">
+						<div class="flex items-start justify-between gap-3">
+							<div class="min-w-0">
+								<p class="truncate text-sm font-medium text-gray-900">{c.contributorName}</p>
+								<p class="truncate text-xs text-[#83808D]">{c.contributorEmail}</p>
+							</div>
+							<div class="shrink-0 text-right">
+								<p class="text-sm font-medium">{formatMoney(c.amountKobo, c.currency)}</p>
+								<p class="text-xs text-[#83808D]">net {formatMoney(c.netKobo, c.currency)}</p>
+							</div>
+						</div>
+						{#if c.message}
+							<p class="mt-2 text-sm text-[#5D646F]">{c.message}</p>
+						{/if}
+						<p class="mt-2 text-xs text-[#83808D]">{fmtDate(c.paidAt)}</p>
+					</div>
+				{/each}
+			</div>
+			<div class="mb-6 hidden overflow-x-auto rounded-xl bg-[#FDFDFD] shadow-sm md:block">
 				<table class="w-full min-w-[560px] text-left text-sm">
 					<thead class="border-b border-gray-100 text-xs text-[#83808D]">
 						<tr>
@@ -631,8 +681,8 @@
 					click twice.
 				</p>
 			</div>
-			{#if unthanked.length > 0}
-				<button
+			{#if unthanked.length > 0 && !contributionsError}
+				<button type="button"
 					on:click={thankAll}
 					disabled={thanking}
 					class="flex items-center gap-1.5 rounded-md bg-[#F31A7C] px-3 py-2 text-sm font-medium text-white hover:bg-[#d81869] disabled:opacity-50"
@@ -643,7 +693,9 @@
 			{/if}
 		</div>
 
-		{#if contributions.length === 0}
+		{#if contributionsError}
+			<InlineRetry message="Cash gifts couldn't be loaded, so nobody can be thanked yet." onRetry={loadContributions} />
+		{:else if contributions.length === 0}
 			<div class="rounded-xl border border-dashed border-gray-200 p-8 text-center text-sm text-[#83808D]">
 				No cash gifts to thank anyone for yet.
 			</div>
@@ -666,7 +718,7 @@
 								Thanked
 							</span>
 						{:else}
-							<button
+							<button type="button"
 								on:click={() => thankOne(c)}
 								class="rounded-md bg-[#EBECED] px-2.5 py-1.5 text-xs font-medium text-[#5D646F] hover:bg-gray-200"
 							>
@@ -771,7 +823,7 @@
 					<p class="mb-1 text-xs font-medium text-gray-700">Share link</p>
 					<div class="flex items-center gap-2">
 						<code class="flex-1 truncate rounded bg-white px-2 py-1.5 text-xs">{shareUrl}</code>
-						<button
+						<button type="button"
 							on:click={copyShareLink}
 							class="rounded-md bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800"
 						>
@@ -781,7 +833,7 @@
 				</div>
 			{/if}
 
-			<button
+			<button type="button"
 				on:click={saveSettings}
 				disabled={savingSettings}
 				class="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
@@ -794,11 +846,26 @@
 
 <!-- Item editor -->
 {#if showItemModal}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-		<div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6">
+	<div
+		use:modal={{ onClose: closeItemModal, closeOnEscape: !savingItem, disabled: savingItem, initialFocus: '#i-title' }}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="gift-item-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={savingItem}
+			on:click={closeItemModal}
+		></button>
+		<div class="relative z-10 max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6">
 			<div class="mb-4 flex items-center justify-between">
-				<h3 class="text-lg font-semibold">{editingItem ? 'Edit gift' : 'Add a gift'}</h3>
-				<button on:click={() => (showItemModal = false)} aria-label="Close" class="text-gray-400 hover:text-gray-600">
+				<h3 id="gift-item-title" class="text-lg font-semibold">{editingItem ? 'Edit gift' : 'Add a gift'}</h3>
+				<button type="button" on:click={closeItemModal} disabled={savingItem} aria-label="Close" class="text-gray-400 hover:text-gray-600 disabled:opacity-50">
 					<Icon icon="mdi:close" class="text-xl" />
 				</button>
 			</div>
@@ -906,16 +973,17 @@
 			</div>
 
 			<div class="mt-6 flex gap-2">
-				<button
+				<button type="button"
 					on:click={saveItem}
 					disabled={savingItem || !fTitle.trim()}
 					class="flex-1 rounded-md bg-[#F31A7C] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#d81869] disabled:opacity-50"
 				>
 					{savingItem ? 'Saving…' : editingItem ? 'Save changes' : 'Add gift'}
 				</button>
-				<button
-					on:click={() => (showItemModal = false)}
-					class="rounded-md bg-[#EBECED] px-4 py-2.5 text-sm font-medium text-[#5D646F] hover:bg-gray-200"
+				<button type="button"
+					on:click={closeItemModal}
+					disabled={savingItem}
+					class="rounded-md bg-[#EBECED] px-4 py-2.5 text-sm font-medium text-[#5D646F] hover:bg-gray-200 disabled:opacity-50"
 				>
 					Cancel
 				</button>

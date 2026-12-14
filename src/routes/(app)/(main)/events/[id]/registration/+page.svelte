@@ -139,7 +139,12 @@
 		{#if error}
 			<div class="mb-4 flex items-center justify-between rounded-lg bg-red-50 px-4 py-3">
 				<p class="text-sm text-red-600">{error}</p>
-				<button on:click={() => (error = '')} class="text-red-400 hover:text-red-600">✕</button>
+				<button
+					type="button"
+					aria-label="Dismiss error"
+					on:click={() => (error = '')}
+					class="flex h-11 w-11 shrink-0 items-center justify-center text-red-400 hover:text-red-600"
+				>✕</button>
 			</div>
 		{/if}
 		<!-- Event Header -->

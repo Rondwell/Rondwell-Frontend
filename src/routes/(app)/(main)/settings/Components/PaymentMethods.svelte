@@ -6,24 +6,42 @@
 		removeBankAccount,
 		resolveBankAccount,
 	} from '$lib/services/wallet.services';
+	import { modal } from '$lib/actions/modal';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { authState } from '$lib/stores/auth.store';
+	import { toast } from '$lib/stores/toast.store';
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
 	import { clickOutside } from '$lib/utils/constant';
 	import { portal } from '$lib/utils/portal';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import { fade, scale } from 'svelte/transition';
 	import SettingsLinkCard from './SettingsLinkCard.svelte';
 
+	type BankAccount = { id: string; bankName: string; accountNumber: string; accountName: string };
+
 	$: isOrganizer = $authState.activeProfile?.role === 'ORGANIZER';
 
 	// Bank accounts
-	let bankAccounts: { id: string; bankName: string; accountNumber: string; accountName: string }[] = [];
+	let bankAccounts: BankAccount[] = [];
 	let loadingBanks = true;
+	let banksError = '';
 	let showAddBankModal = false;
+
+	/**
+	 * Removal is confirmed in-app. The payment service deactivates the account
+	 * (it is not hard-deleted), and an inactive account is refused for any new
+	 * withdrawal — the dialog says exactly that.
+	 */
+	let removeTarget: BankAccount | null = null;
+	let removingBank = false;
+	let removeBankError = '';
 
 	// Add bank form
 	let banks: { name: string; code: string }[] = [];
+	let bankListError = '';
 	let bankSearchQuery = '';
 	let showBankDropdown = false;
 	let selectedBank: { name: string; code: string } | null = null;
@@ -44,6 +62,7 @@
 
 	async function loadBankAccounts() {
 		loadingBanks = true;
+		banksError = '';
 		try {
 			const result: any = await getBankAccounts();
 			const items = Array.isArray(result) ? result : result?.items ?? result?.data?.items ?? result?.data ?? [];
@@ -54,19 +73,37 @@
 				accountName: b.accountName
 			}));
 		} catch (e: any) {
-			console.error('Failed to load bank accounts:', e);
+			// Shown instead of "No bank accounts added yet", which would be untrue.
+			banksError = financialErrorMessage(e);
+			reportNonFatal('settings-payments:bank-accounts', e);
 		} finally {
 			loadingBanks = false;
 		}
 	}
 
 	async function loadBankList() {
+		bankListError = '';
 		try {
 			const result: any = await getBankList();
 			const items = Array.isArray(result) ? result : result?.data ?? [];
 			banks = items.map((b: any) => ({ name: b.name ?? b.bankName, code: b.code ?? b.bankCode }));
 		} catch (e: any) {
-			console.error('Failed to load bank list:', e);
+			bankListError = "We couldn't load the list of banks.";
+			reportNonFatal('settings-payments:bank-list', e);
+		}
+	}
+
+	function closeAddBankModal() {
+		if (addingBank) return;
+		showAddBankModal = false;
+		showBankDropdown = false;
+	}
+
+	/** Escape closes the open bank list first, not the whole dialog. */
+	function handleBankSearchKeydown(event: KeyboardEvent) {
+		if (event.key === 'Escape' && showBankDropdown) {
+			event.preventDefault();
+			showBankDropdown = false;
 		}
 	}
 
@@ -108,7 +145,8 @@
 			bankSearchQuery = '';
 			newAccountNumber = '';
 			newAccountName = '';
-			showAddBankModal = false;
+			addingBank = false;
+			closeAddBankModal();
 		} catch (e: any) {
 			// FE-P2-08: surface BENEFICIARY_NAME_MISMATCH / PENDING_REVIEW etc with specific copy.
 			addBankError = financialErrorMessage(e);
@@ -117,14 +155,38 @@
 		}
 	}
 
-	async function deleteBank(id: string) {
-		if (!confirm('Remove this bank account?')) return;
+	function askRemoveBank(bank: BankAccount) {
+		removeBankError = '';
+		removeTarget = bank;
+	}
+
+	function cancelRemoveBank() {
+		if (removingBank) return;
+		removeTarget = null;
+		removeBankError = '';
+	}
+
+	async function confirmRemoveBank() {
+		const bank = removeTarget;
+		if (!bank || removingBank) return;
+		removingBank = true;
+		removeBankError = '';
 		try {
-			await removeBankAccount(id);
-			bankAccounts = bankAccounts.filter((b) => b.id !== id);
+			await removeBankAccount(bank.id);
+			bankAccounts = bankAccounts.filter((b) => b.id !== bank.id);
+			toast.success(`${bank.bankName} account removed.`);
+			removeTarget = null;
 		} catch (e: any) {
-			console.error('Failed to remove bank account:', e);
+			// Keep the dialog open with the reason so the user can retry.
+			removeBankError = financialErrorMessage(e);
+		} finally {
+			removingBank = false;
 		}
+	}
+
+	function maskAccount(accountNumber: string): string {
+		const digits = String(accountNumber ?? '');
+		return digits.length > 4 ? `••••${digits.slice(-4)}` : digits;
 	}
 </script>
 
@@ -150,7 +212,14 @@
 			</button>
 		</div>
 
-		{#if loadingBanks}
+		{#if banksError}
+			<InlineRetry
+				message="We couldn't load your bank accounts."
+				detail={banksError}
+				onRetry={loadBankAccounts}
+				retrying={loadingBanks}
+			/>
+		{:else if loadingBanks}
 			<div class="space-y-3">
 				{#each [1, 2] as _}
 					<div class="flex animate-pulse items-center justify-between rounded-xl border border-gray-100 bg-[#FAFAFC] p-4">
@@ -179,9 +248,9 @@
 						</div>
 						<button
 							type="button"
-							on:click={() => deleteBank(bank.id)}
-							aria-label="Remove bank account"
-							class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-gray-400 transition hover:bg-red-50 hover:text-red-600"
+							on:click={() => askRemoveBank(bank)}
+							aria-label="Remove {bank.bankName} account {maskAccount(bank.accountNumber)}"
+							class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-gray-400 transition hover:bg-red-50 hover:text-red-600"
 						>
 							<Icon icon="mdi:trash-can-outline" class="text-lg" />
 						</button>
@@ -197,21 +266,23 @@
 		{/if}
 	</section>
 
-	<!-- Payment Cards (Coming Soon) -->
+	<!--
+		Payment cards. Card details are entered on Paystack's hosted checkout for
+		each payment; no web flow saves a card to the account, so there is nothing
+		to list or manage here — just say how card payments work.
+	-->
 	<section class="rounded-2xl border border-gray-200/80 bg-white p-4 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6">
-		<div class="mb-4 flex items-start gap-3">
+		<div class="flex items-start gap-3">
 			<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-[#513BE2] sm:h-10 sm:w-10">
-				<Icon icon="mdi:credit-card-outline" class="text-xl" />
+				<Icon icon="mdi:credit-card-lock-outline" class="text-xl" />
 			</div>
 			<div>
 				<h2 class="text-base font-bold tracking-tight text-[#17161E] sm:text-lg">Payment Cards</h2>
-				<p class="mt-0.5 text-xs text-[#6B6878] sm:text-sm">Saved cards for ticket purchases and subscriptions.</p>
+				<p class="mt-0.5 text-xs leading-relaxed text-[#6B6878] sm:text-sm">
+					You enter your card on Paystack's secure checkout each time you pay for tickets, bookings or a
+					subscription. Rondwell never sees or stores your full card number.
+				</p>
 			</div>
-		</div>
-		<div class="flex flex-col items-center justify-center rounded-xl border border-dashed border-gray-200 bg-[#FAFAFC] py-8 text-center">
-			<Icon icon="mdi:credit-card-clock-outline" class="mb-1.5 text-3xl text-gray-300" />
-			<p class="text-sm font-medium text-[#17161E]">Card management coming soon</p>
-			<p class="mt-0.5 text-xs text-[#6B6878]">Saved payment cards for one-click checkout will appear here.</p>
 		</div>
 	</section>
 
@@ -271,50 +342,61 @@
 {#if showAddBankModal}
 <div
 	use:portal
-	on:click={() => (showAddBankModal = false)}
-	on:keydown={(e) => e.key === 'Escape' && (showAddBankModal = false)}
+	use:modal={{ onClose: closeAddBankModal, closeOnEscape: !addingBank, disabled: addingBank, initialFocus: '#pm-bank-search' }}
 	class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-4 backdrop-blur-sm"
 	role="dialog"
 	aria-modal="true"
-	tabindex="-1"
+	aria-labelledby="pm-add-bank-title"
 	transition:fade={{ duration: 140 }}
 >
+<button
+	type="button"
+	data-modal-backdrop
+	tabindex="-1"
+	aria-label="Close dialog"
+	class="fixed inset-0 cursor-default"
+	disabled={addingBank}
+	on:click={closeAddBankModal}
+></button>
 <div
-	class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200/80 bg-white shadow-2xl"
-	role="document"
-	on:click|stopPropagation
-	on:keydown|stopPropagation
+	class="relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200/80 bg-white shadow-2xl"
 	transition:scale={{ duration: 160, start: 0.97 }}
 >
 	<div class="p-5 sm:p-6">
 		<div class="mb-5 flex items-center justify-between">
 			<div>
-				<h2 class="text-lg font-bold tracking-tight text-[#17161E] sm:text-xl">Add Bank Account</h2>
+				<h2 id="pm-add-bank-title" class="text-lg font-bold tracking-tight text-[#17161E] sm:text-xl">Add Bank Account</h2>
 				<p class="mt-0.5 text-xs text-[#6B6878]">Used for wallet withdrawals and payouts.</p>
 			</div>
 			<button
 				type="button"
-				on:click={() => (showAddBankModal = false)}
-				aria-label="Close modal"
-				class="flex h-8 w-8 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+				on:click={closeAddBankModal}
+				disabled={addingBank}
+				aria-label="Close"
+				class="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50"
 			>
 				<Icon icon="mdi:close" class="text-lg" />
 			</button>
 		</div>
 
 		{#if addBankError}
-			<p class="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700 sm:text-sm">{addBankError}</p>
+			<p class="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700 sm:text-sm" role="alert">{addBankError}</p>
 		{/if}
 
 		<div class="mb-4">
 			<label for="pm-bank-search" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">Bank Name</label>
+			{#if bankListError}
+				<InlineRetry compact class="mb-1.5" message={bankListError} onRetry={loadBankList} />
+			{/if}
 			<div use:clickOutside={() => (showBankDropdown = false)} class="relative">
 				<input
 					id="pm-bank-search"
 					type="text"
+					autocomplete="off"
 					bind:value={bankSearchQuery}
 					on:focus={() => (showBankDropdown = true)}
 					on:input={() => { showBankDropdown = true; selectedBank = null; }}
+					on:keydown={handleBankSearchKeydown}
 					placeholder="Search for a bank..."
 					class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-base text-[#17161E] placeholder:text-gray-400 outline-none transition focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 sm:text-sm"
 				/>
@@ -379,3 +461,20 @@
 </div>
 </div>
 {/if}
+
+<!-- One dialog for the whole list, driven by `removeTarget`. -->
+<ConfirmModal
+	open={removeTarget !== null}
+	title="Remove this bank account?"
+	message={removeTarget
+		? `${removeTarget.bankName} ${maskAccount(removeTarget.accountNumber)} (${removeTarget.accountName}) will no longer be available for wallet withdrawals or payouts.`
+		: ''}
+	detail="Withdrawals already sent to it are not affected. This can't be undone here: the same account number can't be added back afterwards."
+	confirmLabel={removingBank ? 'Removing…' : 'Remove account'}
+	cancelLabel="Keep account"
+	danger
+	busy={removingBank}
+	errorMessage={removeBankError || null}
+	onConfirm={confirmRemoveBank}
+	onCancel={cancelRemoveBank}
+/>

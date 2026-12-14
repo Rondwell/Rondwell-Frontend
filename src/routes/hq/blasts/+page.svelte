@@ -31,6 +31,9 @@
 	} from '$lib/services/adminBlast.services';
 	import { sanitizeHtml } from '$lib/security/sanitizeHtml';
 	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
+	import { toast } from '$lib/stores/toast.store';
+	import { modal } from '$lib/actions/modal';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
 	import Select from '$lib/components/hq/PlanSelect.svelte';
 	// The same date/time pickers the organizer-facing platform uses, so a
 	// scheduled broadcast is picked exactly the way a scheduled event is.
@@ -131,6 +134,24 @@
 	let testing = false;
 	let confirmSend = false;
 	let showPreview = false;
+	/** Composer content as last loaded/saved; Escape or a backdrop click never silently discards edits. */
+	let composerBaseline = '';
+	let discardConfirmOpen = false;
+
+	// ── List actions (one ConfirmModal for the whole list) ───────────────
+	type BlastAction = 'send' | 'cancel' | 'delete';
+	let pendingAction: { kind: BlastAction; blast: EmailBlast } | null = null;
+	let actionBusy = false;
+	let actionError = '';
+
+	/**
+	 * Sends from the list need the operator to type SEND when the broadcast
+	 * targets everyone or at least this many recipients. At that size a
+	 * mistaken send is a platform-wide incident: it cannot be recalled, and the
+	 * unsubscribes and spam complaints it draws hurt deliverability for every
+	 * Rondwell email. Smaller custom and test lists keep a one-step confirm.
+	 */
+	const TYPED_CONFIRM_MIN_RECIPIENTS = 1000;
 
 	let emailEditor: Readable<Editor>;
 	let showLinkInput = false;
@@ -323,16 +344,47 @@
 		showPreview = false;
 	}
 
+	/** Everything the operator can type or pick; the send mode alone is not content. */
+	function composerFingerprint(): string {
+		return JSON.stringify([
+			subject,
+			heading,
+			previewText,
+			htmlContent,
+			heroImageUrl,
+			ctaEnabled,
+			ctaText,
+			ctaUrl,
+			ctaColor,
+			ctaTextColor,
+			ctaStyle,
+			audience,
+			customEmailsRaw,
+			channelEmail,
+			channelInApp,
+			inAppTitle,
+			inAppBody,
+			scheduledDate?.getTime() ?? null,
+			scheduledTime
+		]);
+	}
+
+	function markComposerPristine() {
+		composerBaseline = composerFingerprint();
+	}
+
 	function openComposer() {
 		resetComposer();
 		showComposer = true;
 		initEditor('');
+		markComposerPristine();
 		refreshCounts();
 	}
 
 	async function openForEdit(id: string) {
 		resetComposer();
 		showComposer = true;
+		markComposerPristine();
 		try {
 			const b = await getBlast(id);
 			editingId = b._id;
@@ -368,17 +420,40 @@
 				mode = 'draft';
 			}
 			initEditor(b.htmlContent);
+			markComposerPristine();
 			refreshCounts();
 		} catch (e: any) {
 			composerError = e?.message || 'Could not load that broadcast';
 			initEditor('');
+			markComposerPristine();
 		}
 	}
 
 	function closeComposer() {
+		discardConfirmOpen = false;
 		showComposer = false;
 		$emailEditor?.destroy();
 		load();
+	}
+
+	/**
+	 * Escape and backdrop clicks: collapse an open picker/popover first, and
+	 * ask before throwing away unsaved content (closing destroys the editor).
+	 */
+	function requestCloseComposer() {
+		if (saving || testing) return;
+		if (showDatePicker || showTimePicker || showLinkInput || showImageUrlInput) {
+			showDatePicker = false;
+			showTimePicker = false;
+			showLinkInput = false;
+			showImageUrlInput = false;
+			return;
+		}
+		if (composerFingerprint() !== composerBaseline) {
+			discardConfirmOpen = true;
+			return;
+		}
+		closeComposer();
 	}
 
 	function refreshCounts() {
@@ -514,6 +589,7 @@
 				await sendBlast(saved._id);
 			}
 
+			markComposerPristine();
 			successMsg =
 				mode === 'now'
 					? 'Your broadcast is going out now.'
@@ -552,34 +628,109 @@
 		}
 	}
 
-	async function handleSendExisting(b: EmailBlast) {
-		if (!window.confirm(`Send "${b.subject}" to ${b.recipientCount.toLocaleString()} people now?`))
-			return;
-		try {
-			await sendBlast(b._id);
-			load();
-		} catch (e: any) {
-			listError = e?.message || 'Could not send that broadcast';
-		}
+	function requestBlastAction(kind: BlastAction, blast: EmailBlast) {
+		actionError = '';
+		pendingAction = { kind, blast };
 	}
 
-	async function handleCancel(b: EmailBlast) {
-		if (!window.confirm(`Cancel "${b.subject}"?`)) return;
-		try {
-			await cancelBlast(b._id);
-			load();
-		} catch (e: any) {
-			listError = e?.message || 'Could not cancel that broadcast';
-		}
+	function closeBlastAction() {
+		if (actionBusy) return;
+		pendingAction = null;
+		actionError = '';
 	}
 
-	async function handleDelete(b: EmailBlast) {
-		if (!window.confirm(`Delete "${b.subject}"? This cannot be undone.`)) return;
+	function channelLabel(b: EmailBlast): string {
+		if (b.channels?.email && b.channels?.inApp) return 'email and in-app notification';
+		return b.channels?.inApp ? 'in-app notification' : 'email';
+	}
+
+	function people(n: number): string {
+		return `${n.toLocaleString()} ${n === 1 ? 'person' : 'people'}`;
+	}
+
+	type ActionCopy = {
+		title: string;
+		message: string;
+		detail: string;
+		confirmLabel: string;
+		cancelLabel: string;
+		tone: 'danger' | 'warning';
+		phrase: string;
+	};
+
+	// Copy mirrors admin-service: send/cancel only apply to DRAFT or SCHEDULED,
+	// cancel keeps the record as CANCELLED (never sendable again), and delete
+	// is a hard `deleteOne`.
+	function blastActionCopy(kind: BlastAction, b: EmailBlast): ActionCopy {
+		const scheduled = b.status === 'SCHEDULED' && b.scheduledAt ? fmtDate(b.scheduledAt) : '';
+		if (kind === 'send') {
+			const large =
+				b.audience === 'ALL' || (b.recipientCount ?? 0) >= TYPED_CONFIRM_MIN_RECIPIENTS;
+			// The dispatcher drops marketing opt-outs unless the blast explicitly disables that.
+			const optOutNote =
+				b.filters?.respectOptOut === false ? '' : ' Users who opted out of marketing are skipped.';
+			return {
+				title: 'Send this broadcast now?',
+				message: `"${b.subject}" goes out immediately to about ${people(b.recipientCount ?? 0)} by ${channelLabel(b)}.`,
+				detail: `${scheduled ? `It was scheduled for ${scheduled}; this sends it now instead. ` : ''}A sent broadcast cannot be recalled.${optOutNote}`,
+				confirmLabel: 'Send now',
+				cancelLabel: 'Not yet',
+				tone: 'warning',
+				phrase: large ? 'SEND' : ''
+			};
+		}
+		if (kind === 'cancel') {
+			return {
+				title: 'Cancel this broadcast?',
+				message: `"${b.subject}" will not be sent${scheduled ? ` on ${scheduled}` : ''}.`,
+				detail: 'It stays in the list as Cancelled for the record and cannot be edited or sent again.',
+				confirmLabel: 'Cancel broadcast',
+				cancelLabel: 'Keep it',
+				tone: 'warning',
+				phrase: ''
+			};
+		}
+		return {
+			title: 'Delete this broadcast?',
+			message: `"${b.subject}" will be permanently deleted. This cannot be undone.`,
+			detail: scheduled ? `Its scheduled send on ${scheduled} is removed with it.` : '',
+			confirmLabel: 'Delete',
+			cancelLabel: 'Keep it',
+			tone: 'danger',
+			phrase: ''
+		};
+	}
+
+	$: actionCopy = pendingAction ? blastActionCopy(pendingAction.kind, pendingAction.blast) : null;
+
+	async function runBlastAction() {
+		const current = pendingAction;
+		if (!current || actionBusy) return;
+		actionBusy = true;
+		actionError = '';
 		try {
-			await deleteBlast(b._id);
+			if (current.kind === 'send') {
+				await sendBlast(current.blast._id);
+				toast.success(`"${current.blast.subject}" is going out now.`);
+			} else if (current.kind === 'cancel') {
+				await cancelBlast(current.blast._id);
+				toast.success(`"${current.blast.subject}" cancelled.`);
+			} else {
+				await deleteBlast(current.blast._id);
+				toast.success(`"${current.blast.subject}" deleted.`);
+			}
+			pendingAction = null;
 			load();
 		} catch (e: any) {
-			listError = e?.message || 'Could not delete that broadcast';
+			actionError =
+				e?.message ||
+				(current.kind === 'send'
+					? 'Could not send that broadcast'
+					: current.kind === 'cancel'
+						? 'Could not cancel that broadcast'
+						: 'Could not delete that broadcast');
+		} finally {
+			actionBusy = false;
 		}
 	}
 
@@ -721,34 +872,38 @@
 								{#if ['DRAFT', 'SCHEDULED'].includes(b.status)}
 									{#if canCreate}
 										<button
+											type="button"
 											on:click={() => openForEdit(b._id)}
 											class="rounded-lg p-2 text-gray-400 hover:bg-gray-50 hover:text-gray-700"
-											aria-label="Edit"
+											aria-label="Edit broadcast"
 										>
 											<Icon icon="mdi:pencil-outline" class="text-base" />
 										</button>
 									{/if}
 									{#if canSend}
 										<button
-											on:click={() => handleSendExisting(b)}
+											type="button"
+											on:click={() => requestBlastAction('send', b)}
 											class="rounded-lg p-2 text-gray-400 hover:bg-gray-50 hover:text-green-600"
-											aria-label="Send now"
+											aria-label="Send broadcast now"
 										>
 											<Icon icon="mdi:send-outline" class="text-base" />
 										</button>
 										<button
-											on:click={() => handleCancel(b)}
+											type="button"
+											on:click={() => requestBlastAction('cancel', b)}
 											class="rounded-lg p-2 text-gray-400 hover:bg-gray-50 hover:text-amber-600"
-											aria-label="Cancel"
+											aria-label="Cancel broadcast"
 										>
 											<Icon icon="mdi:cancel" class="text-base" />
 										</button>
 									{/if}
 									{#if canDelete}
 										<button
-											on:click={() => handleDelete(b)}
+											type="button"
+											on:click={() => requestBlastAction('delete', b)}
 											class="rounded-lg p-2 text-gray-400 hover:bg-gray-50 hover:text-red-600"
-											aria-label="Delete"
+											aria-label="Delete broadcast"
 										>
 											<Icon icon="mdi:trash-can-outline" class="text-base" />
 										</button>
@@ -787,10 +942,27 @@
 		footer actions below the fold on mobile Safari/Chrome.
 	-->
 	<div
+		use:modal={{
+			onClose: requestCloseComposer,
+			closeOnEscape: !saving && !testing,
+			disabled: saving
+		}}
 		class="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 backdrop-blur-sm sm:items-center sm:px-3 sm:py-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="blast-composer-title"
 	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close composer"
+			class="fixed inset-0 cursor-default"
+			disabled={saving || testing}
+			on:click={requestCloseComposer}
+		></button>
 		<div
-			class="flex h-[100dvh] w-full flex-col bg-white shadow-xl sm:h-full sm:max-h-[94vh] sm:max-w-3xl sm:rounded-xl"
+			class="relative z-10 flex h-[100dvh] w-full flex-col bg-white shadow-xl sm:h-full sm:max-h-[94vh] sm:max-w-3xl sm:rounded-xl"
 		>
 			<!-- Header -->
 			<div
@@ -803,7 +975,7 @@
 						<Icon icon="mdi:bullhorn-variant-outline" class="h-5 w-5 text-white" />
 					</div>
 					<div class="min-w-0">
-						<h2 class="truncate font-semibold text-gray-800">
+						<h2 id="blast-composer-title" class="truncate font-semibold text-gray-800">
 							{editingId ? 'Edit broadcast' : 'New broadcast'}
 						</h2>
 						<p class="truncate text-xs text-[#A5A6A6]">Sent from Rondwell to your users</p>
@@ -843,8 +1015,10 @@
 						</span>
 					{/if}
 					<button
-						class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EBECED]"
+						type="button"
+						class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EBECED] disabled:opacity-50"
 						on:click={closeComposer}
+						disabled={saving}
 						aria-label="Close"
 					>
 						<Icon icon="mdi:close" class="text-lg text-gray-700" />
@@ -1683,6 +1857,34 @@
 		</div>
 	</div>
 {/if}
+
+<!-- P1-6 — list send / cancel / delete (replaces the native browser confirms). -->
+<ConfirmModal
+	open={pendingAction !== null}
+	title={actionCopy?.title ?? ''}
+	message={actionCopy?.message ?? ''}
+	detail={actionCopy?.detail ?? ''}
+	confirmLabel={actionCopy?.confirmLabel ?? 'Confirm'}
+	cancelLabel={actionCopy?.cancelLabel ?? 'Cancel'}
+	tone={actionCopy?.tone ?? 'warning'}
+	confirmPhrase={actionCopy?.phrase ?? ''}
+	busy={actionBusy}
+	errorMessage={actionError || null}
+	onConfirm={runBlastAction}
+	onCancel={closeBlastAction}
+/>
+
+<!-- Escape / backdrop on a composer with unsaved edits. -->
+<ConfirmModal
+	open={discardConfirmOpen}
+	title="Discard this broadcast?"
+	message="Your unsaved changes will be lost. Save it as a draft first if you want to come back to it."
+	confirmLabel="Discard"
+	cancelLabel="Keep editing"
+	tone="warning"
+	onConfirm={closeComposer}
+	onCancel={() => (discardConfirmOpen = false)}
+/>
 
 <style>
 	:global(.ProseMirror) {

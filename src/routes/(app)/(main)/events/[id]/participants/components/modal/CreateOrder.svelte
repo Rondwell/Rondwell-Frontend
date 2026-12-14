@@ -1,7 +1,13 @@
+<script module lang="ts">
+	let instanceCount = 0;
+</script>
+
 <script lang="ts">
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher } from 'svelte';
 	import OrderSummary from './OrderSummary.svelte';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getVendorPublicProducts } from '$lib/services/vendor.services';
 
 	const dispatch = createEventDispatcher();
@@ -11,6 +17,8 @@
 	export let speakerData: any = null;
 	export let eventId = '';
 	let showSummary = false;
+
+	const uid = `create-order-${++instanceCount}`;
 
 	$: vendorName = speakerData?.displayName || speakerData?.applicationDetails?.companyName || 'Vendor';
 	$: vendorUserId = speakerData?.participantUserId || speakerData?.participantProfileId || '';
@@ -55,6 +63,10 @@
 	// Trigger load whenever the modal is opened for a vendor.
 	$: if (open && vendorUserId) loadCatalog();
 
+	function close() {
+		open = false;
+	}
+
 	function addToOrder(item: any) {
 		if (!selectedItems.find(s => s.id === item.id)) {
 			selectedItems = [...selectedItems, { ...item, quantity: 1 }];
@@ -78,33 +90,54 @@
 </script>
 
 {#if open}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
-		<div class="animate-fadeIn max-h-180 w-full max-w-2xl rounded-2xl bg-[#FDFCFB] px-4 py-6 shadow-xl md:max-h-150 md:p-6">
+	<div
+		use:modal={{ onClose: close }}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="{uid}-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			on:click={close}
+		></button>
+		<div class="animate-fadeIn relative z-10 max-h-180 w-full max-w-2xl rounded-2xl bg-[#FDFCFB] px-4 py-6 shadow-xl md:max-h-150 md:p-6">
 			<div class="relative flex w-full flex-col items-center">
 				<div class="mb-3 flex h-18 w-18 items-center justify-center rounded-full bg-gray-100">
 					<div class="flex h-10 w-10 items-center justify-center rounded-full bg-white shadow-2xl">
 						<Icon icon="mdi:cart-outline" class="text-2xl" />
 					</div>
 				</div>
-				<h2 class="text-xl font-semibold text-gray-800">Order Services from {vendorName}</h2>
+				<h2 id="{uid}-title" class="text-xl font-semibold text-gray-800">Order Services from {vendorName}</h2>
 				<p class="text-sm text-gray-500">Select products or services from the vendor's catalog.</p>
-				<button class="absolute top-0 right-0 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[#EBECED]" on:click={() => (open = false)}>
-					<Icon icon="mdi:close" class="text-lg font-bold" />
+				<button
+					type="button"
+					aria-label="Close"
+					class="absolute -top-1.5 -right-1.5 flex h-11 w-11 cursor-pointer items-center justify-center rounded-full"
+					on:click={close}
+				>
+					<span class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EBECED]">
+						<Icon icon="mdi:close" class="text-lg font-bold" />
+					</span>
 				</button>
 			</div>
 
 			<div class="custom-scrollbar mt-6 h-80 overflow-y-auto rounded-lg border p-4 md:h-60">
 				<div class="mb-4 flex items-center gap-2">
 					<div class="relative w-full max-w-xl">
-						<input type="text" bind:value={searchQuery} placeholder="Search products or services..." class="h-[43px] w-full rounded-lg bg-[#FFFFFF] py-2 pr-4 pl-10 text-[#C5C6C6] focus:ring-0 focus:outline-none" />
+						<input type="text" aria-label="Search {vendorName}'s products or services" bind:value={searchQuery} placeholder="Search products or services..." class="h-[43px] w-full rounded-lg bg-[#FFFFFF] py-2 pr-4 pl-10 text-[#C5C6C6] focus:ring-0 focus:outline-none" />
 						<span class="absolute top-2.5 left-3 text-gray-400">
-							<img src="/search-favorite.png" alt="search icon" class="h-5 w-5" />
+							<img src="/search-favorite.png" alt="" class="h-5 w-5" />
 						</span>
 					</div>
 				</div>
 
 				{#if selectedItems.length > 0}
-					<div class="mb-3 rounded-md bg-green-50 p-2 text-sm text-green-700">
+					<div class="mb-3 rounded-md bg-green-50 p-2 text-sm text-green-700" role="status">
 						{selectedItems.length} item{selectedItems.length > 1 ? 's' : ''} selected
 					</div>
 				{/if}
@@ -115,7 +148,7 @@
 						Loading {vendorName}'s catalog…
 					</div>
 				{:else if catalogError}
-					<div class="rounded-md bg-red-50 p-3 text-sm text-red-600">{catalogError}</div>
+					<InlineRetry message="Couldn't load {vendorName}'s catalog." detail={catalogError} onRetry={loadCatalog} />
 				{:else if filteredCatalog.length === 0}
 					<div class="flex flex-col items-center justify-center py-10 text-center text-sm text-gray-400">
 						<Icon icon="mdi:package-variant" class="mb-2 h-8 w-8" />
@@ -138,17 +171,17 @@
 							</div>
 
 							{#if isSelected}
-								<button on:click={() => removeFromOrder(item.id)} class="flex w-35 items-center gap-2 rounded-md bg-red-100 px-2 py-1 text-sm text-red-600">
+								<button type="button" aria-label="Remove {item.title}" on:click={() => removeFromOrder(item.id)} class="flex min-h-[44px] w-35 items-center gap-2 rounded-md bg-red-100 px-2 py-1 text-sm text-red-600">
 									<Icon icon="mdi:close" class="h-4 w-4" /> Remove
 								</button>
 							{:else if item.type === 'fixed'}
-								<button on:click={() => addToOrder(item)} class="flex w-35 items-center gap-2 rounded-md bg-gray-200 px-2 py-1 text-sm text-gray-600">
+								<button type="button" aria-label="Add to order: {item.title}" on:click={() => addToOrder(item)} class="flex min-h-[44px] w-35 items-center gap-2 rounded-md bg-gray-200 px-2 py-1 text-sm text-gray-600">
 									<Icon icon="mdi:plus" class="h-5 w-5" /> Add to order
 								</button>
 							{:else}
-								<button on:click={() => addToOrder(item)} class="flex w-35 items-center gap-2 rounded-md bg-gray-200 px-2 py-1 text-sm text-gray-600">
+								<button type="button" aria-label="Request Quote: {item.title}" on:click={() => addToOrder(item)} class="flex min-h-[44px] w-35 items-center gap-2 rounded-md bg-gray-200 px-2 py-1 text-sm text-gray-600">
 									Request Quote
-									<img src="/send-icon.png" alt="icon" class="h-3 w-3" />
+									<img src="/send-icon.png" alt="" class="h-3 w-3" />
 								</button>
 							{/if}
 						</div>
@@ -158,8 +191,8 @@
 			</div>
 
 			<div class="mt-6 flex items-center gap-2">
-				<button on:click={() => (open = false)} class="rounded-md bg-white px-4 py-2 text-gray-600 shadow-xs">Cancel</button>
-				<button on:click={proceedToSummary} disabled={selectedItems.length === 0} class="rounded-md bg-black px-4 py-2 text-white shadow-xs disabled:opacity-50">
+				<button type="button" on:click={close} class="min-h-[44px] rounded-md bg-white px-4 py-2 text-gray-600 shadow-xs">Cancel</button>
+				<button type="button" on:click={proceedToSummary} disabled={selectedItems.length === 0} class="min-h-[44px] rounded-md bg-black px-4 py-2 text-white shadow-xs disabled:opacity-50">
 					Proceed to Order ({selectedItems.length})
 				</button>
 			</div>

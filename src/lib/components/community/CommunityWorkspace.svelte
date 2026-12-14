@@ -49,7 +49,7 @@
 	import CommunityRoomChat from './CommunityRoomChat.svelte';
 	import CommunityRoomList from './CommunityRoomList.svelte';
 	import CommunityRoomModal from './CommunityRoomModal.svelte';
-	import ConfirmModal from './ConfirmModal.svelte';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
 	import PollComposerModal from './PollComposerModal.svelte';
 	import PostComposerModal from './PostComposerModal.svelte';
 	import ReportModal from './ReportModal.svelte';

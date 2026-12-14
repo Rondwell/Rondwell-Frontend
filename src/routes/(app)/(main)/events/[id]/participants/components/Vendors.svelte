@@ -5,6 +5,8 @@
 	import { getStatusStyle } from '$lib/utils/statusStyle';
 	import { downloadCsv, safeFilePart, type CsvColumn } from '$lib/utils/exportCsv';
 	import { toast } from '$lib/stores/toast.store';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import AddParticipant from './modal/AddParticipant.svelte';
@@ -22,26 +24,29 @@
 	let showFilter = false;
 	let showStatus = false;
 	let showActionModal: string | null = null;
-	let buttonEl: HTMLElement;
 	let selectedVendor: any = null;
 
 	let vendors: any[] = [];
 	let loading = true;
+	let loadError = '';
 	let statusFilter = 'All';
 	let orderFilter = 'All';
 
 	async function loadVendors() {
 		if (!eventId) return;
 		loading = true;
+		loadError = '';
 		try {
 			const filters: any = {};
 			if (statusFilter !== 'All') filters.status = statusFilter;
 			if (searchQuery) filters.search = searchQuery;
 			if (orderFilter !== 'All') filters.hasOrders = orderFilter;
 			vendors = await getEventVendors(eventId, filters);
-		} catch (e) {
-			console.error('Failed to load vendors:', e);
+		} catch (e: any) {
+			// Show a retry instead of "No Vendors added, yet" when the request failed.
+			reportNonFatal('participants:vendors', e, { eventId });
 			vendors = [];
+			loadError = e?.message || 'Please try again.';
 		} finally {
 			loading = false;
 		}
@@ -111,7 +116,7 @@
 				<p class="text-sm text-gray-600">Manage service and product providers for your event's needs.</p>
 			</div>
 			<div>
-				<button on:click={() => (showAddModal = true)} class="flex w-full items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white transition-colors hover:bg-gray-800 sm:w-fit">
+				<button type="button" on:click={() => (showAddModal = true)} class="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white transition-colors hover:bg-gray-800 sm:w-fit">
 					<Icon icon="mdi:plus" class="text-xl" />
 					Add Vendor
 				</button>
@@ -122,30 +127,30 @@
 		<!-- Search and Filters -->
 		<div class="mb-4 flex flex-col justify-between gap-2 lg:flex-row lg:items-center">
 			<div class="relative mb-4 w-full max-w-sm lg:mb-0">
-				<input type="text" bind:value={searchQuery} placeholder="Search vendors by company name, service..." class="h-[43px] w-full rounded-lg bg-[#FFFFFF] py-2 pr-4 pl-10 text-[#C5C6C6] focus:ring-0 focus:outline-none" />
+				<input type="text" aria-label="Search vendors" bind:value={searchQuery} placeholder="Search vendors by company name, service..." class="h-[43px] w-full rounded-lg bg-[#FFFFFF] py-2 pr-4 pl-10 text-[#C5C6C6] focus:ring-0 focus:outline-none" />
 				<span class="absolute top-2.5 left-3 text-gray-400">
-					<img src="/search-favorite.png" alt="search icon" class="h-5 w-5" />
+					<img src="/search-favorite.png" alt="" class="h-5 w-5" />
 				</span>
 			</div>
 
 			<div class="flex items-center gap-1 md:flex-row">
-				<button type="button" title="Download vendors as CSV" on:click={exportVendorsCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
-					<img src="/download-icon.svg" alt="download icon" />
+				<button type="button" title="Download vendors as CSV" aria-label="Download vendors as CSV" on:click={exportVendorsCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
+					<img src="/download-icon.svg" alt="" />
 				</button>
-				<button type="button" title="Export vendors as CSV" on:click={exportVendorsCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
-					<img src="/export.svg" alt="export icon" />
+				<button type="button" title="Export vendors as CSV" aria-label="Export vendors as CSV" on:click={exportVendorsCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
+					<img src="/export.svg" alt="" />
 				</button>
 
 				<div use:clickOutside={() => (showStatus = false)} class="relative">
-					<button on:click={() => (showStatus = !showStatus)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
-						<img src="/filter-edit.svg" alt="filter icon" class="h-5 w-5" />
+					<button type="button" aria-haspopup="menu" aria-expanded={showStatus} on:click={() => (showStatus = !showStatus)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
+						<img src="/filter-edit.svg" alt="" class="h-5 w-5" />
 						Status
 					</button>
 					<Status bind:open={showStatus} participant="vendor" on:select={(e) => { statusFilter = e.detail; loadVendors(); showStatus = false; }} />
 				</div>
 				<div use:clickOutside={() => (showFilter = false)} class="relative">
-					<button on:click={() => (showFilter = !showFilter)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
-						<img src="/filter-edit.svg" alt="filter icon" class="h-5 w-5" />
+					<button type="button" aria-haspopup="menu" aria-expanded={showFilter} on:click={() => (showFilter = !showFilter)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
+						<img src="/filter-edit.svg" alt="" class="h-5 w-5" />
 						Has Orders
 					</button>
 					<Filter bind:open={showFilter} participant="vendor" on:select={(e) => { orderFilter = e.detail; loadVendors(); showFilter = false; }} />
@@ -166,18 +171,20 @@
 					</div>
 				{/each}
 			</div>
+		{:else if loadError}
+			<InlineRetry message="Couldn't load vendors." detail={loadError} onRetry={loadVendors} />
 		{:else if vendors.length > 0}
 			{#each vendors as vendor}
 				{@const statusLabel = getStatusLabel(vendor.status)}
 				{@const styling = getStatusStyle(statusLabel)}
 				<div class="mb-2 rounded-lg bg-white p-4">
 					<div class="flex items-end justify-between md:items-start lg:items-center">
-						<button class="flex flex-wrap gap-2 md:flex-row md:items-center md:gap-5" on:click={() => openProfile(vendor)}>
+						<button type="button" class="flex flex-wrap gap-2 text-left md:flex-row md:items-center md:gap-5" on:click={() => openProfile(vendor)}>
 							<div class="flex items-center gap-2">
 								{#if vendor.profilePictureUrl}
-									<img src={vendor.profilePictureUrl} alt={getDisplayName(vendor)} class="h-8 w-8 rounded-full object-cover" />
+									<img src={vendor.profilePictureUrl} alt="" class="h-8 w-8 rounded-full object-cover" />
 								{:else}
-									<div class="flex h-8 w-8 items-center justify-center rounded-full bg-teal-100 text-sm font-medium text-teal-600">
+									<div class="flex h-8 w-8 items-center justify-center rounded-full bg-teal-100 text-sm font-medium text-teal-600" aria-hidden="true">
 										{getDisplayName(vendor).charAt(0).toUpperCase()}
 									</div>
 								{/if}
@@ -196,11 +203,18 @@
 								{statusLabel}
 							</span>
 
-							<div class="group relative" bind:this={buttonEl} use:clickOutside={() => { if (showActionModal === vendor.id) showActionModal = null; }}>
-								<button on:click={() => (showActionModal = showActionModal === vendor.id ? null : vendor.id)} class="rounded p-1 hover:bg-gray-100">
+							<div class="group relative" use:clickOutside={() => { if (showActionModal === vendor.id) showActionModal = null; }}>
+								<button
+									type="button"
+									aria-label="Actions for {getDisplayName(vendor)}"
+									aria-haspopup="menu"
+									aria-expanded={showActionModal === vendor.id}
+									on:click={() => (showActionModal = showActionModal === vendor.id ? null : vendor.id)}
+									class="-m-2 flex min-h-[44px] min-w-[44px] items-center justify-center rounded p-1 hover:bg-gray-100"
+								>
 									<Icon icon="mdi:dots-horizontal" class="h-5 w-5 text-gray-500" />
 								</button>
-								<Dropdown open={showActionModal === vendor.id} {buttonEl} participant="vendor" speakerData={vendor} {eventId} {eventTitle} on:updated={handleVendorUpdated} />
+								<Dropdown open={showActionModal === vendor.id} participant="vendor" speakerData={vendor} {eventId} {eventTitle} on:updated={handleVendorUpdated} on:close={() => (showActionModal = null)} />
 							</div>
 						</div>
 					</div>
@@ -217,5 +231,5 @@
 </div>
 
 {#if selectedVendor}
-	<ProfileDetail bind:open={showProfile} participant="Vendor" speakerData={selectedVendor} {eventId} {eventTitle} on:save={handleVendorUpdated} on:close={() => { showProfile = false; selectedVendor = null; }} />
+	<ProfileDetail bind:open={showProfile} participant="Vendor" speakerData={selectedVendor} {eventId} on:save={handleVendorUpdated} on:close={() => { showProfile = false; selectedVendor = null; }} />
 {/if}

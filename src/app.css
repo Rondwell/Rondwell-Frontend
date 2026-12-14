@@ -136,6 +136,27 @@
 		min-height: 100%;
 		transition: background-color 220ms ease;
 	}
+
+	/*
+	 * iOS Safari auto-zoom guard.
+	 *
+	 * Safari zooms the viewport whenever a focused form control computes to a
+	 * font-size below 16px, and it does NOT zoom back out afterwards — the user
+	 * is left panned sideways with submit buttons pushed off-screen. The app has
+	 * ~574 controls styled `text-xs` / `text-sm` / `text-[13px]`, so fixing this
+	 * per-field is unmaintainable; one base rule covers every one of them.
+	 *
+	 * Scoped to coarse-pointer phone widths so desktop keeps its denser type.
+	 * `!important` is required because the Tailwind size utilities on each field
+	 * are more specific than any plain element selector.
+	 */
+	@media (max-width: 767px) {
+		input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+		select,
+		textarea {
+			font-size: 16px !important;
+		}
+	}
 }
 
 a,
@@ -153,6 +174,21 @@ button,
 	.no-scrollbar {
 		-ms-overflow-style: none; /* IE & Edge */
 		scrollbar-width: none; /* Firefox */
+	}
+
+	/*
+	 * Standard wrapper for data tables. Put it on the element directly around a
+	 * <table> that lives inside a rounded `overflow-hidden` card, so the table
+	 * scrolls sideways instead of being clipped off the edge of the screen.
+	 */
+	.table-scroll {
+		overflow-x: auto;
+		-webkit-overflow-scrolling: touch;
+		overscroll-behavior-x: contain;
+	}
+
+	.table-scroll > table {
+		width: 100%;
 	}
 }
 
@@ -227,6 +263,27 @@ button,
 	background-repeat: no-repeat;
 	background-position: bottom 6px right 6px;
 	background-size: 14px 14px;
+}
+
+/* ──────────────────── Printing with a dialog open ────────────────────
+ * `use:modal` locks background scrolling by pinning <body> with inline
+ * `position: fixed` and a negative `top` equal to the current scroll offset.
+ * That is correct on screen, but a print job reproduces it faithfully: the
+ * sheet comes out scrolled and clipped, losing everything above the offset.
+ *
+ * Printing is never scrolled, so unpin the body for any print. This has to be
+ * `!important` because the lock writes inline styles, which otherwise win.
+ * Unscoped on purpose — it applies to Ctrl+P on any page, not just reports.
+ */
+@media print {
+	body {
+		position: static !important;
+		top: auto !important;
+		left: auto !important;
+		width: auto !important;
+		overflow: visible !important;
+		padding-right: 0 !important;
+	}
 }
 
 /* ───────────────────────── Printable reports ─────────────────────────

@@ -3,13 +3,22 @@
 	import { page } from '$app/stores';
 	import Icon from '@iconify/svelte';
 	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getMyCollections, updateCollection } from '$lib/services/event.services';
 	import { listApiKeys, type ApiKeyItem } from '$lib/services/developer.services';
 	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	$: collectionId = $page.params.id ?? '';
 
 	let loading = true;
+	/**
+	 * Set when the saved embed config could not be read. The studio would
+	 * otherwise show defaults and "Save" would write them over the real config.
+	 */
+	let configError = '';
+	/** Set when the key list failed; distinct from "you have no keys yet". */
+	let keysError = false;
 	let saving = false;
 	let copiedCode = false;
 	let collectionSlug = '';
@@ -67,36 +76,56 @@
 		})
 	);
 
-	onMount(async () => {
+	async function loadConfig() {
+		// `configError` is only cleared once real values are in place, so a
+		// retry never exposes the defaults (or an enabled Save) mid-request.
 		try {
-			const [cols, keys] = await Promise.all([
-				getMyCollections(),
-				listApiKeys().catch(() => []),
-			]);
+			// `getMyCollections` returns [] instead of throwing when the request
+			// fails, so a missing row is treated as a failed load too.
+			const cols = await getMyCollections();
 			const col = (cols ?? []).find((c: any) => (c._id ?? c.id) === collectionId);
-			if (col) {
-				collectionSlug = col.slug || collectionId;
-				collectionName = col.name || 'Collection';
-				const cfg = col.embedConfig || {};
-				layout = cfg.layout || 'grid';
-				theme = cfg.theme === 'dark' ? 'dark' : 'light';
-				primaryColor = cfg.primaryColor || '#7C3AED';
-				backgroundColor = cfg.backgroundColor || (theme === 'dark' ? '#0B0F19' : '#FFFFFF');
-				textColor = cfg.textColor || (theme === 'dark' ? '#F8FAFC' : '#111827');
-				borderRadius = cfg.borderRadius ?? 12;
-				openMode = cfg.openMode || 'modal';
-				showSearch = cfg.showSearch !== false;
-				showTags = cfg.showTags !== false;
-				showPastEvents = cfg.showPastEvents === true;
-				redirectUrl = cfg.redirectUrl || '';
-			}
+			if (!col) throw new Error('Collection not found in your collections');
+			collectionSlug = col.slug || collectionId;
+			collectionName = col.name || 'Collection';
+			const cfg = col.embedConfig || {};
+			layout = cfg.layout || 'grid';
+			theme = cfg.theme === 'dark' ? 'dark' : 'light';
+			primaryColor = cfg.primaryColor || '#7C3AED';
+			backgroundColor = cfg.backgroundColor || (theme === 'dark' ? '#0B0F19' : '#FFFFFF');
+			textColor = cfg.textColor || (theme === 'dark' ? '#F8FAFC' : '#111827');
+			borderRadius = cfg.borderRadius ?? 12;
+			openMode = cfg.openMode || 'modal';
+			showSearch = cfg.showSearch !== false;
+			showTags = cfg.showTags !== false;
+			showPastEvents = cfg.showPastEvents === true;
+			redirectUrl = cfg.redirectUrl || '';
+			configError = '';
+		} catch (e) {
+			reportNonFatal('collection-settings:embed-config', e, { collectionId });
+			configError = "Couldn't load this collection's embed settings.";
+		}
+	}
+
+	async function loadKeys() {
+		try {
+			const keys = await listApiKeys();
 			publishableKeys = (keys || []).filter((k) => k.keyType === 'PUBLISHABLE' && k.status === 'ACTIVE');
 			if (publishableKeys[0]?.keyPrefix) selectedPk = `${publishableKeys[0].keyPrefix}...`;
-		} catch {
-			/* defaults */
-		} finally {
-			loading = false;
+			// Cleared on success only, so a retry doesn't flash "generate a key".
+			keysError = false;
+		} catch (e) {
+			reportNonFatal('collection-settings:embed-keys', e);
+			keysError = true;
 		}
+	}
+
+	async function retryConfig() {
+		await Promise.all([loadConfig(), keysError ? loadKeys() : Promise.resolve()]);
+	}
+
+	onMount(async () => {
+		await Promise.all([loadConfig(), loadKeys()]);
+		loading = false;
 	});
 
 	$: identifier = collectionSlug || collectionId;
@@ -133,7 +162,7 @@
 		snippetTab === 'html' ? htmlSnippet : snippetTab === 'js' ? jsSnippet : snippetTab === 'react' ? reactSnippet : iframeSnippet;
 
 	async function saveConfig() {
-		if (!collectionId) return;
+		if (!collectionId || configError) return;
 		saving = true;
 		try {
 			await updateCollection(collectionId, {
@@ -160,11 +189,17 @@
 		}
 	}
 
-	function copyCode(text: string) {
-		navigator.clipboard?.writeText(text);
-		copiedCode = true;
-		toast.success('Copied to clipboard');
-		setTimeout(() => (copiedCode = false), 2000);
+	async function copyCode(text: string) {
+		try {
+			if (!navigator.clipboard) throw new Error('Clipboard API unavailable');
+			await navigator.clipboard.writeText(text);
+			copiedCode = true;
+			toast.success('Copied to clipboard');
+			setTimeout(() => (copiedCode = false), 2000);
+		} catch (e) {
+			reportNonFatal('collection-settings:embed-copy', e);
+			toast.error("Couldn't copy automatically. Select the code and copy it manually.");
+		}
 	}
 </script>
 
@@ -202,6 +237,13 @@
 		</div>
 	</div>
 
+	{#if configError}
+		<InlineRetry
+			message={configError}
+			detail="The studio and Save stay hidden until your saved settings load, so they can't be overwritten with defaults."
+			onRetry={retryConfig}
+		/>
+	{:else}
 	<div class="grid gap-6 lg:grid-cols-12">
 		<!-- Left Studio Controls -->
 		<div class="space-y-5 rounded-3xl border border-gray-200/80 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(23,22,30,0.08)] lg:col-span-5">
@@ -217,7 +259,13 @@
 
 			<div>
 				<label for="collection-sdk-pk" class="mb-1.5 block text-xs font-semibold text-gray-700">Publishable SDK Key</label>
-				{#if pkOptions.length > 0}
+				{#if keysError}
+					<InlineRetry
+						compact
+						message="Couldn't load your publishable keys. The snippet shows a placeholder key."
+						onRetry={loadKeys}
+					/>
+				{:else if pkOptions.length > 0}
 					<CustomSelect
 						id="collection-sdk-pk"
 						options={pkOptions}
@@ -435,4 +483,5 @@
 			</div>
 		</div>
 	</div>
+	{/if}
 </div>

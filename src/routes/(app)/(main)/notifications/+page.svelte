@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import {
 		listNotifications,
 		markNotificationRead,
@@ -10,11 +11,15 @@
 		type InAppNotification
 	} from '$lib/services/notification.services';
 	import { unreadCount, refreshUnreadCount, decrementUnread, resetUnread } from '$lib/stores/notifications.store';
+	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	let items: InAppNotification[] = [];
 	let loading = true;
 	let loadingMore = false;
 	let error = '';
+	// A failed "Load more" keeps the rows already on screen.
+	let loadMoreError = '';
 	let page = 1;
 	let pages = 1;
 	let total = 0;
@@ -26,10 +31,11 @@
 		if (reset) {
 			loading = true;
 			page = 1;
+			error = '';
 		} else {
 			loadingMore = true;
 		}
-		error = '';
+		loadMoreError = '';
 		try {
 			const res = await listNotifications({
 				page,
@@ -41,7 +47,14 @@
 			total = res.total;
 			unreadCount.set(res.unreadCount);
 		} catch (e: any) {
-			error = e?.message ?? 'Failed to load notifications';
+			const message = e?.message ?? 'Failed to load notifications';
+			if (reset) {
+				error = message;
+			} else {
+				// Step back so "Load more" retries the same page.
+				page = Math.max(1, page - 1);
+				loadMoreError = message;
+			}
 		} finally {
 			loading = false;
 			loadingMore = false;
@@ -105,8 +118,9 @@
 					const url = new URL(n.link);
 					if (url.origin === window.location.origin) goto(url.pathname + url.search);
 					else window.open(n.link, '_blank', 'noopener');
-				} catch {
-					/* ignore */
+				} catch (err) {
+					reportNonFatal('notifications:link', err, { link: n.link });
+					toast.error("This notification's link is broken.");
 				}
 			} else {
 				goto(n.link);
@@ -120,23 +134,24 @@
 			await markAllNotificationsRead();
 			items = filter === 'unread' ? [] : items.map((it) => ({ ...it, read: true }));
 			resetUnread();
-		} catch {
-			/* ignore */
+		} catch (err) {
+			reportNonFatal('notifications:mark-all-read', err);
+			toast.error("Couldn't mark your notifications as read. Please try again.");
 		} finally {
 			markingAll = false;
 		}
 	}
 
-	async function handleDelete(n: InAppNotification, e: Event) {
-		e.stopPropagation();
+	async function handleDelete(n: InAppNotification) {
 		busyId = n._id;
 		try {
 			await deleteNotification(n._id);
 			items = items.filter((it) => it._id !== n._id);
 			total = Math.max(0, total - 1);
 			if (!n.read) decrementUnread();
-		} catch {
-			/* ignore */
+		} catch (err) {
+			reportNonFatal('notifications:delete', err);
+			toast.error("Couldn't delete that notification. Please try again.");
 		} finally {
 			busyId = '';
 		}
@@ -153,6 +168,7 @@
 		</div>
 		{#if $unreadCount > 0}
 			<button
+				type="button"
 				on:click={handleMarkAll}
 				disabled={markingAll}
 				class="rounded-md bg-black px-3 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
@@ -165,12 +181,16 @@
 	<!-- Filter tabs -->
 	<div class="mb-4 flex items-center gap-2">
 		<button
+			type="button"
+			aria-pressed={filter === 'all'}
 			on:click={() => setFilter('all')}
 			class="rounded-full px-4 py-1.5 text-sm font-medium transition {filter === 'all' ? 'bg-[#513BE2] text-white' : 'bg-white text-gray-600 hover:bg-gray-100'}"
 		>
 			All
 		</button>
 		<button
+			type="button"
+			aria-pressed={filter === 'unread'}
 			on:click={() => setFilter('unread')}
 			class="flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition {filter === 'unread' ? 'bg-[#513BE2] text-white' : 'bg-white text-gray-600 hover:bg-gray-100'}"
 		>
@@ -185,7 +205,9 @@
 		{#if loading}
 			<div class="py-16 text-center text-sm text-gray-400">Loading…</div>
 		{:else if error}
-			<div class="py-16 text-center text-sm text-red-500">{error}</div>
+			<div class="p-4 sm:p-6">
+				<InlineRetry message="Couldn't load your notifications." detail={error} onRetry={() => load(true)} />
+			</div>
 		{:else if items.length === 0}
 			<div class="flex flex-col items-center gap-2 py-20 text-center">
 				<Icon icon="mdi:bell-sleep-outline" class="text-4xl text-gray-300" />
@@ -198,13 +220,16 @@
 			<ul class="divide-y divide-gray-100">
 				{#each items as n (n._id)}
 					<li>
+						<!-- The row holds two sibling controls (open, delete) instead of a
+						     clickable div with a button nested inside it. -->
 						<div
-							on:click={() => handleClick(n)}
-							on:keydown={(e) => e.key === 'Enter' && handleClick(n)}
-							role="button"
-							tabindex="0"
-							class="group flex items-start gap-3 px-4 py-4 transition hover:bg-gray-50 {n.read ? '' : 'bg-[#F3F1FF]'}"
+							class="group flex items-start gap-1 py-1 pr-2 transition hover:bg-gray-50 {n.read ? '' : 'bg-[#F3F1FF]'}"
 						>
+							<button
+								type="button"
+								on:click={() => handleClick(n)}
+								class="flex min-w-0 flex-1 items-start gap-3 rounded-lg py-3 pl-4 text-left"
+							>
 							<div class="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white shadow-sm">
 								<Icon icon={iconFor(n)} class="text-xl text-[#513BE2]" />
 							</div>
@@ -221,11 +246,14 @@
 									<span class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] capitalize text-gray-500">{n.category}</span>
 								</div>
 							</div>
+							</button>
+							<!-- Always visible on touch screens (no hover); hover/focus reveal on desktop. -->
 							<button
-								on:click={(e) => handleDelete(n, e)}
+								type="button"
+								on:click={() => handleDelete(n)}
 								disabled={busyId === n._id}
-								class="ml-2 shrink-0 rounded p-1 text-gray-300 opacity-0 transition hover:text-red-500 group-hover:opacity-100 disabled:opacity-50"
-								aria-label="Delete notification"
+								class="mt-2 flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-gray-300 transition hover:text-red-500 focus-visible:opacity-100 disabled:opacity-50 md:opacity-0 md:group-hover:opacity-100"
+								aria-label="Delete notification: {n.title}"
 							>
 								<Icon icon="mdi:trash-can-outline" class="text-lg" />
 							</button>
@@ -235,14 +263,19 @@
 			</ul>
 
 			{#if page < pages}
-				<div class="border-t border-gray-100 p-3 text-center">
-					<button
-						on:click={loadMore}
-						disabled={loadingMore}
-						class="rounded-md bg-[#EBECED] px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-200 disabled:opacity-50"
-					>
-						{loadingMore ? 'Loading…' : 'Load more'}
-					</button>
+				<div class="flex flex-col items-center gap-2 border-t border-gray-100 p-3 text-center">
+					{#if loadMoreError}
+						<InlineRetry compact message="Couldn't load more notifications." onRetry={loadMore} />
+					{:else}
+						<button
+							type="button"
+							on:click={loadMore}
+							disabled={loadingMore}
+							class="rounded-md bg-[#EBECED] px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-200 disabled:opacity-50"
+						>
+							{loadingMore ? 'Loading…' : 'Load more'}
+						</button>
+					{/if}
 				</div>
 			{/if}
 		{/if}

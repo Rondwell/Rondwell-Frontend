@@ -23,8 +23,15 @@
 	let receiptError = '';
 
 	onMount(async () => {
+		// P2-15 — `$page.params.orderId` is optional in the type; never request `/undefined`.
+		const id = orderId;
+		if (!id) {
+			error = 'Missing order id in URL.';
+			loading = false;
+			return;
+		}
 		try {
-			order = await getMyPurchase(orderId);
+			order = await getMyPurchase(id);
 		} catch (e: any) {
 			error = financialErrorMessage(e);
 		} finally {

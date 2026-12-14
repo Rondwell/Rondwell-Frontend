@@ -23,11 +23,17 @@
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
 	import { formatMoney } from '$lib/utils/money';
 	import SettingsBackButton from '$lib/components/SettingsBackButton.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
 	let info: OrganizerTaxInfo | null = null;
 	let summary: VatSummary | null = null;
+	// The VAT summary is secondary: a failure keeps the TIN form usable but says
+	// so, instead of silently dropping the section.
+	let summaryError = false;
+	let loadingSummary = false;
 	let loading = true;
 	let saving = false;
 	let downloadingPeriod = '';
@@ -48,15 +54,26 @@
 	async function load() {
 		loading = true;
 		try {
-			[info, summary] = await Promise.all([
-				getOrganizerTaxInfo(),
-				getVatSummary().catch(() => null),
-			]);
+			[info] = await Promise.all([getOrganizerTaxInfo(), loadSummary()]);
 			tinInput = info?.taxId ?? '';
 		} catch (e) {
 			error = financialErrorMessage(e);
 		} finally {
 			loading = false;
+		}
+	}
+
+	async function loadSummary() {
+		loadingSummary = true;
+		summaryError = false;
+		try {
+			summary = await getVatSummary();
+		} catch (e) {
+			summary = null;
+			summaryError = true;
+			reportNonFatal('account-tax:vat-summary', e);
+		} finally {
+			loadingSummary = false;
 		}
 	}
 
@@ -170,7 +187,18 @@
 		</section>
 
 		<!-- VAT summary -->
-		{#if summary}
+		{#if summaryError}
+			<section class="mt-6 rounded-xl bg-white p-5 shadow-sm">
+				<h2 class="text-base font-semibold">VAT collected</h2>
+				<InlineRetry
+					class="mt-3"
+					message="We couldn't load your VAT summary."
+					detail="You can still save your TIN and download quarterly reports."
+					onRetry={loadSummary}
+					retrying={loadingSummary}
+				/>
+			</section>
+		{:else if summary}
 			<section class="mt-6 rounded-xl bg-white p-5 shadow-sm">
 				<h2 class="text-base font-semibold">VAT collected</h2>
 				<p class="mt-1 text-xs text-gray-500">

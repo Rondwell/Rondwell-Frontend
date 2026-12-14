@@ -15,6 +15,7 @@
 	import { confirmAccountDeletion, requestAccountDeletion } from '$lib/services/wallet.services';
 	import { clearUser } from '$lib/stores/auth.store';
 	import { goto } from '$app/navigation';
+	import { modal } from '$lib/actions/modal';
 	import { portal } from '$lib/utils/portal';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher } from 'svelte';
@@ -83,6 +84,7 @@
 
 	function close() {
 		if (mode === 'done') return; // deletion in progress — don't allow dismiss
+		if (submitting) return; // a request is in flight
 		open = false;
 		reason = '';
 		otp = '';
@@ -94,27 +96,33 @@
 {#if open}
 	<div
 		use:portal
-		on:click={close}
-		on:keydown={(e) => e.key === 'Escape' && close()}
+		use:modal={{ onClose: close, closeOnEscape: !submitting && mode !== 'done', disabled: submitting }}
 		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-4 backdrop-blur-sm"
 		role="dialog"
 		aria-modal="true"
-		tabindex="-1"
+		aria-labelledby="delete-account-title"
 		transition:fade={{ duration: 140 }}
 	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={submitting || mode === 'done'}
+			on:click={close}
+		></button>
 		<div
-			class="relative max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200/80 bg-white p-5 shadow-2xl sm:p-6"
-			role="document"
-			on:click|stopPropagation
-			on:keydown|stopPropagation
+			class="relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200/80 bg-white p-5 shadow-2xl sm:p-6"
 			transition:scale={{ duration: 160, start: 0.97 }}
 		>
 			{#if mode !== 'done'}
 				<button
 					type="button"
 					on:click={close}
-					aria-label="Close modal"
-					class="absolute top-4 right-4 flex h-8 w-8 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+					disabled={submitting}
+					aria-label="Close"
+					class="absolute top-4 right-4 flex h-9 w-9 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50"
 				>
 					<Icon icon="mdi:close" class="text-lg" />
 				</button>
@@ -126,7 +134,7 @@
 					<div class="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50">
 						<Icon icon="mdi:check-circle-outline" class="text-3xl text-emerald-600" />
 					</div>
-					<h2 class="text-lg font-bold tracking-tight text-[#17161E]">Account deleted</h2>
+					<h2 id="delete-account-title" class="text-lg font-bold tracking-tight text-[#17161E]">Account deleted</h2>
 					<p class="mt-2 text-xs text-[#6B6878] sm:text-sm">
 						You've been signed out. Redirecting you now…
 					</p>
@@ -136,7 +144,7 @@
 				<div class="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-red-50">
 					<Icon icon="mdi:email-lock-outline" class="text-2xl text-red-600" />
 				</div>
-				<h2 class="text-lg font-bold tracking-tight text-[#17161E]">Enter confirmation code</h2>
+				<h2 id="delete-account-title" class="text-lg font-bold tracking-tight text-[#17161E]">Enter confirmation code</h2>
 				<p class="mt-1.5 text-xs leading-relaxed text-[#6B6878] sm:text-sm">
 					We sent a 6-digit code to <strong class="text-[#17161E]">{maskedEmail || 'your email'}</strong>. Enter it below to
 					permanently delete your account. This cannot be undone.
@@ -144,6 +152,9 @@
 
 				<input
 					bind:value={otp}
+					aria-label="6-digit confirmation code"
+					autocomplete="one-time-code"
+					disabled={submitting}
 					inputmode="numeric"
 					maxlength="6"
 					placeholder="______"
@@ -188,7 +199,7 @@
 				<div class="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-red-50">
 					<Icon icon="mdi:trash-can-outline" class="text-2xl text-red-600" />
 				</div>
-				<h2 class="text-lg font-bold tracking-tight text-[#17161E]">Delete your account</h2>
+				<h2 id="delete-account-title" class="text-lg font-bold tracking-tight text-[#17161E]">Delete your account</h2>
 				<p class="mt-1.5 text-xs leading-relaxed text-[#6B6878] sm:text-sm">
 					We'll email you a confirmation code. Once you confirm, your account is closed
 					immediately and you're signed out on all devices.

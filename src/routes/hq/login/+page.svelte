@@ -47,9 +47,6 @@
 		}
 	}
 
-	function handleKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter') handleLogin();
-	}
 </script>
 
 <svelte:head>
@@ -87,8 +84,9 @@
 				<p class="text-sm text-[#919091]">Admin access only. Sign in with your credentials.</p>
 			</div>
 
-			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class="space-y-4" on:keydown={handleKeydown}>
+			<!-- A real form: Enter submits natively (no keydown div) and password managers can fill it.
+			     `novalidate` keeps handleLogin's own messages as the single validation path. -->
+			<form class="space-y-4" novalidate on:submit|preventDefault={handleLogin}>
 				<!-- Email -->
 				<div>
 					<label for="admin-email" class="mb-1 block text-sm font-medium">Email</label>
@@ -96,6 +94,7 @@
 						id="admin-email"
 						bind:value={email}
 						type="email"
+						autocomplete="username"
 						placeholder="you@email.com"
 						class="h-[41.25px] w-full rounded-md border border-gray-300 px-3 py-2 focus:ring-2 focus:ring-black focus:outline-none"
 					/>
@@ -114,6 +113,7 @@
 							id="admin-password"
 							bind:value={password}
 							type={showPassword ? 'text' : 'password'}
+							autocomplete="current-password"
 							placeholder="Enter your password"
 							class="h-[41.25px] w-full rounded-md border border-gray-300 px-3 py-2 pr-10 focus:ring-2 focus:ring-black focus:outline-none"
 						/>
@@ -134,7 +134,7 @@
 
 				<!-- Sign In Button -->
 				<button
-					on:click={handleLogin}
+					type="submit"
 					disabled={loading}
 					class="w-full rounded-md bg-black py-2.5 font-medium text-white hover:bg-gray-800 disabled:opacity-60"
 				>
@@ -142,7 +142,7 @@
 				</button>
 
 				{#if errorMsg}
-					<p class="text-center text-sm text-red-500">{errorMsg}</p>
+					<p class="text-center text-sm text-red-500" role="alert">{errorMsg}</p>
 				{/if}
 
 				<!-- Divider -->
@@ -151,7 +151,7 @@
 					<span class="text-xs text-gray-400">Authorized personnel only</span>
 					<div class="h-px flex-1 bg-gray-200"></div>
 				</div>
-			</div>
+			</form>
 		</div>
 
 		<!-- Back link -->

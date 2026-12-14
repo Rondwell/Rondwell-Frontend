@@ -6,6 +6,7 @@
 	import { colors } from '$lib/utils/colors';
 	import { sanitizeHtml } from '$lib/security/sanitizeHtml';
 	import RegistrationModal from '../../../(app)/(main)/event-page/components/modal/RegistrationModal.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 
 	const EVENT_URL = import.meta.env.VITE_EVENT_API_URL || '';
@@ -71,11 +72,12 @@
 
 	function sendTelemetry(action: string) {
 		if (!eventId || !ANALYTICS_URL) return;
+		// Analytics beacon: never blocks the widget, but a failure is logged.
 		fetch(`${ANALYTICS_URL}/api/v1/analytics/events/${encodeURIComponent(eventId)}/sdk-telemetry`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ action }),
-		}).catch(() => {});
+		}).catch((err) => reportNonFatal('embed-event:telemetry', err, { eventId, action }));
 	}
 
 	onMount(async () => {
@@ -115,7 +117,9 @@
 					hasSeatMap = true;
 					availableSeatsCount = (seatRes.seats || []).filter((s: any) => s.status === 'AVAILABLE').length;
 				}
-			} catch {
+			} catch (err) {
+				// Only the "seats open" hint depends on this; the modal re-checks the layout.
+				reportNonFatal('embed-event:seat-layout', err, { eventId });
 				hasSeatMap = false;
 			}
 
@@ -153,8 +157,9 @@
 					target.searchParams.set('rondwell_status', payload.status || 'ATTENDING');
 					setTimeout(() => window.location.assign(target.toString()), 900);
 				}
-			} catch {
-				/* ignore */
+			} catch (err) {
+				// A malformed organizer redirect URL: stay on the confirmation instead.
+				reportNonFatal('embed-event:redirect', err, { eventId });
 			}
 		}
 	}

@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { page } from '$app/stores';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getEventAgenda, getEventRooms } from '$lib/services/event.services';
 	import { getEventCache } from '$lib/stores/eventCache.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import { get } from 'svelte/store';
@@ -13,6 +15,8 @@
 	let agendaData: any = null;
 	let rooms: any[] = [];
 	let loading = true;
+	/** The agenda failed to load; "No agenda available yet" would be a false claim. */
+	let loadError = '';
 	let showCustomizeModal = false;
 	let agendaSettings: any = {};
 
@@ -21,6 +25,7 @@
 	async function loadAgenda() {
 		if (!eventId) return;
 		loading = true;
+		loadError = '';
 		try {
 			const [agenda, roomList] = await Promise.all([
 				getEventAgenda(eventId),
@@ -34,9 +39,10 @@
 			if (agenda?.dates?.length > 0) {
 				expandedDates[agenda.dates[0].date] = true;
 			}
-		} catch (e) {
-			console.error('Failed to load agenda:', e);
+		} catch (e: any) {
+			reportNonFatal('agenda:load', e, { eventId });
 			agendaData = { dates: [], sessions: [], totalSessions: 0 };
+			loadError = e?.message || 'Could not load the agenda.';
 		} finally { loading = false; }
 	}
 
@@ -90,7 +96,7 @@
 			<h1 class="text-2xl font-semibold">Event Agenda for {eventTitle || 'Event'}</h1>
 			<p class="text-sm text-gray-500">Configure how your event's sessions and rooms are displayed to attendees</p>
 		</div>
-		<button on:click={() => (showCustomizeModal = true)} class="flex items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white transition-colors hover:bg-gray-800 sm:w-fit">
+		<button type="button" on:click={() => (showCustomizeModal = true)} class="flex items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white transition-colors hover:bg-gray-800 sm:w-fit">
 			<Icon icon="mdi:tune-variant" class="text-xl" /> Customize Agenda
 		</button>
 	</div>
@@ -114,12 +120,14 @@
 		</div>
 		{/each}
 	</div>
+	{:else if loadError}
+	<InlineRetry message="The agenda couldn't be loaded." detail={loadError} onRetry={loadAgenda} />
 	{:else if agendaData?.dates?.length > 0}
 	<div class="flex flex-col gap-4">
 		{#each agendaData.dates as group}
 		<div class="overflow-hidden rounded-2xl border border-gray-200 bg-white">
 			<!-- Date Header -->
-			<button on:click={() => toggleDate(group.date)} class="flex w-full items-center justify-between bg-gray-50 px-5 py-4 text-left transition-colors hover:bg-gray-100">
+			<button type="button" on:click={() => toggleDate(group.date)} class="flex w-full items-center justify-between bg-gray-50 px-5 py-4 text-left transition-colors hover:bg-gray-100">
 				<div class="flex items-center gap-2">
 					<Icon icon="mdi:calendar-outline" class="text-lg text-gray-600" />
 					<span class="font-semibold text-gray-900">{formatDateLabel(group.date)}</span>

@@ -22,6 +22,8 @@
 	import SeatBuilder from '$lib/seating/SeatBuilder.svelte';
 	import SeatingChart from '$lib/seating/SeatingChart.svelte';
 	import TemplatePicker from '$lib/seating/TemplatePicker.svelte';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
+	import { toast } from '$lib/stores/toast.store';
 	import { listLayouts, deleteLayout, getInventorySummary } from '$lib/seating/api';
 	import { generateSeatsForLayout } from '$lib/seating/geometry';
 	import { isSeatGenerating } from '$lib/seating/types';
@@ -45,6 +47,11 @@
 	let pendingTemplate: VenueTemplate | null = null;
 	let error = '';
 	let busyId = '';
+	/** Layout queued for deletion — one dialog serves the whole grid. */
+	let pendingDelete: SeatLayout | null = null;
+	let deleting = false;
+	let deleteError = '';
+	let deleteCopy = '';
 
 	onMount(load);
 
@@ -85,20 +92,71 @@
 		showTemplates = false;
 	}
 
-	async function remove(layout: SeatLayout) {
-		const label = layout.status === 'PUBLISHED' ? ' It is currently live.' : '';
-		if (!confirm(`Delete “${layout.title}”?${label} This cannot be undone.`)) return;
+	function askRemove(layout: SeatLayout) {
+		pendingDelete = layout;
+		// Resolved once on open: the copy walks the layout's geometry, which is
+		// not something to redo on every render while the dialog sits open.
+		deleteCopy = deleteMessage(layout);
+		deleteError = '';
+	}
 
+	function cancelRemove() {
+		if (deleting) return;
+		pendingDelete = null;
+		deleteError = '';
+	}
+
+	/**
+	 * The live numbers this delete would touch.
+	 *
+	 * `getInventorySummary` is event-wide, not per-layout, so its sold/held
+	 * counts are only attributed to this design when it is the only published
+	 * one. With several live maps the honest thing is to name the design's own
+	 * seat count and leave the arithmetic to the server, which refuses the
+	 * delete while any of ITS seats are sold or held.
+	 */
+	function deleteMessage(layout: SeatLayout | null): string {
+		if (!layout) return '';
+		const count = layout.materializedSeatCount || describe(layout).total;
+		const seats = count > 0 ? `${count.toLocaleString()} seat${count === 1 ? '' : 's'}` : 'no seats';
+
+		if (layout.status !== 'PUBLISHED') {
+			const kind = layout.status === 'ARCHIVED' ? 'archived' : 'draft';
+			return `“${layout.title}” is a ${kind} design with ${seats}. Nothing is on sale from it, so no attendee is affected — but the design itself is gone for good.`;
+		}
+
+		const livePublished = layouts.filter((l) => l.status === 'PUBLISHED').length;
+		if (inventory && livePublished === 1) {
+			return `“${layout.title}” is live with ${seats}. ${inventory.occupied.toLocaleString()} ${
+				inventory.occupied === 1 ? 'is' : 'are'
+			} already sold and ${inventory.reserved.toLocaleString()} ${
+				inventory.reserved === 1 ? 'is' : 'are'
+			} on hold. Those bookings are not cancelled by this — the server refuses the delete while any seat is sold or held, so release or refund them first.`;
+		}
+
+		return `“${layout.title}” is live with ${seats} that attendees are choosing from right now. The server refuses the delete while any of its seats are sold or held; if it goes through, the map disappears from the booking page.`;
+	}
+
+	async function confirmRemove() {
+		const layout = pendingDelete;
+		if (!layout || deleting) return;
+
+		deleting = true;
 		busyId = layout.layoutId;
+		deleteError = '';
 		error = '';
 		try {
 			await deleteLayout(eventId, layout.layoutId);
+			toast.success(`“${layout.title}” deleted.`);
+			pendingDelete = null;
 			await load();
 		} catch (e: any) {
 			// The server refuses while any of the layout's seats are sold or
-			// held, and says which — surface that rather than a generic fail.
-			error = e?.message ?? 'Could not delete that design.';
+			// held, and says which — surface that in the dialog rather than a
+			// generic fail, and leave the dialog open so it can be read.
+			deleteError = e?.message ?? 'Could not delete that design.';
 		} finally {
+			deleting = false;
 			busyId = '';
 		}
 	}
@@ -224,7 +282,7 @@
 					<div class="flex flex-wrap items-center gap-2">
 						<button
 							type="button"
-							class="flex items-center gap-2 rounded-lg bg-gradient-to-r from-pink-500 to-indigo-600 px-4 py-2 text-sm font-medium text-white"
+							class="flex min-h-[44px] items-center gap-2 rounded-lg bg-gradient-to-r from-pink-500 to-indigo-600 px-4 py-2 text-sm font-medium text-white"
 							on:click={() => (showTemplates = true)}
 						>
 							<Icon icon="mdi:view-dashboard-outline" class="h-4 w-4" />
@@ -232,7 +290,7 @@
 						</button>
 						<button
 							type="button"
-							class="flex items-center gap-2 rounded-lg border border-gray-800 px-4 py-2 text-sm text-gray-800 hover:bg-gray-50"
+							class="flex min-h-[44px] items-center gap-2 rounded-lg border border-gray-800 px-4 py-2 text-sm text-gray-800 hover:bg-gray-50"
 							on:click={openNew}
 						>
 							<Icon icon="mdi:plus" class="h-4 w-4" />
@@ -248,14 +306,14 @@
 				<div class="flex items-center gap-2">
 					<button
 						type="button"
-						class="rounded-lg border border-gray-800 px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50"
+						class="min-h-[44px] rounded-lg border border-gray-800 px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50"
 						on:click={() => (showTemplates = true)}
 					>
 						Browse venues
 					</button>
 					<button
 						type="button"
-						class="rounded-lg bg-gray-900 px-3 py-2 text-sm font-medium text-white hover:bg-gray-800"
+						class="min-h-[44px] rounded-lg bg-gray-900 px-3 py-2 text-sm font-medium text-white hover:bg-gray-800"
 						on:click={openNew}
 					>
 						New layout
@@ -347,6 +405,8 @@
 												     tooltip lives on a wrapper. -->
 												<span
 													class="inline-flex"
+													role="img"
+													aria-label="No ticket type attached — these seats cannot be sold"
 													title="No ticket type attached — these seats cannot be sold"
 												>
 													<Icon icon="mdi:alert-outline" class="h-3 w-3 text-amber-500" />
@@ -375,7 +435,7 @@
 							<div class="mt-4 flex flex-wrap items-center gap-2">
 								<button
 									type="button"
-									class="flex items-center gap-1.5 rounded-lg bg-gray-900 px-3 py-2 text-sm font-medium text-white hover:bg-gray-800"
+									class="flex min-h-[44px] items-center gap-1.5 rounded-lg bg-gray-900 px-3 py-2 text-sm font-medium text-white hover:bg-gray-800"
 									on:click={() => openEdit(layout.layoutId)}
 								>
 									<Icon
@@ -386,7 +446,7 @@
 								</button>
 								<button
 									type="button"
-									class="flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+									class="flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
 									on:click={() => openEdit(layout.layoutId)}
 								>
 									<Icon icon="mdi:cube-outline" class="h-4 w-4" />
@@ -399,7 +459,7 @@
 									-->
 									<button
 										type="button"
-										class="flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+										class="flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
 										on:click={() => {
 											chartLayoutId = layout.layoutId;
 											showChart = true;
@@ -411,9 +471,9 @@
 								{/if}
 								<button
 									type="button"
-									class="ml-auto flex items-center gap-1.5 rounded-lg border border-red-300 px-3 py-2 text-sm text-red-600 hover:bg-red-50 disabled:opacity-50"
+									class="ml-auto flex min-h-[44px] items-center gap-1.5 rounded-lg border border-red-300 px-3 py-2 text-sm text-red-600 hover:bg-red-50 disabled:opacity-50"
 									disabled={busyId === layout.layoutId}
-									on:click={() => remove(layout)}
+									on:click={() => askRemove(layout)}
 								>
 									<Icon icon="mdi:delete-outline" class="h-4 w-4" />
 									Delete
@@ -432,4 +492,25 @@
 	hasExistingWork={false}
 	onApply={openWithTemplate}
 	onClose={() => (showTemplates = false)}
+/>
+
+<!--
+	Deleting a seating design used to go through `confirm()`, which could only
+	ask the question — not show how many seats, sales and holds were behind it.
+	A published map additionally asks for a typed phrase, because it is the one
+	attendees are booking from.
+-->
+<ConfirmModal
+	open={pendingDelete !== null}
+	title={pendingDelete ? `Delete “${pendingDelete.title}”?` : 'Delete this design?'}
+	message={deleteCopy}
+	detail="Deleting removes the design and its seat map. This cannot be undone."
+	confirmLabel={deleting ? 'Deleting…' : 'Delete design'}
+	cancelLabel="Keep it"
+	tone={pendingDelete?.status === 'PUBLISHED' ? 'danger' : 'warning'}
+	confirmPhrase={pendingDelete?.status === 'PUBLISHED' ? 'DELETE' : ''}
+	busy={deleting}
+	errorMessage={deleteError || null}
+	onConfirm={confirmRemove}
+	onCancel={cancelRemove}
 />

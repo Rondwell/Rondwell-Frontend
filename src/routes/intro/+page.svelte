@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { modal } from '$lib/actions/modal';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	// Master image definition — strictly using only the original file
 	const IMAGE_PATH = '/marketing/rondwell%20poster.jpeg';
@@ -349,18 +351,28 @@
 		panY = clamped.y;
 	}
 
-	// Fullscreen toggle
-	function toggleFullscreen() {
-		if (!document.fullscreenElement) {
-			document.documentElement.requestFullscreen().catch(() => {});
-			isFullscreen = true;
-			showToast('Fullscreen mode (Esc to exit)');
-		} else {
-			if (document.exitFullscreen) {
-				document.exitFullscreen().catch(() => {});
+	// Fullscreen toggle. The toast and `isFullscreen` only change once the
+	// browser has actually entered or left fullscreen: iPhone Safari has no
+	// element fullscreen API, and requests can be refused.
+	async function toggleFullscreen() {
+		try {
+			if (!document.fullscreenElement) {
+				if (typeof document.documentElement.requestFullscreen !== 'function') {
+					showToast("Fullscreen isn't supported in this browser");
+					return;
+				}
+				await document.documentElement.requestFullscreen();
+				isFullscreen = true;
+				showToast('Fullscreen mode (Esc to exit)');
+			} else {
+				await document.exitFullscreen?.();
+				isFullscreen = false;
+				showToast('Exited fullscreen');
 			}
-			isFullscreen = false;
-			showToast('Exited fullscreen');
+		} catch (e) {
+			isFullscreen = !!document.fullscreenElement;
+			reportNonFatal('intro:fullscreen', e);
+			showToast("Couldn't switch fullscreen mode");
 		}
 	}
 
@@ -439,6 +451,34 @@
 		}
 	}
 
+	/**
+	 * Mouse drag, wheel zoom and double-click on the viewer region.
+	 *
+	 * Wired here rather than as template handlers because the viewer is a
+	 * landmark region, not a widget: these gestures are pointer shortcuts, and
+	 * each has a keyboard equivalent handled on `window` (`handleKeyDown`:
+	 * arrows pan, + / - zoom, 0 resets), listed in the Shortcuts dialog.
+	 * `wheel` is non-passive so `preventDefault` can stop page scroll.
+	 */
+	function pointerGestures(node: HTMLElement) {
+		node.addEventListener('wheel', handleWheel, { passive: false });
+		node.addEventListener('mousedown', handleMouseDown);
+		node.addEventListener('mousemove', handleMouseMove);
+		node.addEventListener('mouseup', handleMouseUp);
+		node.addEventListener('mouseleave', handleMouseUp);
+		node.addEventListener('dblclick', handleDoubleClick);
+		return {
+			destroy() {
+				node.removeEventListener('wheel', handleWheel);
+				node.removeEventListener('mousedown', handleMouseDown);
+				node.removeEventListener('mousemove', handleMouseMove);
+				node.removeEventListener('mouseup', handleMouseUp);
+				node.removeEventListener('mouseleave', handleMouseUp);
+				node.removeEventListener('dblclick', handleDoubleClick);
+			}
+		};
+	}
+
 	function updateDimensions() {
 		if (!viewportEl) return;
 		containerWidth = viewportEl.clientWidth;
@@ -487,19 +527,14 @@
 <!-- Fullscreen Viewer Container -->
 <div
 	bind:this={viewportEl}
+	use:pointerGestures
 	class="relative w-screen h-screen overflow-hidden select-none bg-[#070614] text-white font-sans touch-none"
 	role="region"
 	aria-label="Rondwell Intro Poster Viewer"
-	on:wheel={handleWheel}
-	on:mousedown={handleMouseDown}
-	on:mousemove={handleMouseMove}
-	on:mouseup={handleMouseUp}
-	on:mouseleave={handleMouseUp}
 	on:touchstart={handleTouchStart}
 	on:touchmove={handleTouchMove}
 	on:touchend={handleTouchEnd}
 	on:touchcancel={handleTouchEnd}
-	on:dblclick={handleDoubleClick}
 	style="cursor: {isDragging ? 'grabbing' : 'grab'};"
 >
 	<!-- Ambient Cosmic Glow -->
@@ -669,22 +704,28 @@
 					on:click={() => (showMinimap = false)}
 					class="hover:text-white transition-colors"
 					title="Minimize Radar (M)"
+					aria-label="Hide radar"
 				>
 					✕
 				</button>
 			</div>
 
-			<!-- svelte-ignore a11y_click_events_have_key_events -->
-			<div
-				class="relative w-[100px] h-[150px] rounded-xl overflow-hidden bg-black/80 backdrop-blur-xl border border-white/20 shadow-2xl cursor-crosshair group"
+			<!--
+				Pointer shortcut only: it jumps to the clicked spot, which has no
+				keyboard equivalent. Keyboard users pan with the arrow keys (listed in
+				Shortcuts), so the radar stays out of the tab order and the a11y tree.
+			-->
+			<button
+				type="button"
+				tabindex="-1"
+				aria-hidden="true"
+				class="relative block w-[100px] h-[150px] p-0 rounded-xl overflow-hidden bg-black/80 backdrop-blur-xl border border-white/20 shadow-2xl cursor-crosshair group"
 				on:click={handleMinimapClick}
 				title="Click anywhere to pan"
-				role="button"
-				tabindex="0"
 			>
 				<img
 					src={IMAGE_PATH}
-					alt="Radar preview"
+					alt=""
 					class="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity pointer-events-none"
 					draggable="false"
 				/>
@@ -699,7 +740,7 @@
 						top: {vpTop}px;
 					"
 				></div>
-			</div>
+			</button>
 		</div>
 	{:else if !isMobile}
 		<button
@@ -824,27 +865,34 @@
 
 	<!-- Shortcuts Modal -->
 	{#if showHelp}
-		<!-- svelte-ignore a11y_click_events_have_key_events -->
 		<div
+			use:modal={{ onClose: () => (showHelp = false) }}
 			class="fixed inset-0 bg-black/60 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-in fade-in duration-150"
-			on:click|self={() => (showHelp = false)}
 			role="dialog"
 			aria-modal="true"
-			tabindex="-1"
+			aria-labelledby="intro-shortcuts-title"
 		>
+			<button
+				type="button"
+				data-modal-backdrop
+				tabindex="-1"
+				aria-label="Close dialog"
+				class="fixed inset-0 cursor-default"
+				on:click={() => (showHelp = false)}
+			></button>
 			<div
-				class="relative w-full max-w-md rounded-3xl bg-[#0c091d] border border-white/15 p-6 shadow-2xl text-white"
+				class="relative z-10 w-full max-w-md rounded-3xl bg-[#0c091d] border border-white/15 p-6 shadow-2xl text-white"
 			>
 				<div class="flex items-center justify-between pb-4 border-b border-white/10">
 					<div class="flex items-center gap-2">
 						<span class="w-2.5 h-2.5 rounded-full bg-pink-500 animate-pulse"></span>
-						<h3 class="text-base font-semibold">Viewer Shortcuts & Gestures</h3>
+						<h3 id="intro-shortcuts-title" class="text-base font-semibold">Viewer Shortcuts & Gestures</h3>
 					</div>
 					<button
 						type="button"
 						on:click={() => (showHelp = false)}
-						class="p-1 rounded-full text-white/50 hover:text-white hover:bg-white/10 transition-colors"
-						aria-label="Close dialog"
+						class="flex h-9 w-9 items-center justify-center rounded-full text-white/50 hover:text-white hover:bg-white/10 transition-colors"
+						aria-label="Close"
 					>
 						✕
 					</button>
@@ -905,7 +953,9 @@
 	<!-- Floating Toast -->
 	{#if toastText}
 		<div
-			class="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-black/85 backdrop-blur-xl border border-white/20 text-xs md:text-sm font-medium text-white shadow-2xl animate-in fade-in slide-in-from-top-2 duration-200"
+			class="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#11101D] border border-white/25 text-xs md:text-sm font-medium text-white shadow-2xl animate-in fade-in slide-in-from-top-2 duration-200"
+			role="status"
+			aria-live="polite"
 		>
 			{toastText}
 		</div>

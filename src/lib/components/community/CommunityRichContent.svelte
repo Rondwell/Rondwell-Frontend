@@ -66,15 +66,74 @@
 		};
 	});
 
-	function handleProseClick(e: MouseEvent) {
-		const target = e.target as HTMLElement | null;
-		if (!target) return;
+	type ImageZoomHandler = ((src: string, alt?: string) => void) | undefined;
 
-		const img = target.closest('img') as HTMLImageElement | null;
-		if (img && img.src) {
-			e.stopPropagation();
-			onImageClick?.(img.src, img.alt || undefined);
+	/**
+	 * Delegated image zoom for the rendered body.
+	 *
+	 * Images arrive through `{@html}`, so they can't carry their own handlers:
+	 * one listener on the container catches their clicks. When zoom is wired
+	 * up, each image is also made focusable and Enter/Space-operable so the
+	 * lightbox isn't mouse-only. Links are native `<a>` elements and are left
+	 * alone, as are images inside them (the link owns the keyboard there) and
+	 * images marked decorative with `alt=""`.
+	 */
+	function imageZoom(node: HTMLElement, initial: ImageZoomHandler) {
+		let onZoom = initial;
+
+		function imageFrom(target: EventTarget | null): HTMLImageElement | null {
+			const img = target instanceof Element ? target.closest('img') : null;
+			return img && img.src && node.contains(img) ? img : null;
 		}
+
+		function handleClick(e: MouseEvent) {
+			const img = imageFrom(e.target);
+			if (!img) return;
+			e.stopPropagation();
+			onZoom?.(img.src, img.alt || undefined);
+		}
+
+		function handleKeydown(e: KeyboardEvent) {
+			if (!onZoom || (e.key !== 'Enter' && e.key !== ' ')) return;
+			const img = imageFrom(e.target);
+			if (!img || img.getAttribute('role') !== 'button') return;
+			e.preventDefault();
+			onZoom(img.src, img.alt || undefined);
+		}
+
+		function decorate() {
+			for (const img of node.querySelectorAll('img')) {
+				const zoomable = !!onZoom && !img.closest('a') && img.getAttribute('alt') !== '';
+				if (zoomable) {
+					img.tabIndex = 0;
+					img.setAttribute('role', 'button');
+					img.setAttribute('aria-label', img.alt ? `Enlarge image: ${img.alt}` : 'Enlarge image');
+				} else if (img.getAttribute('role') === 'button') {
+					img.removeAttribute('tabindex');
+					img.removeAttribute('role');
+					img.removeAttribute('aria-label');
+				}
+			}
+		}
+
+		node.addEventListener('click', handleClick);
+		node.addEventListener('keydown', handleKeydown);
+		// `{@html}` swaps the subtree when the content changes.
+		const observer = typeof MutationObserver === 'undefined' ? null : new MutationObserver(decorate);
+		observer?.observe(node, { childList: true, subtree: true });
+		decorate();
+
+		return {
+			update(next: ImageZoomHandler) {
+				onZoom = next;
+				decorate();
+			},
+			destroy() {
+				node.removeEventListener('click', handleClick);
+				node.removeEventListener('keydown', handleKeydown);
+				observer?.disconnect();
+			}
+		};
 	}
 
 	function handleExpandClick() {
@@ -88,11 +147,9 @@
 
 {#if content}
 	<div class="relative">
-		<!-- svelte-ignore a11y_click_events_have_key_events -->
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			bind:this={proseEl}
-			onclick={handleProseClick}
+			use:imageZoom={onImageClick}
 			class="rw-community-prose text-[14.5px] leading-[1.7] break-words sm:text-[15px]"
 			style={`--rw-text: ${themeColor.text}; --rw-muted: ${themeColor.lightText}; --rw-accent: ${themeColor.button}; --rw-border: ${themeColor.toggle}; --rw-surface: ${themeColor.smallCover}; --rw-bg: ${themeColor.bg}; color: ${themeColor.text}; ${
 				shouldCap && isOverflowing ? `max-height: ${maxHeightPx}px; overflow: hidden;` : ''
@@ -285,5 +342,9 @@
 	}
 	.rw-community-prose :global(img:hover) {
 		box-shadow: 0 8px 24px rgba(17, 15, 28, 0.1);
+	}
+	.rw-community-prose :global(img[role='button']:focus-visible) {
+		outline: 2px solid var(--rw-accent);
+		outline-offset: 2px;
 	}
 </style>

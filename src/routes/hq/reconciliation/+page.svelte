@@ -6,7 +6,6 @@
 	(FREEZE_WALLET, COMPENSATING_ENTRY, ALERT_OPS).
 -->
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import {
 		listReconRuns,
 		type ReconJobType,
@@ -82,10 +81,6 @@
 			return iso;
 		}
 	}
-
-	function viewRun(r: ReconRun) {
-		goto(`/hq/reconciliation/${r.id}`);
-	}
 </script>
 
 <svelte:head><title>Reconciliation — Rondwell HQ</title></svelte:head>
@@ -99,8 +94,9 @@
 			</p>
 		</div>
 		<button
+			type="button"
 			on:click={() => load(true)}
-			class="inline-flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+			class="inline-flex min-h-[44px] items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 sm:min-h-0"
 		>
 			<Icon icon="mdi:refresh" /> Refresh
 		</button>
@@ -153,81 +149,87 @@
 			<p class="mt-1 text-sm text-gray-400">Runs appear here after the nightly cron executes.</p>
 		</div>
 	{:else}
+		<!-- P2-12 — the scroll wrapper lives INSIDE the rounded card so the card
+		     keeps its radius while wide columns scroll sideways on mobile. -->
 		<div class="mt-6 overflow-hidden rounded-xl border border-gray-100 bg-white">
-			<table class="min-w-full divide-y divide-gray-100 text-sm">
-				<thead class="bg-gray-50 text-xs uppercase text-gray-500">
-					<tr>
-						<th class="px-4 py-3 text-left font-medium">Job</th>
-						<th class="px-4 py-3 text-left font-medium">Started</th>
-						<th class="px-4 py-3 text-right font-medium">Drift</th>
-						<th class="px-4 py-3 text-right font-medium">Checked</th>
-						<th class="px-4 py-3 text-left font-medium">Action</th>
-						<th class="px-4 py-3 text-left font-medium">Status</th>
-						<th class="px-4 py-3"></th>
-					</tr>
-				</thead>
-				<tbody class="divide-y divide-gray-100">
-					{#each runs as r}
-						<tr class="hover:bg-gray-50">
-							<td class="px-4 py-3 font-medium text-gray-900">{fmtJobType(r.jobType)}</td>
-							<td class="px-4 py-3 text-xs text-gray-500">{fmtDate(r.startedAt)}</td>
-							<td class="px-4 py-3 text-right">
-								{#if r.driftCount > 0}
-									<span class="font-semibold text-orange-600">{r.driftCount}</span>
-								{:else}
-									<span class="text-gray-400">0</span>
-								{/if}
-							</td>
-							<td class="px-4 py-3 text-right text-gray-600">{r.totalChecked.toLocaleString()}</td>
-							<td class="px-4 py-3 text-xs">
-								{#if r.actionsTaken?.length}
-									<div class="flex flex-wrap gap-1">
-										{#each r.actionsTaken as a}
-											<span
-												class="rounded-full px-2 py-0.5 text-[10px] font-medium {a === 'FREEZE_WALLET'
-													? 'bg-red-100 text-red-700'
-													: a === 'ALERT_OPS'
-														? 'bg-yellow-100 text-yellow-700'
-														: a === 'COMPENSATING_ENTRY'
-															? 'bg-blue-100 text-blue-700'
-															: 'bg-gray-100 text-gray-600'}">{a.replace(/_/g, ' ')}</span
-											>
-										{/each}
-									</div>
-								{:else}
-									<span class="text-gray-400">—</span>
-								{/if}
-							</td>
-							<td class="px-4 py-3">
-								<span
-									class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium {statusColor(
-										r.status,
-										r.driftCount
-									)}"
-								>
-									{r.status}
-								</span>
-							</td>
-							<td class="px-4 py-3 text-right">
-								<button
-									on:click={() => viewRun(r)}
-									class="text-xs font-medium text-pink-600 hover:underline"
-								>
-									View
-								</button>
-							</td>
+			<div class="table-scroll">
+				<table class="w-full min-w-[920px] divide-y divide-gray-100 text-sm">
+					<thead class="bg-gray-50 text-xs uppercase text-gray-500">
+						<tr>
+							<th class="px-4 py-3 text-left font-medium">Job</th>
+							<th class="px-4 py-3 text-left font-medium">Started</th>
+							<th class="px-4 py-3 text-right font-medium">Drift</th>
+							<th class="px-4 py-3 text-right font-medium">Checked</th>
+							<th class="px-4 py-3 text-left font-medium">Action</th>
+							<th class="px-4 py-3 text-left font-medium">Status</th>
+							<th class="px-4 py-3"><span class="sr-only">Actions</span></th>
 						</tr>
-					{/each}
-				</tbody>
-			</table>
+					</thead>
+					<tbody class="divide-y divide-gray-100">
+						{#each runs as r (r.id)}
+							<tr class="hover:bg-gray-50">
+								<td class="px-4 py-3 font-medium text-gray-900">{fmtJobType(r.jobType)}</td>
+								<td class="px-4 py-3 text-xs text-gray-500">{fmtDate(r.startedAt)}</td>
+								<td class="px-4 py-3 text-right">
+									{#if r.driftCount > 0}
+										<span class="font-semibold text-orange-600">{r.driftCount}</span>
+									{:else}
+										<span class="text-gray-400">0</span>
+									{/if}
+								</td>
+								<td class="px-4 py-3 text-right text-gray-600">{r.totalChecked.toLocaleString()}</td>
+								<td class="px-4 py-3 text-xs">
+									{#if r.actionsTaken?.length}
+										<div class="flex flex-wrap gap-1">
+											{#each r.actionsTaken as a (a)}
+												<span
+													class="rounded-full px-2 py-0.5 text-[10px] font-medium {a === 'FREEZE_WALLET'
+														? 'bg-red-100 text-red-700'
+														: a === 'ALERT_OPS'
+															? 'bg-yellow-100 text-yellow-700'
+															: a === 'COMPENSATING_ENTRY'
+																? 'bg-blue-100 text-blue-700'
+																: 'bg-gray-100 text-gray-600'}">{a.replace(/_/g, ' ')}</span
+												>
+											{/each}
+										</div>
+									{:else}
+										<span class="text-gray-400">—</span>
+									{/if}
+								</td>
+								<td class="px-4 py-3">
+									<span
+										class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium {statusColor(
+											r.status,
+											r.driftCount
+										)}"
+									>
+										{r.status}
+									</span>
+								</td>
+								<td class="px-4 py-3 text-right">
+									<a
+										href={`/hq/reconciliation/${r.id}`}
+										class="inline-flex min-h-[44px] items-center justify-end text-xs font-medium text-pink-600 hover:underline sm:min-h-0"
+										aria-label="View {fmtJobType(r.jobType)} run from {fmtDate(r.startedAt)}"
+									>
+										View
+									</a>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		</div>
 
 		{#if nextCursor}
 			<div class="mt-4 flex justify-center">
 				<button
+					type="button"
 					on:click={() => load(false)}
 					disabled={loadingMore}
-					class="rounded-md border border-gray-200 bg-white px-4 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+					class="min-h-[44px] rounded-md border border-gray-200 bg-white px-4 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
 				>
 					{loadingMore ? 'Loading…' : 'Load more'}
 				</button>

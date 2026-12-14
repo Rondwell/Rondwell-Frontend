@@ -1,5 +1,6 @@
 <script lang="ts">
 	import DashboardSkeleton from '$lib/components/DashboardSkeleton.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getActiveProfile, type UserProfileData } from '$lib/services/profile.services';
 	import {
 		getSpeakerCollaborations,
@@ -7,12 +8,13 @@
 		getSpeakerPortfolios
 	} from '$lib/services/speaker.services';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
 	// ─── State ────────────────────────────────────────────────────────────────
 	let loading = true;
-	let speakerName = '';
+	let speakerName = 'Speaker';
 	let photoUrl = '';
 	let profileData: UserProfileData | null = null;
 
@@ -20,6 +22,14 @@
 	let activeEngagements = 0;
 	let pendingInvitations = 0;
 	let portfolioViews = 0;
+	let portfolioCount = 0;
+
+	// Per-section failure flags. A failed request renders as "unavailable" with
+	// a retry, never as a real-looking 0 or a "nothing here yet" empty state.
+	let profileError = false;
+	let statsError = false;
+	let portfoliosError = false;
+	let collabsError = false;
 
 	// Lists
 	let collaborationRequests: any[] = [];
@@ -41,50 +51,77 @@
 		return `${days}d ago`;
 	};
 
-	onMount(async () => {
+	// Each section loads on its own, so one failing service (or the profile
+	// lookup) no longer blanks every other widget on the page.
+	async function loadProfile() {
+		profileError = false;
 		try {
 			const profile = await getActiveProfile();
 			profileData = profile;
 			const sd = (profile as any)?.speakerDetails;
 			speakerName = sd?.fullName || profile?.name || 'Speaker';
 			photoUrl = sd?.profilePhotoUrl || profile?.profilePictureUrl || '';
-
-			try {
-				const stats = await getSpeakerCollaborationStats();
-				pendingInvitations = stats?.pending || 0;
-				activeEngagements = stats?.activeEngagements || 0;
-			} catch {}
-
-			try {
-				const portfolioRes = await getSpeakerPortfolios({ limit: 3 });
-				const list = Array.isArray(portfolioRes) ? portfolioRes : portfolioRes?.data || [];
-				latestPortfolios = list.slice(0, 3);
-				portfolioViews = list.reduce((sum: number, p: any) => sum + (Number(p.views) || 0), 0);
-			} catch {
-				latestPortfolios = [];
-			}
-
-			try {
-				const collabResult = await getSpeakerCollaborations({
-					limit: 3,
-					sortBy: 'createdAt',
-					sortOrder: 'desc'
-				});
-				collaborationRequests = collabResult?.collaborations || [];
-			} catch {
-				collaborationRequests = [];
-			}
-		} catch (err) {
-			console.error('Failed to load speaker dashboard:', err);
-		} finally {
-			loading = false;
+		} catch (e) {
+			profileError = true;
+			reportNonFatal('speaker-dashboard:profile', e);
 		}
+	}
+
+	async function loadStats() {
+		statsError = false;
+		try {
+			const stats = await getSpeakerCollaborationStats();
+			pendingInvitations = stats?.pending || 0;
+			activeEngagements = stats?.activeEngagements || 0;
+		} catch (e) {
+			statsError = true;
+			reportNonFatal('speaker-dashboard:stats', e);
+		}
+	}
+
+	async function loadPortfolios() {
+		portfoliosError = false;
+		try {
+			const portfolioRes = await getSpeakerPortfolios({ limit: 3 });
+			const list = Array.isArray(portfolioRes) ? portfolioRes : portfolioRes?.data || [];
+			latestPortfolios = list.slice(0, 3);
+			// Only three entries are fetched; the total comes from the pagination block.
+			portfolioCount = portfolioRes?.pagination?.totalItems ?? list.length;
+			portfolioViews = list.reduce((sum: number, p: any) => sum + (Number(p.views) || 0), 0);
+		} catch (e) {
+			latestPortfolios = [];
+			portfoliosError = true;
+			reportNonFatal('speaker-dashboard:portfolios', e);
+		}
+	}
+
+	async function loadCollabs() {
+		collabsError = false;
+		try {
+			const collabResult = await getSpeakerCollaborations({
+				limit: 3,
+				sortBy: 'createdAt',
+				sortOrder: 'desc'
+			});
+			collaborationRequests = collabResult?.collaborations || [];
+		} catch (e) {
+			collaborationRequests = [];
+			collabsError = true;
+			reportNonFatal('speaker-dashboard:collaborations', e);
+		}
+	}
+
+	onMount(async () => {
+		await Promise.all([loadProfile(), loadStats(), loadPortfolios(), loadCollabs()]);
+		loading = false;
 	});
 
 	$: topStats = [
 		{
 			title: 'Active Engagements',
-			count: String(activeEngagements),
+			count: statsError ? '—' : String(activeEngagements),
+			error: statsError,
+			retry: loadStats,
 			icon: '/brand3.svg',
 			bg: 'bg-emerald-50',
 			btn: 'View Engagements',
@@ -92,7 +129,9 @@
 		},
 		{
 			title: 'Pending Invitations',
-			count: String(pendingInvitations),
+			count: statsError ? '—' : String(pendingInvitations),
+			error: statsError,
+			retry: loadStats,
 			icon: '/brand4.svg',
 			bg: 'bg-purple-50',
 			btn: 'Review Invitations',
@@ -100,7 +139,9 @@
 		},
 		{
 			title: 'Portfolio Entries',
-			count: String(latestPortfolios.length),
+			count: portfoliosError ? '—' : String(portfolioCount),
+			error: portfoliosError,
+			retry: loadPortfolios,
 			icon: '/brand2.svg',
 			bg: 'bg-blue-50',
 			btn: 'Open Portfolio',
@@ -120,21 +161,21 @@
 		},
 		{
 			title: 'Portfolio Views',
-			value: String(portfolioViews),
+			value: portfoliosError ? '—' : String(portfolioViews),
 			icon: '/brand6.svg',
 			bg: 'bg-amber-50',
 			type: 'chart',
 			barColor: 'bg-amber-400',
-			fillAmount: portfolioViews > 0 ? 11 : 0
+			fillAmount: !portfoliosError && portfolioViews > 0 ? 11 : 0
 		},
 		{
 			title: 'Booking Rate',
-			value: activeEngagements > 0 ? 'Active' : '0%',
+			value: statsError ? '—' : activeEngagements > 0 ? 'Active' : '0%',
 			icon: '/brand.svg',
 			bg: 'bg-teal-50',
 			type: 'chart',
 			barColor: 'bg-teal-500',
-			fillAmount: activeEngagements > 0 ? 10 : 0
+			fillAmount: !statsError && activeEngagements > 0 ? 10 : 0
 		}
 	];
 </script>
@@ -157,7 +198,12 @@
 					<span class="rounded-full bg-[#F3E8FF] px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-[#7C3AED] uppercase">
 						Speaker Workspace
 					</span>
-					<h1 class="mt-0.5 text-xl font-bold tracking-tight text-[#17161E] sm:text-2xl">{speakerName}</h1>
+					{#if profileError}
+						<h1 class="sr-only">Speaker Workspace</h1>
+						<InlineRetry compact class="mt-1" message="Couldn't load your speaker profile." onRetry={loadProfile} />
+					{:else}
+						<h1 class="mt-0.5 text-xl font-bold tracking-tight text-[#17161E] sm:text-2xl">{speakerName}</h1>
+					{/if}
 				</div>
 			</div>
 
@@ -190,11 +236,16 @@
 					<div>
 						<div class="mb-3 flex items-center justify-between">
 							<div class={`flex h-10 w-10 items-center justify-center rounded-xl ${stat.bg}`}>
-								<img src={stat.icon} class="h-6 w-6 object-contain" alt={stat.title} />
+								<img src={stat.icon} class="h-6 w-6 object-contain" alt="" />
 							</div>
 							<span class="text-[11px] font-semibold text-[#878495]">{stat.title}</span>
 						</div>
-						<div class="text-3xl font-bold tracking-tight text-[#17161E]">{stat.count}</div>
+						<div class="flex flex-wrap items-baseline gap-x-2">
+							<div class="text-3xl font-bold tracking-tight text-[#17161E]">{stat.count}</div>
+							{#if stat.error}
+								<InlineRetry compact message="Unavailable" onRetry={stat.retry} />
+							{/if}
+						</div>
 					</div>
 					<a
 						href={stat.href}
@@ -211,7 +262,7 @@
 					<div>
 						<div class="mb-3 flex items-center justify-between">
 							<div class={`flex h-10 w-10 items-center justify-center rounded-xl ${stat.bg}`}>
-								<img src={stat.icon} class="h-6 w-6 object-contain" alt={stat.title} />
+								<img src={stat.icon} class="h-6 w-6 object-contain" alt="" />
 							</div>
 							{#if stat.type === 'revenue'}
 								<span class="rounded-full border border-black/8 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#6B6878]">
@@ -265,14 +316,20 @@
 			</div>
 
 			<div class="p-5">
-				{#if collaborationRequests.length > 0}
+				{#if collabsError}
+					<InlineRetry
+						message="Couldn't load collaboration requests."
+						detail="Invitations from organizers are unaffected. Check your connection and try again."
+						onRetry={loadCollabs}
+					/>
+				{:else if collaborationRequests.length > 0}
 					<div class="space-y-3">
 						{#each collaborationRequests as req}
 							<div class="grid grid-cols-12 items-center gap-4 rounded-2xl border border-black/6 bg-white p-3.5 shadow-2xs transition hover:shadow-xs">
 								<div class="col-span-12 flex items-center gap-3 sm:col-span-5">
 									<img
 										src="/rondwell-attendee.png"
-										alt="avatar"
+										alt=""
 										class="h-10 w-10 shrink-0 rounded-full bg-gray-100 object-cover"
 									/>
 									<div class="min-w-0 flex-1">
@@ -302,7 +359,7 @@
 					</div>
 				{:else}
 					<div class="flex flex-col items-center justify-center py-6 text-center">
-						<img src="/empty-state.svg" alt="No data" class="mx-auto mb-3 h-auto w-28" />
+						<img src="/empty-state.svg" alt="" class="mx-auto mb-3 h-auto w-28" />
 						<h3 class="text-sm font-bold text-[#17161E]">No Collaboration Requests yet</h3>
 						<p class="mt-1 max-w-[260px] text-xs text-[#878495]">
 							Collaboration requests will appear here once organizers reach out.
@@ -325,7 +382,13 @@
 				</a>
 			</div>
 
-			{#if latestPortfolios.length > 0}
+			{#if portfoliosError}
+				<InlineRetry
+					message="Couldn't load your portfolio entries."
+					detail="Your entries are safe. Check your connection and try again."
+					onRetry={loadPortfolios}
+				/>
+			{:else if latestPortfolios.length > 0}
 				<div class="grid gap-4 md:grid-cols-3">
 					{#each latestPortfolios as entry (entry._id)}
 						<a
@@ -357,7 +420,7 @@
 				</div>
 			{:else}
 				<div class="flex flex-col items-center justify-center rounded-3xl border border-white/85 bg-white/85 py-12 text-center shadow-xs backdrop-blur-md">
-					<img src="/empty-state.svg" alt="No portfolio" class="mx-auto mb-4 h-auto w-28" />
+					<img src="/empty-state.svg" alt="" class="mx-auto mb-4 h-auto w-28" />
 					<h3 class="text-sm font-bold text-[#17161E]">No Portfolio Entries yet</h3>
 					<p class="mt-1 mb-5 max-w-[240px] text-xs text-[#878495]">
 						Highlight your keynotes, panels, and talks so organizers can invite you.
@@ -410,7 +473,7 @@
 					</div>
 				{:else}
 					<div class="flex flex-col items-center justify-center py-6 text-center">
-						<img src="/empty-state.svg" alt="No transactions" class="mx-auto mb-3 h-auto w-28" />
+						<img src="/empty-state.svg" alt="" class="mx-auto mb-3 h-auto w-28" />
 						<h3 class="text-sm font-bold text-[#17161E]">No Transaction History yet</h3>
 						<p class="mt-1 text-xs text-[#878495]">Speaking fee settlements will appear here.</p>
 					</div>

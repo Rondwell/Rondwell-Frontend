@@ -202,8 +202,8 @@
 		<div class="mb-6 rounded-lg bg-[#FDFDFD] p-4">
 			<h2 class="mb-3 text-2xl font-semibold">Customization</h2>
 			<div class="mb-4">
-				<label class="mb-2 block text-sm font-medium text-gray-700">Theme Color</label>
-				<div class="flex flex-wrap items-center justify-start gap-3">
+				<p id="create-collection-theme-label" class="mb-2 block text-sm font-medium text-gray-700">Theme Color</p>
+				<div class="flex flex-wrap items-center justify-start gap-3" role="group" aria-labelledby="create-collection-theme-label">
 					{#each colors as color (color.name)}
 						<button type="button"
 							title={color.name}
@@ -212,12 +212,14 @@
 							class:border-black={selectedColor.name === color.name}
 							class:border-transparent={selectedColor.name !== color.name}
 							on:click={() => (selectedColor = color)}
+							aria-pressed={selectedColor.name === color.name}
 							aria-label={`Select ${color.name}`}></button>
 					{/each}
 				</div>
 			</div>
 			<div class="mb-4">
-				<label class="mb-2 block text-sm font-medium text-gray-700">Public URL (Slug)</label>
+				<!-- Read-only preview, not a field: the backend generates the slug. -->
+				<p class="mb-2 block text-sm font-medium text-gray-700">Public URL (Slug)</p>
 				<div class="flex max-w-xl items-center">
 					<span class="flex h-[42px] items-center rounded-l-md bg-[#F4F4F4] px-3 text-sm text-gray-500">rondwell.com/c/</span>
 					<span class="flex h-[42px] flex-1 items-center rounded-r-md border border-gray-200 bg-[#FAFAFA] px-3 text-sm text-gray-400 italic">

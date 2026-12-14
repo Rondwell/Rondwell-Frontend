@@ -30,6 +30,8 @@
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
 	import { throwApiError } from '$lib/utils/errorMessage';
 	import { formatMoney } from '$lib/utils/money';
+	import PromptModal from '$lib/components/PromptModal.svelte';
+	import { toast } from '$lib/stores/toast.store';
 	import { goto } from '$app/navigation';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
@@ -83,6 +85,18 @@
 	let beneficiaryLoading = false;
 	let beneficiaryError = '';
 	let beneficiaryProcessing = '';
+	/** Beneficiary whose rejection reason is being captured (one dialog per list). */
+	let beneficiaryRejectTarget: PendingBeneficiary | null = null;
+	let beneficiaryRejectError = '';
+
+	// One-tap reasons keep the audit trail consistent across reviewers.
+	const BENEFICIARY_REJECT_PRESETS = [
+		'Account name does not match the verified user',
+		'Invalid or closed bank account',
+		'Suspected fraud or account takeover',
+		'Duplicate of an account registered to another user',
+		'Third-party account — payouts must go to the account holder',
+	];
 
 	// ─── AML state ────────────────────────────────────────────────────────
 	type AmlTab = 'reviews' | 'alerts' | 'export';
@@ -94,6 +108,17 @@
 	let amlProcessing = '';
 	let exportMonth: string = new Date().toISOString().slice(0, 7);
 	let amlExporting = false;
+	/** AML withdrawal review whose rejection reason is being captured. */
+	let amlRejectTarget: AmlReview | null = null;
+	let amlRejectError = '';
+
+	const AML_REJECT_PRESETS = [
+		'Insufficient supporting documentation',
+		'Sanctions or PEP screening match',
+		'Unexplained source of funds',
+		"Activity inconsistent with the user's profile",
+		'Suspected structuring to avoid reporting thresholds',
+	];
 
 	// ─── Wallet Audit state ───────────────────────────────────────────────
 	let walletId = '';
@@ -186,17 +211,30 @@
 		} catch (e: any) { beneficiaryError = financialErrorMessage(e); }
 		finally { beneficiaryProcessing = ''; }
 	}
-	async function rejectBeneficiary(id: string) {
-		const reason = window.prompt('Reason for rejection?');
-		if (!reason) return;
-		beneficiaryProcessing = id;
+	function openBeneficiaryReject(item: PendingBeneficiary) {
+		beneficiaryRejectError = '';
+		beneficiaryRejectTarget = item;
+	}
+	function closeBeneficiaryReject() {
+		if (beneficiaryRejectTarget && beneficiaryProcessing === beneficiaryRejectTarget.id) return;
+		beneficiaryRejectTarget = null;
+		beneficiaryRejectError = '';
+	}
+	/** Blocks the account. `reason` arrives trimmed from PromptModal and is stored verbatim as reviewerNotes. */
+	async function rejectBeneficiary(reason: string) {
+		const target = beneficiaryRejectTarget;
+		if (!target) return;
+		beneficiaryProcessing = target.id;
+		beneficiaryRejectError = '';
 		try {
-			const res = await adminFetch(`${API_URL}/api/v1/payment/beneficiary/admin/${id}/reject`, {
+			const res = await adminFetch(`${API_URL}/api/v1/payment/beneficiary/admin/${target.id}/reject`, {
 				method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }),
 			});
 			if (!res.ok) await throwApiError(res, 'Failed to reject');
-			beneficiaryItems = beneficiaryItems.filter((i) => i.id !== id);
-		} catch (e: any) { beneficiaryError = financialErrorMessage(e); }
+			beneficiaryItems = beneficiaryItems.filter((i) => i.id !== target.id);
+			beneficiaryRejectTarget = null;
+			toast.success(`Bank account ${target.accountNumber} blocked.`);
+		} catch (e: any) { beneficiaryRejectError = financialErrorMessage(e); }
 		finally { beneficiaryProcessing = ''; }
 	}
 
@@ -215,12 +253,27 @@
 		catch (e: any) { amlError = financialErrorMessage(e); }
 		finally { amlProcessing = ''; }
 	}
-	async function rejectReview(id: string) {
-		const reason = window.prompt('Reason?');
-		if (!reason) return;
-		amlProcessing = id;
-		try { await rejectAmlReview(id, reason); amlReviews = amlReviews.filter((r) => r.id !== id); }
-		catch (e: any) { amlError = financialErrorMessage(e); }
+	function openAmlReject(review: AmlReview) {
+		amlRejectError = '';
+		amlRejectTarget = review;
+	}
+	function closeAmlReject() {
+		if (amlRejectTarget && amlProcessing === amlRejectTarget.id) return;
+		amlRejectTarget = null;
+		amlRejectError = '';
+	}
+	/** `reason` arrives trimmed from PromptModal and is stored verbatim as reviewerNotes. */
+	async function rejectReview(reason: string) {
+		const target = amlRejectTarget;
+		if (!target) return;
+		amlProcessing = target.id;
+		amlRejectError = '';
+		try {
+			await rejectAmlReview(target.id, reason);
+			amlReviews = amlReviews.filter((r) => r.id !== target.id);
+			amlRejectTarget = null;
+			toast.success('Withdrawal review rejected.');
+		} catch (e: any) { amlRejectError = financialErrorMessage(e); }
 		finally { amlProcessing = ''; }
 	}
 	async function clearAmlAlert(id: string) {
@@ -367,8 +420,11 @@
 				{/if}
 			</section>
 
-			<section class="mt-6 rounded-xl border bg-white">
-				<table class="min-w-full divide-y divide-gray-100 text-sm">
+			<section class="mt-6 overflow-hidden rounded-xl border bg-white">
+				<!-- Revenue-source breakdown: three money columns, so it scrolls
+				     rather than crushing its labels on a narrow phone. -->
+				<div class="table-scroll">
+				<table class="min-w-[420px] divide-y divide-gray-100 text-sm">
 					<thead class="bg-gray-50 text-xs uppercase text-gray-500"><tr><th class="px-4 py-2 text-left font-medium">Source</th><th class="px-4 py-2 text-right font-medium">Amount</th><th class="px-4 py-2 text-right font-medium">% of net</th></tr></thead>
 					<tbody class="divide-y divide-gray-100">
 						{#each [
@@ -387,6 +443,7 @@
 						<tr class="bg-green-50 font-semibold"><td class="px-4 py-2 text-green-900">Net revenue</td><td class="px-4 py-2 text-right text-green-900">{formatMoney(overview.netKobo, overview.currency)}</td><td class="px-4 py-2 text-right text-green-900">100%</td></tr>
 					</tbody>
 				</table>
+				</div>
 			</section>
 		{/if}
 
@@ -420,8 +477,8 @@
 							</div>
 							{#if canBeneficiariesManage}
 								<div class="flex items-center gap-2">
-									<button on:click={() => approveBeneficiary(i.id)} disabled={beneficiaryProcessing === i.id} class="rounded-md bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50">Approve</button>
-									<button on:click={() => rejectBeneficiary(i.id)} disabled={beneficiaryProcessing === i.id} class="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50">Reject</button>
+									<button type="button" on:click={() => approveBeneficiary(i.id)} disabled={beneficiaryProcessing === i.id} class="min-h-[44px] rounded-md bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50 sm:min-h-0">Approve</button>
+									<button type="button" on:click={() => openBeneficiaryReject(i)} disabled={beneficiaryProcessing === i.id} class="min-h-[44px] rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50 sm:min-h-0">Reject</button>
 								</div>
 							{/if}
 						</div>
@@ -450,13 +507,14 @@
 							<div class="flex flex-wrap items-start justify-between gap-3">
 								<div>
 									<p class="font-semibold">{r.userName ?? r.userEmail ?? 'User'}</p>
-									<p class="text-xs text-gray-500">{r.threshold.replace(/_/g, ' ').toLowerCase()} — {formatMoney(r.amountKobo, r.currency)}</p>
+									<!-- `?.`: payment-service currently returns raw WithdrawalReview docs (reasonCode, no threshold); see aml.services.ts. -->
+									<p class="text-xs text-gray-500">{r.threshold?.replace(/_/g, ' ').toLowerCase() ?? '—'} — {formatMoney(r.amountKobo, r.currency)}</p>
 									<p class="mt-1 text-xs text-gray-400">Opened {new Date(r.openedAt).toLocaleString()}</p>
 								</div>
 								{#if canAmlManage}
 									<div class="flex items-center gap-2">
-										<button on:click={() => approveReview(r.id)} disabled={amlProcessing === r.id} class="rounded-md bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50">Approve</button>
-										<button on:click={() => rejectReview(r.id)} disabled={amlProcessing === r.id} class="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50">Reject</button>
+										<button type="button" on:click={() => approveReview(r.id)} disabled={amlProcessing === r.id} class="min-h-[44px] rounded-md bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50 sm:min-h-0">Approve</button>
+										<button type="button" on:click={() => openAmlReject(r)} disabled={amlProcessing === r.id} class="min-h-[44px] rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50 sm:min-h-0">Reject</button>
 									</div>
 								{/if}
 							</div>
@@ -517,3 +575,46 @@
 		</div>
 	{/if}
 </div>
+
+<!--
+	P1-6 — HQ rejection reasons. Both rejections are audit-logged (stored as
+	`reviewerNotes` on the review record), so they go through PromptModal:
+	required reason, min length, one-tap presets, in-dialog errors.
+-->
+<PromptModal
+	open={beneficiaryRejectTarget !== null}
+	title="Reject bank account"
+	message={beneficiaryRejectTarget
+		? `Blocks ${beneficiaryRejectTarget.bankName} account ${beneficiaryRejectTarget.accountNumber} (${beneficiaryRejectTarget.accountName}) for ${beneficiaryRejectTarget.userName ?? beneficiaryRejectTarget.userEmail ?? 'this user'}. Payouts to it will be refused and it leaves this queue. The reason is saved on the review record.`
+		: ''}
+	label="Reason for rejection"
+	placeholder="Explain why this account is being blocked…"
+	presets={BENEFICIARY_REJECT_PRESETS}
+	required
+	minLength={10}
+	confirmLabel="Block account"
+	danger
+	busy={!!beneficiaryRejectTarget && beneficiaryProcessing === beneficiaryRejectTarget.id}
+	errorMessage={beneficiaryRejectError || null}
+	onSubmit={rejectBeneficiary}
+	onCancel={closeBeneficiaryReject}
+/>
+
+<PromptModal
+	open={amlRejectTarget !== null}
+	title="Reject withdrawal review"
+	message={amlRejectTarget
+		? `Rejects the held withdrawal of ${formatMoney(amlRejectTarget.amountKobo, amlRejectTarget.currency)} for ${amlRejectTarget.userName ?? amlRejectTarget.userEmail ?? 'this user'}. No funds are paid out for this request. The reason is saved on the review record for compliance audit.`
+		: ''}
+	label="Reason for rejection"
+	placeholder="Summarise the compliance finding…"
+	presets={AML_REJECT_PRESETS}
+	required
+	minLength={10}
+	confirmLabel="Reject withdrawal"
+	danger
+	busy={!!amlRejectTarget && amlProcessing === amlRejectTarget.id}
+	errorMessage={amlRejectError || null}
+	onSubmit={rejectReview}
+	onCancel={closeAmlReject}
+/>

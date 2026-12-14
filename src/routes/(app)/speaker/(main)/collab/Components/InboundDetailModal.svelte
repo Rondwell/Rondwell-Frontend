@@ -1,6 +1,14 @@
+<script module lang="ts">
+	let instanceCount = 0;
+</script>
+
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { acceptSpeakerCollaboration, declineSpeakerCollaboration, getSpeakerCollaboration, sendSpeakerMessage } from '$lib/services/speaker.services';
+	import { toast } from '$lib/stores/toast.store';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 
 	export let open = false;
@@ -8,39 +16,80 @@
 	export let initialData: any = null;
 	export let onStatusChanged: () => void = () => {};
 
+	const uid = `speaker-inbound-detail-${++instanceCount}`;
+
 	let loading = true;
+	let loadError = false;
 	let collab: any = null;
 	let actionLoading = '';
 	let messageText = '';
 	let messageSending = false;
 
+	$: busy = !!actionLoading || messageSending;
 	$: if (open && collaborationId) loadDetail();
 	$: if (!open) { messageText = ''; }
+
+	function close() {
+		if (busy) return;
+		open = false;
+	}
 
 	async function loadDetail() {
 		collab = initialData;
 		loading = true;
-		try { collab = await getSpeakerCollaboration(collaborationId); } catch { /* use initial */ }
-		finally { loading = false; }
+		loadError = false;
+		try {
+			collab = await getSpeakerCollaboration(collaborationId);
+		} catch (e) {
+			// Keep showing the list-row data we already have, but say it may be stale.
+			loadError = true;
+			reportNonFatal('speaker-collab:inbound-detail', e, { collaborationId });
+		} finally {
+			loading = false;
+		}
 	}
 
 	async function handleAccept() {
 		actionLoading = 'ACCEPTED';
-		try { await acceptSpeakerCollaboration(collaborationId); onStatusChanged(); await loadDetail(); } catch (e) { console.error(e); }
-		finally { actionLoading = ''; }
+		try {
+			await acceptSpeakerCollaboration(collaborationId);
+			onStatusChanged();
+			toast.success('Invitation accepted.');
+			await loadDetail();
+		} catch (e: any) {
+			toast.error(e?.message || "Couldn't accept this invitation. Please try again.");
+		} finally {
+			actionLoading = '';
+		}
 	}
 
 	async function handleDecline() {
 		actionLoading = 'DECLINED';
-		try { await declineSpeakerCollaboration(collaborationId); onStatusChanged(); open = false; } catch (e) { console.error(e); }
-		finally { actionLoading = ''; }
+		try {
+			await declineSpeakerCollaboration(collaborationId);
+			onStatusChanged();
+			toast.success('Invitation declined.');
+			open = false;
+		} catch (e: any) {
+			toast.error(e?.message || "Couldn't decline this invitation. Please try again.");
+		} finally {
+			actionLoading = '';
+		}
 	}
 
 	async function handleSendMessage() {
 		if (!messageText.trim()) return;
 		messageSending = true;
-		try { await sendSpeakerMessage(collaborationId, messageText.trim()); messageText = ''; await loadDetail(); } catch (e) { console.error(e); }
-		finally { messageSending = false; }
+		try {
+			await sendSpeakerMessage(collaborationId, messageText.trim());
+			messageText = '';
+			await loadDetail();
+		} catch (e: any) {
+			// Keep the typed message so the user can resend it.
+			toast.error(e?.message || "Couldn't send your message. Please try again.");
+		} finally {
+			messageSending = false;
+		}
 	}
 
 	function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; }
@@ -61,34 +110,41 @@
 </script>
 
 {#if open}
-<div on:click={() => (open = false)} on:keydown={(e) => e.key === 'Escape' && (open = false)}
+<div
+	use:modal={{ onClose: close, closeOnEscape: !busy, disabled: busy }}
 	class="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-5 lg:justify-end lg:p-0 lg:pr-10"
-	role="dialog" aria-modal="true" tabindex="-1">
-	<div class="flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none"
-		role="document" on:click|stopPropagation on:keydown|stopPropagation>
+	role="dialog"
+	aria-modal="true"
+	aria-labelledby={collab ? `${uid}-title` : undefined}
+	aria-label={collab ? undefined : 'Invitation details'}
+>
+	<button
+		type="button"
+		data-modal-backdrop
+		tabindex="-1"
+		aria-label="Close dialog"
+		class="fixed inset-0 cursor-default"
+		disabled={busy}
+		on:click={close}
+	></button>
+	<div class="relative z-10 flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none">
 
 		<!-- Header -->
 		<div class="flex items-center justify-between border-b border-gray-200 px-4 py-3 sm:px-6 sm:py-4">
 			<div class="flex items-center gap-2">
-				<button aria-label="Close" on:click={() => (open = false)}>
-					<Icon icon="mdi:chevron-double-right" class="text-lg text-gray-500" />
+				<button type="button" aria-label="Close" disabled={busy} class="-m-2 flex min-h-[44px] min-w-[44px] items-center justify-center disabled:opacity-50" on:click={close}>
+					<Icon icon="mdi:chevron-double-right" class="text-lg text-gray-500" aria-hidden="true" />
 				</button>
 			</div>
 			<div class="flex items-center gap-1.5 sm:gap-2 overflow-x-auto">
 				{#if collab?.status === 'PENDING'}
-					<button on:click={handleAccept} disabled={!!actionLoading} class="flex items-center gap-1 rounded-md bg-white px-2.5 py-1.5 text-[10px] font-medium text-gray-700 shadow-sm hover:bg-gray-50 sm:text-xs disabled:opacity-50">
-						<Icon icon="mdi:check" class="h-3 w-3 text-green-600" /> Accept Invitation
+					<button type="button" on:click={handleAccept} disabled={!!actionLoading} class="flex items-center gap-1 rounded-md bg-white px-2.5 py-1.5 text-[10px] font-medium text-gray-700 shadow-sm hover:bg-gray-50 sm:text-xs disabled:opacity-50">
+						<Icon icon="mdi:check" class="h-3 w-3 text-green-600" aria-hidden="true" /> Accept Invitation
 					</button>
-					<button on:click={handleDecline} disabled={!!actionLoading} class="flex items-center gap-1 rounded-md bg-white px-2.5 py-1.5 text-[10px] font-medium text-gray-700 shadow-sm hover:bg-gray-50 sm:text-xs disabled:opacity-50">
-						<Icon icon="mdi:close" class="h-3 w-3 text-red-500" /> Decline
+					<button type="button" on:click={handleDecline} disabled={!!actionLoading} class="flex items-center gap-1 rounded-md bg-white px-2.5 py-1.5 text-[10px] font-medium text-gray-700 shadow-sm hover:bg-gray-50 sm:text-xs disabled:opacity-50">
+						<Icon icon="mdi:close" class="h-3 w-3 text-red-500" aria-hidden="true" /> Decline
 					</button>
 				{/if}
-				<button aria-label="Previous" class="rounded-md bg-[#F0F1F1] p-1.5 text-[#68696B] hover:bg-gray-200">
-					<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
-				</button>
-				<button aria-label="Next" class="rounded-md bg-[#F0F1F1] p-1.5 text-[#68696B] hover:bg-gray-200">
-					<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 -rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
-				</button>
 			</div>
 		</div>
 
@@ -101,10 +157,25 @@
 					<div class="h-4 w-64 rounded bg-gray-100"></div>
 					<div class="h-32 w-full rounded-lg bg-gray-100"></div>
 				</div>
+			{:else if !collab && loadError}
+				<InlineRetry
+					message="Couldn't load this invitation."
+					detail="Check your connection and try again."
+					onRetry={loadDetail}
+				/>
 			{:else if collab}
+				{#if loadError}
+					<InlineRetry
+						compact
+						class="mb-3"
+						message="Showing saved details; the latest updates couldn't be loaded."
+						onRetry={loadDetail}
+					/>
+				{/if}
+
 				<!-- Hero Image -->
 				<div class="mb-5 flex h-44 w-full items-center justify-center rounded-xl bg-gradient-to-br from-purple-100 to-blue-100 sm:h-52">
-					<Icon icon="mdi:microphone-outline" class="h-20 w-20 text-purple-300" />
+					<Icon icon="mdi:microphone-outline" class="h-20 w-20 text-purple-300" aria-hidden="true" />
 				</div>
 
 				<!-- Title -->
@@ -112,7 +183,7 @@
 					<span class="rounded bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-500">Speaking Invitation</span>
 					<span class="rounded-full px-2 py-0.5 text-[10px] font-medium {getStatusClass(collab.status)}">{collab.status}</span>
 				</div>
-				<h2 class="text-lg font-bold text-gray-900 leading-tight sm:text-xl">
+				<h2 id="{uid}-title" class="text-lg font-bold text-gray-900 leading-tight sm:text-xl">
 					Invitation from {collab.organizerName || 'Organizer'}
 				</h2>
 				{#if collab.title}<p class="mt-0.5 text-sm text-gray-500">{collab.title}</p>{/if}
@@ -133,11 +204,11 @@
 						</div>
 						<div class="grid grid-cols-2 gap-3">
 							<div class="flex items-start gap-2">
-								<Icon icon="mdi:calendar-star" class="mt-0.5 h-4 w-4 shrink-0 text-gray-400" />
+								<Icon icon="mdi:calendar-star" class="mt-0.5 h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />
 								<div><p class="text-[10px] text-gray-400">Event</p><p class="text-xs font-medium text-gray-800">{collab.eventName || '—'}</p></div>
 							</div>
 							<div class="flex items-start gap-2">
-								<Icon icon="mdi:map-marker-outline" class="mt-0.5 h-4 w-4 shrink-0 text-gray-400" />
+								<Icon icon="mdi:map-marker-outline" class="mt-0.5 h-4 w-4 shrink-0 text-gray-400" aria-hidden="true" />
 								<div><p class="text-[10px] text-gray-400">Location</p><p class="text-xs font-medium text-gray-800">{collab.eventLocation || collab.venue || '—'}</p></div>
 							</div>
 						</div>
@@ -150,7 +221,7 @@
 					<div class="space-y-3">
 						{#if collab.trackName}
 							<div class="flex items-start gap-2">
-								<Icon icon="mdi:presentation" class="mt-0.5 h-4 w-4 shrink-0 text-purple-500" />
+								<Icon icon="mdi:presentation" class="mt-0.5 h-4 w-4 shrink-0 text-purple-500" aria-hidden="true" />
 								<div><p class="text-[10px] text-gray-400">Track / Session</p><p class="text-xs font-medium text-gray-800">{collab.trackName}</p></div>
 							</div>
 						{/if}
@@ -164,19 +235,19 @@
 						{/if}
 						{#if collab.duration}
 							<div class="flex items-start gap-2">
-								<Icon icon="mdi:clock-outline" class="mt-0.5 h-4 w-4 shrink-0 text-orange-500" />
+								<Icon icon="mdi:clock-outline" class="mt-0.5 h-4 w-4 shrink-0 text-orange-500" aria-hidden="true" />
 								<div><p class="text-[10px] text-gray-400">Duration</p><p class="text-xs font-medium text-gray-800">{collab.duration} minutes</p></div>
 							</div>
 						{/if}
 						{#if collab.category}
 							<div class="flex items-start gap-2">
-								<Icon icon="mdi:shape-outline" class="mt-0.5 h-4 w-4 shrink-0 text-gray-500" />
+								<Icon icon="mdi:shape-outline" class="mt-0.5 h-4 w-4 shrink-0 text-gray-500" aria-hidden="true" />
 								<div><p class="text-[10px] text-gray-400">Category</p><p class="text-xs font-medium text-gray-800">{collab.category}</p></div>
 							</div>
 						{/if}
 						{#if collab.proposal || collab.description}
 							<div class="flex items-start gap-2">
-								<Icon icon="mdi:note-text-outline" class="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
+								<Icon icon="mdi:note-text-outline" class="mt-0.5 h-4 w-4 shrink-0 text-blue-500" aria-hidden="true" />
 								<div><p class="text-[10px] text-gray-400">Details / Notes</p><p class="text-xs font-medium text-gray-800">{collab.proposal || collab.description}</p></div>
 							</div>
 						{/if}
@@ -188,7 +259,7 @@
 					<div class="mt-5 rounded-xl border border-gray-200 bg-white p-4">
 						<h3 class="mb-3 text-sm font-bold text-gray-900">
 							<span class="flex items-center gap-1.5">
-								<Icon icon="mdi:briefcase-outline" class="h-4 w-4 text-purple-500" />
+								<Icon icon="mdi:briefcase-outline" class="h-4 w-4 text-purple-500" aria-hidden="true" />
 								Speaker Portfolio ({collab.portfolios.length})
 							</span>
 						</h3>
@@ -199,7 +270,7 @@
 										<img src={p.mediaUrl} alt="" class="h-10 w-10 rounded-lg object-cover shrink-0" />
 									{:else}
 										<div class="flex h-10 w-10 items-center justify-center rounded-lg bg-purple-50 shrink-0">
-											<Icon icon="mdi:microphone-variant" class="h-4 w-4 text-purple-400" />
+											<Icon icon="mdi:microphone-variant" class="h-4 w-4 text-purple-400" aria-hidden="true" />
 										</div>
 									{/if}
 									<div class="min-w-0">
@@ -259,13 +330,13 @@
 						</div>
 					{/if}
 					<div>
-						<label for="spk-msg" class="mb-1 block text-xs font-medium text-gray-700">Message to Organizer <span class="text-gray-400">(Optional)</span></label>
+						<label for="{uid}-msg" class="mb-1 block text-xs font-medium text-gray-700">Message to Organizer <span class="text-gray-400">(Optional)</span></label>
 						<div class="relative">
-							<textarea id="spk-msg" bind:value={messageText} maxlength="200" rows="2" placeholder="Send a message to the organizer..." class="w-full resize-none rounded-lg border border-gray-200 bg-white px-3 py-2 pr-14 text-xs text-gray-900 placeholder:text-gray-400 focus:border-gray-400 focus:outline-none"></textarea>
+							<textarea id="{uid}-msg" bind:value={messageText} maxlength="200" rows="2" placeholder="Send a message to the organizer..." class="w-full resize-none rounded-lg border border-gray-200 bg-white px-3 py-2 pr-14 text-xs text-gray-900 placeholder:text-gray-400 focus:border-gray-400 focus:outline-none"></textarea>
 							<span class="pointer-events-none absolute right-3 bottom-2 text-[9px] text-gray-400">{messageText.length}/200</span>
 						</div>
 						{#if messageText.trim()}
-							<button on:click={handleSendMessage} disabled={messageSending} class="mt-2 rounded-lg bg-black px-4 py-1.5 text-xs font-bold text-white hover:bg-gray-800 disabled:opacity-50">
+							<button type="button" on:click={handleSendMessage} disabled={messageSending} class="mt-2 rounded-lg bg-black px-4 py-1.5 text-xs font-bold text-white hover:bg-gray-800 disabled:opacity-50">
 								{messageSending ? 'Sending...' : 'Send Message'}
 							</button>
 						{/if}
@@ -279,20 +350,20 @@
 			<span class="text-[10px] text-gray-400 sm:text-xs">{collab?.createdAt ? `Received ${formatDate(collab.createdAt)}` : ''}</span>
 			{#if collab?.status === 'PENDING'}
 				<div class="flex items-center gap-2">
-					<button on:click={handleDecline} disabled={!!actionLoading} class="flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50">
-						<Icon icon="mdi:close" class="h-3.5 w-3.5" /> Decline
+					<button type="button" on:click={handleDecline} disabled={!!actionLoading} class="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50">
+						<Icon icon="mdi:close" class="h-3.5 w-3.5" aria-hidden="true" /> Decline
 					</button>
-					<button on:click={handleAccept} disabled={!!actionLoading} class="flex items-center gap-1.5 rounded-lg bg-black px-4 py-2 text-xs font-bold text-white hover:bg-gray-800 disabled:opacity-50">
-						<Icon icon="mdi:check" class="h-3.5 w-3.5" /> Accept Invitation
+					<button type="button" on:click={handleAccept} disabled={!!actionLoading} class="flex min-h-[44px] items-center gap-1.5 rounded-lg bg-black px-4 py-2 text-xs font-bold text-white hover:bg-gray-800 disabled:opacity-50">
+						<Icon icon="mdi:check" class="h-3.5 w-3.5" aria-hidden="true" /> Accept Invitation
 					</button>
 				</div>
 			{:else if collab?.status === 'ACCEPTED'}
 				<span class="flex items-center gap-1.5 rounded-lg bg-green-100 px-4 py-2 text-xs font-bold text-green-700">
-					<Icon icon="mdi:check" class="h-3.5 w-3.5" /> Accepted
+					<Icon icon="mdi:check" class="h-3.5 w-3.5" aria-hidden="true" /> Accepted
 				</span>
 			{:else if collab?.status === 'CONFIRMED'}
 				<span class="flex items-center gap-1.5 rounded-lg bg-green-100 px-4 py-2 text-xs font-bold text-green-700">
-					<Icon icon="mdi:check-decagram" class="h-3.5 w-3.5" /> Confirmed
+					<Icon icon="mdi:check-decagram" class="h-3.5 w-3.5" aria-hidden="true" /> Confirmed
 				</span>
 			{/if}
 		</div>

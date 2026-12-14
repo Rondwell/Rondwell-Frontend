@@ -6,11 +6,14 @@
 	import InboundOrders from './components/InboundOrders.svelte';
 	import SentRequests from './components/SentRequests.svelte';
 	import { getPersistedTab, persistTab } from '$lib/utils/tabPersistence';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 
 	let vendorName = '';
 	let logoUrl = '';
 	let vendorProfilePictureUrl = '';
 	let headerLoading = true;
+	let headerError = false;
 	let activeTab = 'inbound';
 
 	const tabs = [
@@ -22,16 +25,25 @@
 	// Restore the active tab from the URL so it survives a refresh.
 	activeTab = getPersistedTab(tabs.map((t) => t.id), activeTab);
 
-	onMount(async () => {
+	async function loadHeader() {
+		headerLoading = true;
+		headerError = false;
 		try {
 			const profile = await getActiveProfile();
 			const vd = (profile as any)?.vendorDetails;
 			vendorName = vd?.businessName || profile?.name || 'Vendor';
 			logoUrl = vd?.logoUrl || profile?.profilePictureUrl || '';
 			vendorProfilePictureUrl = profile?.profilePictureUrl || vd?.logoUrl || '';
-		} catch { /* silent */ }
-		finally { headerLoading = false; }
-	});
+		} catch (e) {
+			// The tabs below load on their own; only the header depends on this.
+			headerError = true;
+			reportNonFatal('vendor-collab:profile', e);
+		} finally {
+			headerLoading = false;
+		}
+	}
+
+	onMount(loadHeader);
 </script>
 
 <div class="w-full">
@@ -45,7 +57,7 @@
 			</div>
 		{:else}
 			{#if logoUrl}
-				<img src={logoUrl} alt="logo" class="h-10 w-10 rounded-2xl object-cover ring-1 ring-black/8 shadow-xs" />
+				<img src={logoUrl} alt="" class="h-10 w-10 rounded-2xl object-cover ring-1 ring-black/8 shadow-xs" />
 			{:else}
 				<div class="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-[#8B5CF6] to-[#6366F1] text-white shadow-xs ring-1 ring-white/40">
 					<Icon icon="solar:shop-2-bold-duotone" class="h-5 w-5" />
@@ -53,7 +65,12 @@
 			{/if}
 			<div>
 				<p class="text-[11px] font-semibold tracking-wider text-[#6E6B7B] uppercase">Collaborations</p>
-				<h1 class="text-xl font-bold tracking-tight text-[#17161E] sm:text-2xl">{vendorName}</h1>
+				{#if headerError}
+					<h1 class="sr-only">Collaborations</h1>
+					<InlineRetry compact message="Couldn't load your business profile." onRetry={loadHeader} />
+				{:else}
+					<h1 class="text-xl font-bold tracking-tight text-[#17161E] sm:text-2xl">{vendorName}</h1>
+				{/if}
 			</div>
 		{/if}
 	</div>
@@ -64,6 +81,8 @@
 			<nav class="inline-flex min-w-max items-center gap-1 rounded-full bg-white/75 p-1 ring-1 ring-black/8 backdrop-blur-md">
 				{#each tabs as tab}
 					<button
+						type="button"
+						aria-pressed={activeTab === tab.id}
 						on:click={() => { activeTab = tab.id; persistTab(tab.id); }}
 						class="inline-flex flex-shrink-0 items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold whitespace-nowrap transition-all sm:text-sm
 							{activeTab === tab.id

@@ -1,4 +1,9 @@
+<script module lang="ts">
+	let instanceCount = 0;
+</script>
+
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import { markPaidOffline, sendPaymentRequest } from '$lib/services/event.services';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher } from 'svelte';
@@ -10,12 +15,20 @@
 	export let speakerData: any = null;
 	export let eventId = '';
 
+	const uid = `manage-contribution-${++instanceCount}`;
 	let participantUp = participant.charAt(0).toUpperCase() + participant.slice(1);
 	let sendingPayment = false;
 	let markingPaid = false;
 	let showMarkPaidConfirm = false;
 	let error = '';
 	let success = '';
+
+	$: busy = sendingPayment || markingPaid;
+
+	function close() {
+		if (busy) return;
+		open = false;
+	}
 
 	$: participantName = speakerData?.displayName || speakerData?.applicationDetails?.companyName || 'Participant';
 	$: contributionAmount = speakerData?.paymentDetails?.contributionAmount || 0;
@@ -71,16 +84,37 @@
 </script>
 
 {#if open}
-	<div on:click={() => (open = false)} on:keydown={(e) => e.key === 'Escape' && (open = false)} class="fixed inset-0 z-50 flex justify-center overflow-y-auto bg-black/50 px-3 py-10 md:items-center" role="dialog" aria-modal="true" tabindex="-1">
-		<div class="max-h-130 w-full max-w-2xl rounded-xl bg-white shadow-xl" role="document" on:click|stopPropagation on:keydown|stopPropagation>
+	<div
+		use:modal={{ onClose: close, closeOnEscape: !busy, disabled: busy }}
+		class="fixed inset-0 z-50 flex justify-center overflow-y-auto bg-black/50 px-3 py-10 md:items-center"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="{uid}-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={busy}
+			on:click={close}
+		></button>
+		<div class="relative z-10 max-h-130 w-full max-w-2xl rounded-xl bg-white shadow-xl">
 			<!-- Header -->
 			<div class="flex items-start justify-between border-b border-gray-200 px-6 py-4 md:items-center">
 				<div class="flex flex-col gap-3 md:flex-row md:items-center">
 					<div class="flex items-center gap-3">
-						<button aria-label="Close" on:click={() => (open = false)}>
+						<button
+							type="button"
+							aria-label="Close"
+							disabled={busy}
+							on:click={close}
+							class="-m-3 flex h-11 w-11 items-center justify-center disabled:opacity-50"
+						>
 							<Icon icon="mdi:close" class="text-lg text-gray-500" />
 						</button>
-						<p class="font-medium">Manage {participantUp} Contribution</p>
+						<p id="{uid}-title" class="font-medium">Manage {participantUp} Contribution</p>
 					</div>
 				</div>
 			</div>
@@ -90,19 +124,19 @@
 				<h3 class="mb-4 text-xl font-semibold text-gray-700">Manage Contribution for {participantName}</h3>
 
 				{#if error}
-					<p class="text-sm text-red-500">{error}</p>
+					<p class="text-sm text-red-500" role="alert">{error}</p>
 				{/if}
 				{#if success}
-					<p class="text-sm text-green-600">{success}</p>
+					<p class="text-sm text-green-600" role="status">{success}</p>
 				{/if}
 
 				<!-- Participant Info -->
 				<div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
 					<div class="flex items-center gap-2">
 						{#if speakerData?.profilePictureUrl}
-							<img src={speakerData.profilePictureUrl} alt={participantName} class="h-10 w-10 rounded-lg object-cover" />
+							<img src={speakerData.profilePictureUrl} alt="" class="h-10 w-10 rounded-lg object-cover" />
 						{:else}
-							<div class="flex h-10 w-10 items-center justify-center rounded-lg bg-orange-100 text-lg font-medium text-orange-600">
+							<div class="flex h-10 w-10 items-center justify-center rounded-lg bg-orange-100 text-lg font-medium text-orange-600" aria-hidden="true">
 								{participantName.charAt(0).toUpperCase()}
 							</div>
 						{/if}
@@ -145,8 +179,8 @@
 							Confirm marking {currency} {contributionAmount.toLocaleString()} for {participantName} as paid offline. This action will update their status and cannot be undone.
 						</p>
 						<div class="mt-3 flex gap-2">
-							<button on:click={() => (showMarkPaidConfirm = false)} class="rounded-md bg-white px-3 py-1.5 text-sm text-gray-600 shadow-xs">Cancel</button>
-							<button on:click={handleMarkPaid} disabled={markingPaid} class="rounded-md bg-black px-3 py-1.5 text-sm text-white shadow-xs disabled:opacity-50">
+							<button type="button" on:click={() => (showMarkPaidConfirm = false)} disabled={markingPaid} class="min-h-[44px] rounded-md bg-white px-3 py-1.5 text-sm text-gray-600 shadow-xs disabled:opacity-50">Cancel</button>
+							<button type="button" on:click={handleMarkPaid} disabled={busy} class="min-h-[44px] rounded-md bg-black px-3 py-1.5 text-sm text-white shadow-xs disabled:opacity-50">
 								{markingPaid ? 'Processing...' : 'Confirm Paid'}
 							</button>
 						</div>
@@ -156,12 +190,12 @@
 
 			<!-- Footer -->
 			<div class="flex flex-wrap items-center gap-2 border-t p-6">
-				<button on:click={() => (open = false)} class="rounded-md bg-[#F4F5F6] px-4 py-2 text-gray-600 shadow-xs">Close</button>
+				<button type="button" on:click={close} disabled={busy} class="min-h-[44px] rounded-md bg-[#F4F5F6] px-4 py-2 text-gray-600 shadow-xs disabled:opacity-50">Close</button>
 				{#if paymentStatus !== 'COMPLETED'}
-					<button on:click={handleSendPaymentRequest} disabled={sendingPayment} class="rounded-md bg-black px-4 py-2 text-white shadow-xs disabled:opacity-50">
+					<button type="button" on:click={handleSendPaymentRequest} disabled={busy} class="min-h-[44px] rounded-md bg-black px-4 py-2 text-white shadow-xs disabled:opacity-50">
 						{sendingPayment ? 'Sending...' : 'Send Payment Request'}
 					</button>
-					<button on:click={() => (showMarkPaidConfirm = true)} class="rounded-md border px-4 py-2 text-sm text-gray-700 shadow-xs">
+					<button type="button" on:click={() => (showMarkPaidConfirm = true)} disabled={busy} class="min-h-[44px] rounded-md border px-4 py-2 text-sm text-gray-700 shadow-xs disabled:opacity-50">
 						Mark as Paid (Offline)
 					</button>
 				{/if}

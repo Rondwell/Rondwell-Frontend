@@ -1,7 +1,10 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { createEventSession, deleteEventMediaByUrl, getEventDays, getEventRooms, getEventSpeakers, updateEventSession, uploadSessionThumbnail } from '$lib/services/event.services';
 	import { getRoomChatState } from '$lib/services/roomChat';
 	import { clickOutside } from '$lib/utils/constant';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { combineDateAndTime, defaultScheduleWithin, formatDayLabel, minutesToTimeLabel, timeLabelToMinutes, toTimeLabel } from '$lib/utils/schedule';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher, tick } from 'svelte';
@@ -96,6 +99,8 @@
 	let rooms: any[] = [];
 	let speakers: any[] = [];
 	let eventDays: any[] = [];
+	/** Rooms, speakers or days failed to load; the pickers would otherwise look empty. */
+	let dataError = false;
 
 	const sessionTypes = [
 		{ label: 'Keynote', value: 'TALK' },
@@ -120,8 +125,30 @@
 	}
 
 	async function loadData() {
+		dataError = false;
 		try { [rooms, speakers, eventDays] = await Promise.all([getEventRooms(eventId), getEventSpeakers(eventId), getEventDays(eventId)]); }
-		catch (e) { console.error('Failed to load data:', e); }
+		catch (e) {
+			reportNonFatal('session-modal:load', e, { eventId });
+			dataError = true;
+		}
+	}
+
+	function close() {
+		if (saving) return;
+		open = false;
+	}
+
+	/** Escape folds an open picker or list first, then closes the dialog. */
+	function onEscape() {
+		if (
+			showRoomDropdown || showTypeDropdown || showSpeakerDropdown || showDayDropdown ||
+			openStartDatePicker || openEndDatePicker || openStartTimePicker || openEndTimePicker
+		) {
+			showRoomDropdown = showTypeDropdown = showSpeakerDropdown = showDayDropdown = false;
+			openStartDatePicker = openEndDatePicker = openStartTimePicker = openEndTimePicker = false;
+			return;
+		}
+		close();
 	}
 
 	async function loadCommunityState() {
@@ -285,7 +312,8 @@
 	async function removeFile(fileName: string) {
 		const urlToDelete = uploadedFiles.find(f => f.name === fileName)?.url || thumbnailUrl;
 		uploadedFiles = []; thumbnailUrl = '';
-		if (urlToDelete && eventId) { try { await deleteEventMediaByUrl(eventId, urlToDelete); } catch (e) { console.error(e); } }
+		// Best-effort cleanup: the thumbnail is already off the form.
+		if (urlToDelete && eventId) { try { await deleteEventMediaByUrl(eventId, urlToDelete); } catch (e) { reportNonFatal('session-modal:delete-thumbnail', e, { eventId }); } }
 	}
 
 	async function handleSave() {
@@ -343,38 +371,52 @@
 <input type="file" accept="image/jpeg,image/png,image/webp,video/mp4,application/pdf" class="hidden" bind:this={fileInput} on:change={handleFileSelect} />
 
 {#if open}
-<div on:click={() => (open = false)} on:keydown={(e) => e.key === 'Escape' && (open = false)} class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 px-3 py-10" role="dialog" aria-modal="true" tabindex="-1">
-<div class="w-full max-w-xl overflow-hidden rounded-xl bg-[#F4F5F6] shadow-xl" role="document" on:click|stopPropagation on:keydown|stopPropagation>
+<div
+	use:modal={{ onClose: onEscape, closeOnEscape: !saving, initialFocus: '#session-title', disabled: saving }}
+	class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 px-3 py-10"
+	role="dialog"
+	aria-modal="true"
+	aria-labelledby="create-edit-session-title"
+>
+<button type="button" data-modal-backdrop tabindex="-1" class="fixed inset-0 cursor-default" aria-label="Close dialog" disabled={saving} on:click={close}></button>
+<div class="relative z-10 w-full max-w-xl overflow-hidden rounded-xl bg-[#F4F5F6] shadow-xl">
 <!-- Header -->
 <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
 	<div class="flex items-center gap-3">
-		<button aria-label="Close" on:click={() => (open = false)}><Icon icon="mdi:chevron-double-right" class="text-lg text-gray-500" /></button>
+		<button type="button" aria-label="Close" disabled={saving} on:click={close} class="-m-[13px] p-[13px] disabled:opacity-50"><Icon icon="mdi:chevron-double-right" class="text-lg text-gray-500" /></button>
 		<p class="font-medium">{modalTitle}</p>
 	</div>
 	<div class="flex items-center gap-3">
-		<button on:click={handleSave} disabled={saving} class="flex items-center gap-1 rounded-lg bg-gray-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+		<button type="button" on:click={handleSave} disabled={saving} class="flex items-center gap-1 rounded-lg bg-gray-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
 			<Icon icon="mdi:plus" class="text-sm" />
 			{saving ? 'Saving...' : isEdit ? 'Save' : 'Create Session'}
 		</button>
-		<button on:click={() => (open = false)} class="flex items-center gap-1 rounded-lg bg-[#F0F1F1] px-3 py-1.5 text-sm font-medium text-[#727375]">Cancel <Icon icon="mdi:close" class="text-sm" /></button>
+		<button type="button" on:click={close} disabled={saving} class="flex items-center gap-1 rounded-lg bg-[#F0F1F1] px-3 py-1.5 text-sm font-medium text-[#727375] disabled:opacity-50">Cancel <Icon icon="mdi:close" class="text-sm" /></button>
 	</div>
 </div>
 <!-- Body -->
 <div class="custom-scrollbar max-h-[75vh] space-y-6 overflow-y-auto px-6 py-6">
-	<h2 class="text-2xl font-semibold text-gray-900">{isEdit ? `Edit Session: ${session?.title || ''}` : 'Create New Event Session'}</h2>
+	<h2 id="create-edit-session-title" class="text-2xl font-semibold text-gray-900">{isEdit ? `Edit Session: ${session?.title || ''}` : 'Create New Event Session'}</h2>
 	{#if error}<p class="rounded-md bg-red-50 p-3 text-sm text-red-600">{error}</p>{/if}
+	{#if dataError}
+		<InlineRetry
+			message="Rooms, speakers or event days couldn't be loaded."
+			detail="The pickers below may be missing options until they load."
+			onRetry={loadData}
+		/>
+	{/if}
 
 	<!-- Session Title -->
 	<div>
-		<label class="mb-1 flex items-center gap-1 text-sm font-medium text-gray-900">Session Title <Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></label>
-		<input type="text" bind:value={title} placeholder="e.g., The Future of AI in Event Planning" class="w-full rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800 placeholder-gray-400 focus:border-gray-400 focus:outline-none" />
+		<label for="session-title" class="mb-1 flex items-center gap-1 text-sm font-medium text-gray-900">Session Title <Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></label>
+		<input id="session-title" type="text" bind:value={title} placeholder="e.g., The Future of AI in Event Planning" class="w-full rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800 placeholder-gray-400 focus:border-gray-400 focus:outline-none" />
 	</div>
 
 	<!-- Session Description -->
 	<div>
-		<label class="mb-1 flex items-center gap-1 text-sm font-medium text-gray-900">Session Description <Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></label>
+		<label for="session-description" class="mb-1 flex items-center gap-1 text-sm font-medium text-gray-900">Session Description <Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></label>
 		<div class="relative">
-			<textarea bind:value={description} placeholder="Provide a concise overview of what this session will cover" rows="3" maxlength="100" class="w-full resize-none rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800 placeholder-gray-400 focus:border-gray-400 focus:outline-none"></textarea>
+			<textarea id="session-description" bind:value={description} placeholder="Provide a concise overview of what this session will cover" rows="3" maxlength="100" class="w-full resize-none rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800 placeholder-gray-400 focus:border-gray-400 focus:outline-none"></textarea>
 			<span class="absolute right-3 bottom-3 text-xs text-gray-400">{description.length}/100</span>
 		</div>
 		<p class="mt-1 flex items-center gap-1 text-xs text-gray-500"><Icon icon="mdi:information-outline" width="12" class="text-gray-400" /> You can describe your room message briefly.</p>
@@ -382,18 +424,18 @@
 
 	<!-- Assign to Room -->
 	<div>
-		<label class="mb-1 flex items-center gap-1 text-sm font-medium text-gray-900">Assign to Room <Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></label>
+		<span id="session-room-label" class="mb-1 flex items-center gap-1 text-sm font-medium text-gray-900">Assign to Room <Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></span>
 		<div class="relative" use:clickOutside={() => (showRoomDropdown = false)}>
-			<button on:click={() => (showRoomDropdown = !showRoomDropdown)} class="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm">
-				<span class={selectedRoomId ? 'text-gray-800' : 'text-gray-400'}>{selectedRoomId ? getRoomName(selectedRoomId) : 'Select Room'}</span>
+			<button type="button" aria-haspopup="true" aria-expanded={showRoomDropdown} aria-labelledby="session-room-label session-room-value" on:click={() => (showRoomDropdown = !showRoomDropdown)} class="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm">
+				<span id="session-room-value" class={selectedRoomId ? 'text-gray-800' : 'text-gray-400'}>{selectedRoomId ? getRoomName(selectedRoomId) : 'Select Room'}</span>
 				<Icon icon="mdi:chevron-down" class="text-lg text-gray-400" />
 			</button>
 			{#if showRoomDropdown}
 			<div class="absolute left-0 z-50 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg">
-				<button on:click={() => { selectedRoomId = ''; showRoomDropdown = false; }} class="flex w-full items-center gap-2 px-4 py-2.5 text-sm text-gray-500 hover:bg-gray-50"><Icon icon="mdi:minus-circle-outline" class="text-lg" /> No Room Assigned</button>
+				<button type="button" on:click={() => { selectedRoomId = ''; showRoomDropdown = false; }} class="flex w-full items-center gap-2 px-4 py-2.5 text-sm text-gray-500 hover:bg-gray-50"><Icon icon="mdi:minus-circle-outline" class="text-lg" /> No Room Assigned</button>
 				{#each rooms as room}
 				{@const roomId = room.id || room._id}
-				<button on:click={() => { selectedRoomId = roomId; showRoomDropdown = false; }} class="flex w-full items-center gap-2 px-4 py-2.5 text-sm hover:bg-gray-50 {selectedRoomId === roomId ? 'bg-gray-50 font-medium' : ''}"><Icon icon="mdi:door-open" class="text-lg text-gray-400" /> {room.name}</button>
+				<button type="button" aria-pressed={selectedRoomId === roomId} on:click={() => { selectedRoomId = roomId; showRoomDropdown = false; }} class="flex w-full items-center gap-2 px-4 py-2.5 text-sm hover:bg-gray-50 {selectedRoomId === roomId ? 'bg-gray-50 font-medium' : ''}"><Icon icon="mdi:door-open" class="text-lg text-gray-400" /> {room.name}</button>
 				{/each}
 			</div>
 			{/if}
@@ -406,10 +448,10 @@
 		<!-- Assign to Day (multi-day events only) -->
 		{#if isMultiDay && eventDays.length > 0}
 		<div class="mb-4">
-			<label class="mb-1 flex items-center gap-1 text-sm font-medium text-gray-900">Assign to Day <Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></label>
+			<span id="session-day-label" class="mb-1 flex items-center gap-1 text-sm font-medium text-gray-900">Assign to Day <Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></span>
 			<div class="relative" use:clickOutside={() => (showDayDropdown = false)}>
-				<button on:click={() => (showDayDropdown = !showDayDropdown)} class="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm">
-					<span class={selectedEventDayId ? 'text-gray-800' : 'text-gray-400'}>
+				<button type="button" aria-haspopup="true" aria-expanded={showDayDropdown} aria-labelledby="session-day-label session-day-value" on:click={() => (showDayDropdown = !showDayDropdown)} class="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm">
+					<span id="session-day-value" class={selectedEventDayId ? 'text-gray-800' : 'text-gray-400'}>
 						{#if selectedEventDayId}
 							{@const day = eventDays.find((d) => (d._id || d.id) === selectedEventDayId)}
 							{day ? `${day.label || 'Day ' + day.dayNumber} — ${new Date(day.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : 'Select Day'}
@@ -421,10 +463,10 @@
 				</button>
 				{#if showDayDropdown}
 				<div class="absolute left-0 z-50 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg">
-					<button on:click={() => { selectedEventDayId = ''; showDayDropdown = false; }} class="flex w-full items-center gap-2 px-4 py-2.5 text-sm text-gray-500 hover:bg-gray-50"><Icon icon="mdi:minus-circle-outline" class="text-lg" /> All Days</button>
+					<button type="button" on:click={() => { selectedEventDayId = ''; showDayDropdown = false; }} class="flex w-full items-center gap-2 px-4 py-2.5 text-sm text-gray-500 hover:bg-gray-50"><Icon icon="mdi:minus-circle-outline" class="text-lg" /> All Days</button>
 					{#each eventDays as day}
 					{@const dayId = day._id || day.id}
-					<button on:click={() => { applyDay(dayId); showDayDropdown = false; }} class="flex w-full items-center gap-2 px-4 py-2.5 text-sm hover:bg-gray-50 {selectedEventDayId === dayId ? 'bg-gray-50 font-medium' : ''}">
+					<button type="button" aria-pressed={selectedEventDayId === dayId} on:click={() => { applyDay(dayId); showDayDropdown = false; }} class="flex w-full items-center gap-2 px-4 py-2.5 text-sm hover:bg-gray-50 {selectedEventDayId === dayId ? 'bg-gray-50 font-medium' : ''}">
 						<Icon icon="mdi:calendar" class="text-lg text-gray-400" />
 						{day.label || 'Day ' + day.dayNumber} — {new Date(day.date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
 					</button>
@@ -439,11 +481,11 @@
 			<div class="flex items-center gap-2"><div class="h-2.5 w-2.5 rounded-full bg-gray-500"></div><span class="text-sm text-gray-400">Session Start Date</span></div>
 			<div class="flex items-center gap-2">
 				<div class="relative" use:clickOutside={() => (openStartDatePicker = false)}>
-					<button on:click={async () => { openStartDatePicker = !openStartDatePicker; await tick(); scrollToId('date'); }} class="rounded-md border border-gray-200 bg-[#F4F4F4] px-3 py-2 text-sm font-medium text-gray-700">{formatDate(startDate)}</button>
+					<button type="button" aria-label="Session start date: {formatDate(startDate)}" aria-expanded={openStartDatePicker} on:click={async () => { openStartDatePicker = !openStartDatePicker; await tick(); scrollToId('date'); }} class="rounded-md border border-gray-200 bg-[#F4F4F4] px-3 py-2 text-sm font-medium text-gray-700">{formatDate(startDate)}</button>
 					<DatePickerModal bind:open={openStartDatePicker} bind:selectedDate={startDate} minDate={boundaryMinDate} maxDate={boundaryMaxDate} on:select={() => { openStartDatePicker = false; normalizeEnd(); }} />
 				</div>
 				<div class="relative" use:clickOutside={() => (openStartTimePicker = false)}>
-					<button on:click={() => (openStartTimePicker = !openStartTimePicker)} class="rounded-md border border-gray-200 bg-[#F4F4F4] px-3 py-2 text-sm font-medium text-gray-700">{startTime}</button>
+					<button type="button" aria-label="Session start time: {startTime}" aria-expanded={openStartTimePicker} on:click={() => (openStartTimePicker = !openStartTimePicker)} class="rounded-md border border-gray-200 bg-[#F4F4F4] px-3 py-2 text-sm font-medium text-gray-700">{startTime}</button>
 					<TimeModal bind:open={openStartTimePicker} bind:selectedTime={startTime} minTime={boundaryMinTime} maxTime={boundaryMaxTime} on:select={() => { openStartTimePicker = false; normalizeEnd(); }} />
 				</div>
 			</div>
@@ -453,11 +495,11 @@
 			<div class="flex items-center gap-2"><div class="h-2.5 w-2.5 rounded-full border-2 border-gray-400"></div><span class="text-sm text-gray-400">Session End Date</span></div>
 			<div class="flex items-center gap-2">
 				<div class="relative" use:clickOutside={() => (openEndDatePicker = false)}>
-					<button on:click={async () => { openEndDatePicker = !openEndDatePicker; await tick(); scrollToId('date'); }} class="rounded-md border border-gray-200 bg-[#F4F4F4] px-3 py-2 text-sm font-medium text-gray-700">{formatDate(endDate)}</button>
+					<button type="button" aria-label="Session end date: {formatDate(endDate)}" aria-expanded={openEndDatePicker} on:click={async () => { openEndDatePicker = !openEndDatePicker; await tick(); scrollToId('date'); }} class="rounded-md border border-gray-200 bg-[#F4F4F4] px-3 py-2 text-sm font-medium text-gray-700">{formatDate(endDate)}</button>
 					<DatePickerModal bind:open={openEndDatePicker} bind:selectedDate={endDate} {startDate} minDate={startDate} maxDate={boundaryMaxDate} on:select={() => { openEndDatePicker = false; normalizeEnd(); }} />
 				</div>
 				<div class="relative" use:clickOutside={() => (openEndTimePicker = false)}>
-					<button on:click={() => (openEndTimePicker = !openEndTimePicker)} class="rounded-md border border-gray-200 bg-[#F4F4F4] px-3 py-2 text-sm font-medium text-gray-700">{endTime}</button>
+					<button type="button" aria-label="Session end time: {endTime}" aria-expanded={openEndTimePicker} on:click={() => (openEndTimePicker = !openEndTimePicker)} class="rounded-md border border-gray-200 bg-[#F4F4F4] px-3 py-2 text-sm font-medium text-gray-700">{endTime}</button>
 					<TimeModal bind:open={openEndTimePicker} bind:selectedTime={endTime} referenceTime={startTime} minTime={sameDay ? startTime : boundaryMinTime} maxTime={boundaryMaxTime} afterReference={sameDay} on:select={() => (openEndTimePicker = false)} />
 				</div>
 			</div>
@@ -466,16 +508,16 @@
 
 	<!-- Session Type -->
 	<div>
-		<label class="mb-1 flex items-center gap-1 text-sm font-medium text-gray-900">Session Type <Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></label>
+		<span id="session-type-label" class="mb-1 flex items-center gap-1 text-sm font-medium text-gray-900">Session Type <Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></span>
 		<div class="relative" use:clickOutside={() => (showTypeDropdown = false)}>
-			<button on:click={() => (showTypeDropdown = !showTypeDropdown)} class="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm">
-				<span class={sessionType ? 'text-gray-800' : 'text-gray-400'}>{sessionType ? getTypeName(sessionType) : 'Select Session Type'}</span>
+			<button type="button" aria-haspopup="true" aria-expanded={showTypeDropdown} aria-labelledby="session-type-label session-type-value" on:click={() => (showTypeDropdown = !showTypeDropdown)} class="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm">
+				<span id="session-type-value" class={sessionType ? 'text-gray-800' : 'text-gray-400'}>{sessionType ? getTypeName(sessionType) : 'Select Session Type'}</span>
 				<Icon icon="mdi:chevron-down" class="text-lg text-gray-400" />
 			</button>
 			{#if showTypeDropdown}
 			<div class="absolute left-0 z-50 mt-1 w-full rounded-lg border border-gray-200 bg-white shadow-lg">
 				{#each sessionTypes as type}
-				<button on:click={() => { sessionType = type.value; showTypeDropdown = false; }} class="flex w-full items-center gap-2 px-4 py-2.5 text-sm hover:bg-gray-50 {sessionType === type.value ? 'bg-gray-50 font-medium' : ''}"><Icon icon="mdi:checkbox-blank-circle" class="text-xs text-gray-400" /> {type.label}</button>
+				<button type="button" aria-pressed={sessionType === type.value} on:click={() => { sessionType = type.value; showTypeDropdown = false; }} class="flex w-full items-center gap-2 px-4 py-2.5 text-sm hover:bg-gray-50 {sessionType === type.value ? 'bg-gray-50 font-medium' : ''}"><Icon icon="mdi:checkbox-blank-circle" class="text-xs text-gray-400" /> {type.label}</button>
 				{/each}
 			</div>
 			{/if}
@@ -484,33 +526,33 @@
 
 	<!-- Assign Speaker -->
 	<div>
-		<label class="mb-1 flex items-center gap-1 text-sm font-medium text-gray-900">Assign Speaker <Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></label>
+		<span id="session-speaker-label" class="mb-1 flex items-center gap-1 text-sm font-medium text-gray-900">Assign Speaker <Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></span>
 		<div class="relative" use:clickOutside={() => (showSpeakerDropdown = false)}>
-			<button on:click={() => (showSpeakerDropdown = !showSpeakerDropdown)} class="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm">
+			<button type="button" aria-haspopup="true" aria-expanded={showSpeakerDropdown} aria-labelledby="session-speaker-label session-speaker-value" on:click={() => (showSpeakerDropdown = !showSpeakerDropdown)} class="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm">
 				{#if selectedSpeakers.length > 0}
-				<div class="flex flex-wrap gap-1">
+				<div id="session-speaker-value" class="flex flex-wrap gap-1">
 					{#each selectedSpeakers as sp, i}
-					<span class="flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs"><span class="flex h-5 w-5 items-center justify-center rounded-full {getProfilePicColor(i)} text-[10px]">😊</span>{sp.name}</span>
+					<span class="flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs"><span class="flex h-5 w-5 items-center justify-center rounded-full {getProfilePicColor(i)} text-[10px]" aria-hidden="true">😊</span>{sp.name}</span>
 					{/each}
 				</div>
-				{:else}<span class="text-gray-400">Select Speaker</span>{/if}
+				{:else}<span id="session-speaker-value" class="text-gray-400">Select Speaker</span>{/if}
 				<Icon icon="mdi:chevron-down" class="ml-2 flex-shrink-0 text-lg text-gray-400" />
 			</button>
 			{#if showSpeakerDropdown}
 			<div class="absolute left-0 z-50 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg">
-				<div class="sticky top-0 border-b bg-white p-2"><input type="text" bind:value={speakerSearch} placeholder="Search speakers..." class="w-full rounded-md border border-gray-200 px-3 py-1.5 text-sm focus:outline-none" /></div>
+				<div class="sticky top-0 border-b bg-white p-2"><input type="text" bind:value={speakerSearch} placeholder="Search speakers..." aria-label="Search speakers" class="w-full rounded-md border border-gray-200 px-3 py-1.5 text-sm focus:outline-none" /></div>
 				{#each filteredSpeakersList as speaker, i}
 				{@const speakerId = speaker.participantProfileId || speaker._id || speaker.id}
 				{@const isSelected = selectedSpeakers.some(s => s.speakerProfileId === speakerId)}
-				<button on:click={() => toggleSpeakerSelection(speaker)} class="flex w-full items-center justify-between px-4 py-2.5 text-sm hover:bg-gray-50">
+				<button type="button" aria-pressed={isSelected} on:click={() => toggleSpeakerSelection(speaker)} class="flex w-full items-center justify-between px-4 py-2.5 text-sm hover:bg-gray-50">
 					<div class="flex items-center gap-2">
-						{#if speaker.profilePictureUrl}<img src={speaker.profilePictureUrl} alt="" class="h-6 w-6 rounded-full object-cover" />{:else}<span class="flex h-6 w-6 items-center justify-center rounded-full {getProfilePicColor(i)} text-[10px]">😊</span>{/if}
+						{#if speaker.profilePictureUrl}<img src={speaker.profilePictureUrl} alt="" class="h-6 w-6 rounded-full object-cover" />{:else}<span class="flex h-6 w-6 items-center justify-center rounded-full {getProfilePicColor(i)} text-[10px]" aria-hidden="true">😊</span>{/if}
 						<span class={isSelected ? 'font-medium' : ''}>{getSpeakerName(speaker)}</span>
 					</div>
 					{#if isSelected}<Icon icon="mdi:check" class="text-lg text-gray-800" />{/if}
 				</button>
 				{/each}
-				{#if filteredSpeakersList.length === 0}<p class="px-4 py-3 text-center text-sm text-gray-400">No speakers found</p>{/if}
+				{#if filteredSpeakersList.length === 0}<p class="px-4 py-3 text-center text-sm text-gray-400">{dataError ? "Speakers couldn't be loaded" : 'No speakers found'}</p>{/if}
 			</div>
 			{/if}
 		</div>
@@ -522,7 +564,7 @@
 		{#if thumbnailUrl && uploadedFiles.length > 0}
 		<div class="mb-3 overflow-hidden rounded-lg border"><img src={thumbnailUrl} alt="Session thumbnail" class="h-32 w-full object-cover" /></div>
 		{/if}
-		<button on:click={() => fileInput?.click()} class="flex w-full flex-col items-center justify-center rounded-lg border-2 border-dashed border-gray-300 bg-white p-8 transition-colors hover:border-gray-400">
+		<button type="button" on:click={() => fileInput?.click()} class="flex w-full flex-col items-center justify-center rounded-lg border-2 border-dashed border-gray-300 bg-white p-8 transition-colors hover:border-gray-400">
 			<Icon icon="mdi:cloud-upload-outline" class="mb-2 text-3xl text-gray-400" />
 			<p class="text-sm text-gray-600">Choose a file or drag & drop it here.</p>
 			<p class="text-xs text-gray-400">JPEG, PNG, PDF, and MP4 formats, up to 100 MB.</p>
@@ -542,7 +584,7 @@
 					</div>
 				</div>
 			</div>
-			<button on:click={() => removeFile(file.name)} class="text-gray-400 hover:text-gray-600"><Icon icon={file.status === 'uploading' ? 'mdi:close' : 'mdi:trash-can-outline'} class="text-lg" /></button>
+			<button type="button" aria-label={file.status === 'uploading' ? `Cancel upload of ${file.name}` : `Remove ${file.name}`} on:click={() => removeFile(file.name)} class="-m-[13px] p-[13px] text-gray-400 hover:text-gray-600"><Icon icon={file.status === 'uploading' ? 'mdi:close' : 'mdi:trash-can-outline'} class="text-lg" /></button>
 		</div>
 		{/each}
 	</div>
@@ -554,8 +596,8 @@
 	-->
 	<div class="rounded-lg border border-gray-200 bg-white p-4">
 		<div class="flex items-center justify-between">
-			<div class="flex items-center gap-2"><span class="text-sm font-medium text-gray-900">Enable Session Chat</span><Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></div>
-			<button type="button" aria-label="Toggle session chat" on:click={() => (chatEnabled = !chatEnabled)} class="relative h-6 w-10 flex-shrink-0 rounded-full transition-colors duration-300" class:bg-gray-300={!chatEnabled} class:bg-gray-800={chatEnabled}>
+			<div class="flex items-center gap-2"><span id="session-chat-label" class="text-sm font-medium text-gray-900">Enable Session Chat</span><Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></div>
+			<button type="button" role="switch" aria-checked={chatEnabled} aria-labelledby="session-chat-label" on:click={() => (chatEnabled = !chatEnabled)} class="relative h-6 w-10 flex-shrink-0 rounded-full transition-colors duration-300" class:bg-gray-300={!chatEnabled} class:bg-gray-800={chatEnabled}>
 				<span class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform duration-300" class:translate-x-4={chatEnabled}></span>
 			</button>
 		</div>
@@ -572,8 +614,8 @@
 
 	<!-- Show on Public Agenda Toggle -->
 	<div class="flex items-center justify-between rounded-lg border border-gray-200 bg-white p-4">
-		<div class="flex items-center gap-2"><span class="text-sm font-medium text-gray-900">Show on Public Agenda</span><Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></div>
-		<button aria-label="Toggle public agenda" on:click={() => (isPublic = !isPublic)} class="relative h-6 w-10 rounded-full transition-colors duration-300" class:bg-gray-300={!isPublic} class:bg-gray-800={isPublic}>
+		<div class="flex items-center gap-2"><span id="session-public-label" class="text-sm font-medium text-gray-900">Show on Public Agenda</span><Icon icon="mdi:information-outline" width="14" class="text-gray-400" /></div>
+		<button type="button" role="switch" aria-checked={isPublic} aria-labelledby="session-public-label" on:click={() => (isPublic = !isPublic)} class="relative h-6 w-10 rounded-full transition-colors duration-300" class:bg-gray-300={!isPublic} class:bg-gray-800={isPublic}>
 			<span class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform duration-300" class:translate-x-4={isPublic}></span>
 		</button>
 	</div>

@@ -1,6 +1,13 @@
+<script module lang="ts">
+	let instanceCount = 0;
+</script>
+
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { issueExhibitorInvoiceByParticipant, getExhibitorInvoiceForOrganizer } from '$lib/services/exhibitor.services';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher } from 'svelte';
 
@@ -11,6 +18,7 @@
 	export let eventId = '';
 	export let eventTitle = '';
 
+	const uid = `issue-exhibitor-invoice-${++instanceCount}`;
 	let amount: number | null = null;
 	let currency = 'NGN';
 	let serviceName = '';
@@ -21,6 +29,7 @@
 
 	// Live invoice/payment status for this exhibitor (organizer visibility).
 	let statusLoading = false;
+	let statusError = false;
 	let collab: any = null;
 	let loadedForOpen = false;
 
@@ -47,17 +56,28 @@
 	$: if (!open && loadedForOpen) {
 		loadedForOpen = false;
 		collab = null;
+		statusError = false;
 	}
 
 	async function loadStatus() {
 		statusLoading = true;
+		statusError = false;
 		try {
 			collab = await getExhibitorInvoiceForOrganizer(eventId, String(exhibitorUserId));
-		} catch {
+		} catch (e) {
+			// Unknown is not "no invoice yet": say so instead of showing a blank
+			// panel and a plain "Send Invoice" for an exhibitor who may already owe one.
+			reportNonFatal('participants:exhibitor-invoice-status', e, { eventId });
 			collab = null;
+			statusError = true;
 		} finally {
 			statusLoading = false;
 		}
+	}
+
+	function close() {
+		if (submitting) return;
+		open = false;
 	}
 
 	function fmtAmount(amt: number | undefined, ccy: string | undefined) {
@@ -110,15 +130,39 @@
 </script>
 
 {#if open}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
-		<div class="w-full max-w-md rounded-2xl bg-[#FDFCFB] p-6 shadow-xl">
+	<div
+		use:modal={{ onClose: close, closeOnEscape: !submitting, disabled: submitting }}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="{uid}-title"
+		aria-describedby="{uid}-description"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={submitting}
+			on:click={close}
+		></button>
+		<div class="relative z-10 w-full max-w-md rounded-2xl bg-[#FDFCFB] p-6 shadow-xl">
 			<div class="mb-4 flex items-start justify-between">
 				<div>
-					<h2 class="text-lg font-semibold text-gray-900">Booth Invoice & Payment</h2>
-					<p class="text-sm text-gray-500">Bill {exhibitorName} for their booth and track their payment. They pay securely via Paystack.</p>
+					<h2 id="{uid}-title" class="text-lg font-semibold text-gray-900">Booth Invoice & Payment</h2>
+					<p id="{uid}-description" class="text-sm text-gray-500">Bill {exhibitorName} for their booth and track their payment. They pay securely via Paystack.</p>
 				</div>
-				<button on:click={() => (open = false)} class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EBECED] text-gray-700">
-					<Icon icon="mdi:close" class="text-lg" />
+				<button
+					type="button"
+					aria-label="Close"
+					disabled={submitting}
+					on:click={close}
+					class="-m-1.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-full disabled:opacity-50"
+				>
+					<span class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EBECED] text-gray-700">
+						<Icon icon="mdi:close" class="text-lg" />
+					</span>
 				</button>
 			</div>
 
@@ -132,6 +176,13 @@
 			{#if isLinkedUser}
 				{#if statusLoading}
 					<div class="mb-4 h-16 animate-pulse rounded-lg bg-gray-100"></div>
+				{:else if statusError}
+					<InlineRetry
+						class="mb-4"
+						message="Couldn't load this exhibitor's invoice status."
+						detail="If an invoice is outstanding, sending a new one replaces it and re-sends the payment link."
+						onRetry={loadStatus}
+					/>
 				{:else if hasIssuedInvoice}
 					<div class="mb-4 rounded-lg border {isPaid ? 'border-green-200 bg-green-50' : 'border-orange-200 bg-orange-50'} p-4">
 						<div class="flex items-center justify-between">
@@ -159,10 +210,10 @@
 			{/if}
 
 			{#if error}
-				<p class="mb-3 text-sm text-red-500">{error}</p>
+				<p class="mb-3 text-sm text-red-500" role="alert">{error}</p>
 			{/if}
 			{#if success}
-				<p class="mb-3 text-sm text-green-600">{success}</p>
+				<p class="mb-3 text-sm text-green-600" role="status">{success}</p>
 			{/if}
 
 			{#if isPaid}
@@ -175,35 +226,35 @@
 					<p class="rounded-md bg-blue-50 px-3 py-2 text-xs text-blue-700">Issuing a new invoice replaces the outstanding one and re-sends the payment link.</p>
 				{/if}
 				<div>
-					<label class="block text-sm text-gray-900" for="inv_service">Booth / Package name <span class="text-gray-400">(optional)</span></label>
-					<input id="inv_service" type="text" bind:value={serviceName} placeholder="e.g. Standard Booth A12" class="mt-1 w-full rounded-md bg-white px-3 py-2 shadow-xs" />
+					<label class="block text-sm text-gray-900" for="{uid}-service">Booth / Package name <span class="text-gray-400">(optional)</span></label>
+					<input id="{uid}-service" type="text" bind:value={serviceName} placeholder="e.g. Standard Booth A12" class="mt-1 w-full rounded-md bg-white px-3 py-2 shadow-xs" />
 				</div>
 
 				<div class="flex gap-3">
 					<div class="w-28">
-						<label class="block text-sm text-gray-900" for="inv_currency">Currency</label>
-						<select id="inv_currency" bind:value={currency} class="mt-1 w-full rounded-md bg-white px-3 py-2 shadow-xs">
+						<label class="block text-sm text-gray-900" for="{uid}-currency">Currency</label>
+						<select id="{uid}-currency" bind:value={currency} class="mt-1 w-full rounded-md bg-white px-3 py-2 shadow-xs">
 							<option value="NGN">NGN</option>
 							<option value="USD">USD</option>
 						</select>
 					</div>
 					<div class="flex-1">
-						<label class="block text-sm text-gray-900" for="inv_amount">Amount <span class="text-blue-600">*</span></label>
-						<input id="inv_amount" type="number" min="1" step="0.01" bind:value={amount} placeholder="50000" class="mt-1 w-full rounded-md bg-white px-3 py-2 shadow-xs" />
+						<label class="block text-sm text-gray-900" for="{uid}-amount">Amount <span class="text-blue-600">*</span></label>
+						<input id="{uid}-amount" type="number" min="1" step="0.01" bind:value={amount} placeholder="50000" class="mt-1 w-full rounded-md bg-white px-3 py-2 shadow-xs" />
 					</div>
 				</div>
 
 				<div>
-					<label class="block text-sm text-gray-900" for="inv_message">Note to exhibitor <span class="text-gray-400">(optional)</span></label>
-					<textarea id="inv_message" rows="3" bind:value={message} placeholder="Payment due before the event…" class="mt-1 w-full resize-none rounded-md bg-white px-3 py-2 shadow-xs"></textarea>
+					<label class="block text-sm text-gray-900" for="{uid}-message">Note to exhibitor <span class="text-gray-400">(optional)</span></label>
+					<textarea id="{uid}-message" rows="3" bind:value={message} placeholder="Payment due before the event…" class="mt-1 w-full resize-none rounded-md bg-white px-3 py-2 shadow-xs"></textarea>
 				</div>
 			</div>
 			{/if}
 
 			<div class="mt-6 flex items-center justify-end gap-2">
-				<button on:click={() => (open = false)} disabled={submitting} class="rounded-md bg-white px-4 py-2 text-gray-600 shadow-xs disabled:opacity-50">{isPaid ? 'Close' : 'Cancel'}</button>
+				<button type="button" on:click={close} disabled={submitting} class="min-h-[44px] rounded-md bg-white px-4 py-2 text-gray-600 shadow-xs disabled:opacity-50">{isPaid ? 'Close' : 'Cancel'}</button>
 				{#if !isPaid}
-					<button on:click={handleSubmit} disabled={submitting || !isLinkedUser} class="flex items-center gap-2 rounded-md bg-black px-4 py-2 text-white shadow-xs disabled:cursor-not-allowed disabled:opacity-60">
+					<button type="button" on:click={handleSubmit} disabled={submitting || !isLinkedUser} class="flex min-h-[44px] items-center gap-2 rounded-md bg-black px-4 py-2 text-white shadow-xs disabled:cursor-not-allowed disabled:opacity-60">
 						{#if submitting}
 							<Icon icon="line-md:loading-twotone-loop" class="text-lg" />
 						{/if}

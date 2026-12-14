@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getCollectionVerificationStatus, requestCollectionVerification } from '$lib/services/event.services';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { onMount } from 'svelte';
 
 	$: collectionId = $page.params.id ?? '';
@@ -17,10 +19,24 @@
 	let errorMsg = '';
 	let currentStatus = '';
 	let loading = true;
+	/**
+	 * A first-time collection still gets a 200 from the status endpoint (with
+	 * no `verificationRequest`), so a throw here is a real failure. Showing a
+	 * blank form instead would hide a pending request or skip the redirect for
+	 * an approved collection.
+	 */
+	let loadError = '';
 
 	$: canSubmit = confirmInactive && confirmOptIn && eventsInfo.trim().length > 0 && guestsInfo.trim().length > 0;
 
-	onMount(async () => {
+	async function loadStatus() {
+		if (!collectionId) {
+			loadError = 'Missing collection ID in URL.';
+			loading = false;
+			return;
+		}
+		loading = true;
+		loadError = '';
 		try {
 			const data = await getCollectionVerificationStatus(collectionId);
 			currentStatus = data.approvalStatus || 'PENDING';
@@ -32,9 +48,15 @@
 				eventsInfo = data.verificationRequest.eventsInfo || '';
 				guestsInfo = data.verificationRequest.guestsInfo || '';
 			}
-		} catch { /* first time */ }
-		finally { loading = false; }
-	});
+		} catch (e) {
+			reportNonFatal('collection-verify:status', e, { collectionId });
+			loadError = "Couldn't load this collection's verification status.";
+		} finally {
+			loading = false;
+		}
+	}
+
+	onMount(loadStatus);
 
 	const increment = () => { estimatedAudience += 1; };
 	const decrement = () => { if (estimatedAudience > 1) estimatedAudience -= 1; };
@@ -77,6 +99,13 @@
 			<div class="h-4 w-full max-w-md rounded bg-gray-200"></div>
 			<div class="h-32 w-full max-w-[630px] rounded-lg bg-gray-200"></div>
 		</div>
+	{:else if loadError}
+		<InlineRetry
+			class="max-w-[630px]"
+			message={loadError}
+			detail="The form stays hidden until we know whether a request is already pending."
+			onRetry={loadStatus}
+		/>
 	{:else if submitted}
 		<!-- Success State -->
 		<div class="flex flex-col items-center justify-center gap-4 py-16 text-center">
@@ -126,45 +155,45 @@
 
 		<!-- Audience size -->
 		<div class="mb-8">
-			<label class="mb-2 block text-lg font-medium">
+			<label for="verify-audience" class="mb-2 block text-lg font-medium">
 				How many people would you like to send newsletters to?
 			</label>
-			<p class="mb-2 text-sm text-[#8F8F91]">
+			<p id="verify-audience-hint" class="mb-2 text-sm text-[#8F8F91]">
 				Please share an estimate of the number of messages you plan to send at once.
 			</p>
 			<div class="inline-flex h-13 w-full items-center overflow-hidden rounded-md border bg-white sm:max-w-50">
 				<div class="flex flex-col gap-2">
-					<button type="button" class="px-3 pt-3 text-sm text-[#D9D9D9]" on:click={increment}>
-						<svg width="12" height="6" viewBox="0 0 12 6" fill="none"><path d="M5.846 0L11.692 5.786H0L5.846 0Z" fill="#D9D9D9"/></svg>
+					<button type="button" class="px-3 pt-3 text-sm text-[#D9D9D9]" aria-label="Increase estimate" on:click={increment}>
+						<svg width="12" height="6" viewBox="0 0 12 6" fill="none" aria-hidden="true"><path d="M5.846 0L11.692 5.786H0L5.846 0Z" fill="#D9D9D9"/></svg>
 					</button>
-					<button type="button" class="px-3 pb-3 text-sm text-[#D9D9D9]" on:click={decrement}>
-						<svg width="12" height="6" viewBox="0 0 12 6" fill="none"><path d="M5.846 5.786L0 0h11.692L5.846 5.786Z" fill="#D9D9D9"/></svg>
+					<button type="button" class="px-3 pb-3 text-sm text-[#D9D9D9]" aria-label="Decrease estimate" on:click={decrement}>
+						<svg width="12" height="6" viewBox="0 0 12 6" fill="none" aria-hidden="true"><path d="M5.846 5.786L0 0h11.692L5.846 5.786Z" fill="#D9D9D9"/></svg>
 					</button>
 				</div>
-				<input type="number" min="1" bind:value={estimatedAudience} class="w-full px-3 py-2 text-right text-lg text-[#C8C9C9] focus:outline-none sm:w-40" />
+				<input id="verify-audience" type="number" min="1" bind:value={estimatedAudience} aria-describedby="verify-audience-hint" class="w-full px-3 py-2 text-right text-lg text-[#C8C9C9] focus:outline-none sm:w-40" />
 			</div>
 		</div>
 
 		<!-- Events info -->
 		<div class="mb-8">
-			<label class="block text-lg font-medium">
+			<label for="verify-events-info" class="block text-lg font-medium">
 				Please share some information about your events.
 			</label>
-			<p class="mb-2 text-sm text-gray-500">
+			<p id="verify-events-info-hint" class="mb-2 text-sm text-gray-500">
 				What kind of events are you hosting? How often? How do you plan to market them?
 			</p>
-			<textarea bind:value={eventsInfo} rows="4" placeholder="Describe your events..." class="w-full resize-none rounded-md border bg-[#fdfdfd] px-3 py-2 focus:border-[#513BE2] focus:outline-none md:max-w-[630px]" />
+			<textarea id="verify-events-info" bind:value={eventsInfo} rows="4" placeholder="Describe your events..." aria-describedby="verify-events-info-hint" class="w-full resize-none rounded-md border bg-[#fdfdfd] px-3 py-2 focus:border-[#513BE2] focus:outline-none md:max-w-[630px]"></textarea>
 		</div>
 
 		<!-- Guests info -->
 		<div class="mb-8">
-			<label class="mb-2 block text-lg font-medium">
+			<label for="verify-guests-info" class="mb-2 block text-lg font-medium">
 				Please share some information about your guests.
 			</label>
-			<p class="mb-2 text-sm text-gray-500">
+			<p id="verify-guests-info-hint" class="mb-2 text-sm text-gray-500">
 				How did you build your contact list? Did people opt in to receive emails?
 			</p>
-			<textarea bind:value={guestsInfo} rows="4" placeholder="Describe your audience..." class="w-full resize-none rounded-md border bg-[#fdfdfd] px-3 py-2 focus:border-[#513BE2] focus:outline-none md:max-w-[630px]" />
+			<textarea id="verify-guests-info" bind:value={guestsInfo} rows="4" placeholder="Describe your audience..." aria-describedby="verify-guests-info-hint" class="w-full resize-none rounded-md border bg-[#fdfdfd] px-3 py-2 focus:border-[#513BE2] focus:outline-none md:max-w-[630px]"></textarea>
 		</div>
 
 		<!-- Confirmations -->
@@ -180,11 +209,12 @@
 		</div>
 
 		{#if errorMsg}
-			<p class="mb-4 text-sm text-red-500">{errorMsg}</p>
+			<p class="mb-4 text-sm text-red-500" role="alert">{errorMsg}</p>
 		{/if}
 
 		<!-- Submit -->
 		<button
+			type="button"
 			on:click={handleSubmit}
 			disabled={!canSubmit || submitting}
 			class="rounded-md bg-gray-900 px-6 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800 disabled:opacity-40"
@@ -202,5 +232,6 @@
 	}
 	input[type='number'] {
 		-moz-appearance: textfield;
+		appearance: textfield;
 	}
 </style>

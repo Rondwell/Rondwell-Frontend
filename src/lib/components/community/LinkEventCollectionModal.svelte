@@ -3,9 +3,12 @@
 		linkTargetToCommunity,
 		type CommunityLink
 	} from '$lib/services/community.services';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getMyCollections, getMyEvents } from '$lib/services/event.services';
 	import { toast } from '$lib/stores/toast.store';
 	import { portal } from '$lib/utils/portal';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 
 	interface Props {
@@ -24,6 +27,9 @@
 	let collections = $state<any[]>([]);
 	let search = $state('');
 	let linkingId = $state('');
+	// Per-list failure flags: a failed request must not read as "no events".
+	let eventsFailed = $state(false);
+	let collectionsFailed = $state(false);
 
 	$effect(() => {
 		if (open) {
@@ -33,10 +39,20 @@
 
 	async function loadTargets() {
 		loading = true;
+		eventsFailed = false;
+		collectionsFailed = false;
 		try {
 			const [ev, col] = await Promise.all([
-				getMyEvents().catch(() => []),
-				getMyCollections().catch(() => [])
+				getMyEvents().catch((e) => {
+					reportNonFatal('community-link:events', e, { communityId });
+					eventsFailed = true;
+					return [];
+				}),
+				getMyCollections().catch((e) => {
+					reportNonFatal('community-link:collections', e, { communityId });
+					collectionsFailed = true;
+					return [];
+				})
 			]);
 			events = Array.isArray(ev) ? ev : [];
 			collections = Array.isArray(col) ? col : [];
@@ -44,6 +60,8 @@
 			loading = false;
 		}
 	}
+
+	const tabFailed = $derived(tab === 'EVENT' ? eventsFailed : collectionsFailed);
 
 	const linkedSet = $derived(
 		new Set(existingLinks.map((l) => `${l.targetType}:${l.targetId}`))
@@ -75,18 +93,12 @@
 		}
 	}
 
-	function handleKeydown(e: KeyboardEvent) {
-		if (open && e.key === 'Escape') {
-			onClose();
-		}
-	}
 </script>
-
-<svelte:window onkeydown={handleKeydown} />
 
 {#if open}
 	<div
 		use:portal
+		use:modal={{ onClose }}
 		class="fixed inset-0 z-[900] flex items-end justify-center p-0 sm:items-center sm:p-4"
 		role="dialog"
 		aria-modal="true"
@@ -94,6 +106,8 @@
 	>
 		<button
 			type="button"
+			data-modal-backdrop
+			tabindex="-1"
 			class="absolute inset-0 bg-black/50 backdrop-blur-sm"
 			aria-label="Close modal"
 			onclick={onClose}
@@ -124,21 +138,23 @@
 				<div class="grid grid-cols-2 gap-2">
 					<button
 						type="button"
+						aria-pressed={tab === 'EVENT'}
 						onclick={() => (tab = 'EVENT')}
 						class="min-h-[40px] rounded-xl py-2 text-xs font-semibold transition {tab === 'EVENT'
 							? 'bg-[#17161E] text-white shadow-xs'
 							: 'bg-[#F4F5F6] text-[#5F5C6D] hover:bg-black/8'}"
 					>
-						Events ({events.length})
+						Events ({eventsFailed ? '—' : events.length})
 					</button>
 					<button
 						type="button"
+						aria-pressed={tab === 'COLLECTION'}
 						onclick={() => (tab = 'COLLECTION')}
 						class="min-h-[40px] rounded-xl py-2 text-xs font-semibold transition {tab === 'COLLECTION'
 							? 'bg-[#17161E] text-white shadow-xs'
 							: 'bg-[#F4F5F6] text-[#5F5C6D] hover:bg-black/8'}"
 					>
-						Collections ({collections.length})
+						Collections ({collectionsFailed ? '—' : collections.length})
 					</button>
 				</div>
 
@@ -148,6 +164,7 @@
 						type="text"
 						bind:value={search}
 						placeholder={`Search your ${tab === 'EVENT' ? 'events' : 'collections'}...`}
+						aria-label={`Search your ${tab === 'EVENT' ? 'events' : 'collections'}`}
 						class="min-h-[42px] w-full rounded-xl border border-black/10 bg-[#FAFAFC] py-2.5 pr-4 pl-10 text-sm text-[#17161E] outline-none focus:border-[#513BE2]"
 					/>
 				</div>
@@ -157,6 +174,11 @@
 						{#each [1, 2, 3] as _}
 							<div class="h-14 animate-pulse rounded-xl bg-[#F4F5F6]"></div>
 						{/each}
+					{:else if tabFailed}
+						<InlineRetry
+							message={`Couldn't load your ${tab === 'EVENT' ? 'events' : 'collections'}.`}
+							onRetry={loadTargets}
+						/>
 					{:else if filteredItems.length === 0}
 						<div class="rounded-2xl border border-dashed border-black/12 p-8 text-center text-xs text-[#6B6878]">
 							No {tab === 'EVENT' ? 'events' : 'collections'} found matching your query.

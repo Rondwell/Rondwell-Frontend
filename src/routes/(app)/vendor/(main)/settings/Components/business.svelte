@@ -53,6 +53,15 @@
 	];
 
 	let showTypeDropdown = false;
+	let typeTrigger: HTMLButtonElement;
+
+	// Anchored dropdown: Escape closes it and returns focus to its trigger.
+	function onWindowKeydown(event: KeyboardEvent) {
+		if (event.key === 'Escape' && showTypeDropdown) {
+			showTypeDropdown = false;
+			typeTrigger?.focus();
+		}
+	}
 
 	function populateForm(p: any) {
 		if (!p) return;
@@ -76,14 +85,13 @@
 		socialTiktok = sl.tiktok || '';
 	}
 
+	// Stay on the skeleton until the profile arrives. This used to give up after
+	// 2s and show an empty form that, once saved, overwrote the real details with
+	// blanks; the settings page now shows a retry if the profile fails to load.
 	onMount(() => {
 		if (profile) {
 			populateForm(profile);
 			loading = false;
-		} else {
-			// Wait a bit for profile to arrive via prop
-			const timer = setTimeout(() => { loading = false; }, 2000);
-			return () => clearTimeout(timer);
 		}
 	});
 
@@ -124,7 +132,10 @@
 
 	// ─── Save ─────────────────────────────────────────────────────────────
 	async function handleSave() {
-		if (!profile) return;
+		if (!profile) {
+			saveError = 'Your profile has not loaded yet, so there is nothing to save.';
+			return;
+		}
 		saving = true;
 		saveError = '';
 		saveSuccess = false;
@@ -161,6 +172,8 @@
 		}
 	}
 </script>
+
+<svelte:window on:keydown={onWindowKeydown} />
 
 {#if loading}
 	<!-- Skeleton Loader -->
@@ -234,17 +247,17 @@
 
 					<!-- Business Type -->
 					<div>
-						<label class="mb-1.5 block text-sm font-medium text-gray-700">Business Category</label>
+						<span id="biz-type-label" class="mb-1.5 block text-sm font-medium text-gray-700">Business Category</span>
 						<div class="relative">
-							<button type="button" on:click={() => (showTypeDropdown = !showTypeDropdown)} class="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-left text-sm text-gray-900 focus:border-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-300">
-								<span class={businessType ? 'text-gray-900' : 'text-gray-400'}>{businessType || 'Select category'}</span>
+							<button type="button" bind:this={typeTrigger} on:click={() => (showTypeDropdown = !showTypeDropdown)} aria-labelledby="biz-type-label biz-type-value" aria-expanded={showTypeDropdown} aria-controls="biz-type-options" class="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-left text-sm text-gray-900 focus:border-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-300">
+								<span id="biz-type-value" class={businessType ? 'text-gray-900' : 'text-gray-400'}>{businessType || 'Select category'}</span>
 								<Icon icon="mdi:chevron-down" class="h-4 w-4 text-gray-400 transition {showTypeDropdown ? 'rotate-180' : ''}" />
 							</button>
 							{#if showTypeDropdown}
-								<button class="fixed inset-0 z-10 cursor-default" on:click={() => (showTypeDropdown = false)} aria-label="Close"></button>
-								<div class="absolute left-0 z-20 mt-1 max-h-48 w-full overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg">
+								<button type="button" tabindex="-1" class="fixed inset-0 z-10 cursor-default" on:click={() => (showTypeDropdown = false)} aria-label="Close"></button>
+								<div id="biz-type-options" class="absolute left-0 z-20 mt-1 max-h-48 w-full overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg">
 									{#each BUSINESS_TYPES as type}
-										<button type="button" on:click={() => { businessType = type; showTypeDropdown = false; }} class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-50 {businessType === type ? 'bg-gray-50 font-medium' : ''}">
+										<button type="button" aria-pressed={businessType === type} on:click={() => { businessType = type; showTypeDropdown = false; typeTrigger?.focus(); }} class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-50 {businessType === type ? 'bg-gray-50 font-medium' : ''}">
 											{type}
 											{#if businessType === type}<Icon icon="mdi:check" class="ml-auto h-3.5 w-3.5 text-gray-500" />{/if}
 										</button>
@@ -281,9 +294,10 @@
 								{#if logoUrl}
 									<img src={logoUrl} alt="Logo" class="h-full w-full rounded-full border-2 border-white object-cover shadow-sm" />
 								{:else}
-									<img src="/loader.svg" alt="Logo" class="h-full w-full rounded-full border-2 border-white object-cover shadow-sm" />
+									<img src="/loader.svg" alt="" class="h-full w-full rounded-full border-2 border-white object-cover shadow-sm" />
 								{/if}
-								<button on:click={() => logoInput?.click()} disabled={logoUploading} class="absolute -right-1 -bottom-1 flex h-6 w-6 items-center justify-center rounded-full bg-black text-white shadow hover:bg-gray-800 disabled:opacity-50" aria-label="Upload logo">
+								<!-- before: pseudo-element widens the 24px badge to a 44px touch target. -->
+								<button type="button" on:click={() => logoInput?.click()} disabled={logoUploading} class="absolute -right-1 -bottom-1 flex h-6 w-6 items-center justify-center rounded-full bg-black text-white shadow before:absolute before:-inset-2.5 before:content-[''] hover:bg-gray-800 disabled:opacity-50" aria-label="Upload logo">
 									{#if logoUploading}
 										<Icon icon="mdi:loading" class="h-3 w-3 animate-spin" />
 									{:else}
@@ -295,7 +309,7 @@
 						</div>
 
 						<!-- Cover upload button -->
-						<button on:click={() => coverInput?.click()} disabled={coverUploading} class="absolute right-3 bottom-3 flex items-center gap-1.5 rounded-lg bg-black/70 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm hover:bg-black/80 disabled:opacity-50" aria-label="Upload cover">
+						<button type="button" on:click={() => coverInput?.click()} disabled={coverUploading} class="absolute right-3 bottom-3 flex items-center gap-1.5 rounded-lg bg-black/70 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm before:absolute before:-inset-2 before:content-[''] hover:bg-black/80 disabled:opacity-50">
 							{#if coverUploading}
 								<Icon icon="mdi:loading" class="h-3.5 w-3.5 animate-spin" />
 								Uploading...
@@ -406,6 +420,7 @@
 		<!-- ═══ SAVE BUTTON ═══ -->
 		<div class="flex items-center justify-end gap-3 pb-4">
 			<button
+				type="button"
 				on:click={handleSave}
 				disabled={saving}
 				class="flex items-center gap-2 rounded-lg bg-black px-6 py-2.5 text-sm font-bold text-white transition hover:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed"

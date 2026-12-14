@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/stores';
 	import { createEventSession, getAllEventSessionsForEvent, getEventRooms, getEventSpeakers } from '$lib/services/event.services';
+	import { toast } from '$lib/stores/toast.store';
 	import { clickOutside } from '$lib/utils/constant';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
@@ -53,9 +54,12 @@
 				getEventRooms(eventId),
 				getEventSpeakers(eventId),
 			]);
-		} catch (e) {
+		} catch (e: any) {
 			console.error('Failed to load sessions:', e);
 			sessions = [];
+			// Without this the empty state claims there are no sessions, which is
+			// a different thing from "we could not fetch them".
+			toast.error(e?.message || 'Could not load the sessions for this event');
 		} finally { loading = false; }
 	}
 
@@ -121,7 +125,7 @@
 
 	async function duplicateSession(s: any) {
 		if (!eventId) return;
-		if (!s.roomId) { alert('Assign this session to a room before duplicating it.'); return; }
+		if (!s.roomId) { toast.warning('Assign this session to a room before duplicating it.'); return; }
 		try {
 			// The server rejects overlapping sessions in the same room, so a copy at
 			// the original's exact time always failed. Slot the copy in directly
@@ -145,8 +149,9 @@
 				eventDayId: s.eventDayId || undefined,
 				mediaUrls: s.mediaUrls,
 			});
+			toast.success(`"${s.title}" duplicated — the copy starts when the original ends`);
 			loadSessions();
-		} catch (e: any) { alert(e.message || 'Failed to duplicate session'); }
+		} catch (e: any) { toast.error(e?.message || 'Could not duplicate the session'); }
 	}
 
 	function handleSaved() { showCreateModal = false; showAssignModal = false; loadSessions(); }
@@ -163,8 +168,15 @@
 					<p class="text-sm text-gray-600"><span class="font-medium text-black">Event Sessions.</span> Create and manage sessions that make up your event's agenda.</p>
 				</div>
 				<div class="flex w-full items-center gap-2 lg:w-fit">
-					<button on:click={openCreate} class="flex w-full items-center justify-center gap-1 rounded-md bg-[#EBECED] px-3 py-2 text-xs font-medium text-[#616265] transition-colors hover:bg-gray-200 md:w-fit md:text-sm">Create New Session</button>
-					<button on:click={() => (showBanner = false)}><Icon icon="mdi:close" class="h-4 w-4 text-gray-600" /></button>
+					<button type="button" on:click={openCreate} class="flex min-h-[44px] w-full items-center justify-center gap-1 rounded-md bg-[#EBECED] px-3 py-2 text-xs font-medium text-[#616265] transition-colors hover:bg-gray-200 md:w-fit md:text-sm">Create New Session</button>
+					<button
+						type="button"
+						on:click={() => (showBanner = false)}
+						aria-label="Dismiss this tip"
+						class="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-md hover:bg-gray-100"
+					>
+						<Icon icon="mdi:close" class="h-4 w-4 text-gray-600" />
+					</button>
 				</div>
 			</div>
 		</div>
@@ -176,7 +188,7 @@
 				<h2 class="mb-1 text-xl font-semibold">Event Sessions for {eventTitle || 'Event'}</h2>
 				<p class="text-sm text-[#8C8F93]">Organize your event's content by creating and scheduling sessions.</p>
 			</div>
-			<button on:click={openCreate} class="flex w-full items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white transition-colors hover:bg-gray-800 sm:w-fit">
+			<button type="button" on:click={openCreate} class="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white transition-colors hover:bg-gray-800 sm:w-fit">
 				<Icon icon="mdi:plus" class="text-xl" /> Create New Session
 			</button>
 		</div>
@@ -258,7 +270,7 @@
 						<button bind:this={buttonEls[s.id]} on:click={() => (showActionModal = showActionModal === s.id ? null : s.id)} class="ml-4 text-gray-400 hover:text-gray-600">
 							<Icon icon="mdi:dots-horizontal" class="h-5 w-5 text-gray-500" />
 						</button>
-						<SessionDropdown open={showActionModal === s.id} buttonEl={buttonEls[s.id]} session={s} {eventId} on:action={handleDropdownAction} on:updated={() => { showActionModal = null; loadSessions(); }} />
+						<SessionDropdown open={showActionModal === s.id} buttonEl={buttonEls[s.id]} session={s} {eventId} on:action={handleDropdownAction} on:updated={() => { showActionModal = null; loadSessions(); }} on:close={() => (showActionModal = null)} />
 					</div>
 				</div>
 			</div>

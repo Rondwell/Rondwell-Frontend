@@ -1,4 +1,9 @@
+<script module lang="ts">
+	let instanceCount = 0;
+</script>
+
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import { respondToCollaborationRequest } from '$lib/services/event.services';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher } from 'svelte';
@@ -7,14 +12,16 @@
 
 	export let open = false;
 	export let eventId = '';
-	export let eventTitle = '';
 	export let request: any = null;
 
+	const uid = `request-detail-${++instanceCount}`;
 	let accepting = false;
 	let declining = false;
 	let error = '';
 	let declineReason = '';
 	let showDeclineForm = false;
+
+	$: busy = accepting || declining;
 
 	$: senderName = request?.senderName || 'Unknown';
 	$: senderEmail = request?.senderEmail || '';
@@ -69,6 +76,7 @@
 	}
 
 	function close() {
+		if (busy) return;
 		open = false;
 		showDeclineForm = false;
 		declineReason = '';
@@ -78,23 +86,44 @@
 </script>
 
 {#if open && request}
-	<div on:click={close} on:keydown={(e) => e.key === 'Escape' && close()} class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 px-3 py-10" role="dialog" aria-modal="true" tabindex="-1">
-		<div class="w-full max-w-xl overflow-hidden rounded-xl bg-[#F4F5F6] shadow-xl" role="document" on:click|stopPropagation on:keydown|stopPropagation>
+	<div
+		use:modal={{ onClose: close, closeOnEscape: !busy, disabled: busy }}
+		class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 px-3 py-10"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="{uid}-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={busy}
+			on:click={close}
+		></button>
+		<div class="relative z-10 w-full max-w-xl overflow-hidden rounded-xl bg-[#F4F5F6] shadow-xl">
 			<!-- Header -->
 			<div class="flex items-start md:items-center justify-between border-b border-gray-200 px-6 py-4">
 				<div class="flex flex-col gap-3 md:flex-row md:items-center">
 					<div class="flex items-center gap-3">
-						<button aria-label="Close" on:click={close}>
+						<button
+							type="button"
+							aria-label="Close"
+							disabled={busy}
+							on:click={close}
+							class="-m-3 flex h-11 w-11 items-center justify-center disabled:opacity-50"
+						>
 							<Icon icon="mdi:close" class="text-lg text-gray-500" />
 						</button>
 						<p class="font-medium">Review & Respond</p>
 					</div>
 					{#if isPending}
 						<div class="flex items-center gap-3">
-							<button on:click={handleAccept} disabled={accepting || declining} class="flex items-center gap-1 rounded-lg bg-gray-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+							<button type="button" on:click={handleAccept} disabled={busy} class="flex items-center gap-1 rounded-lg bg-gray-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
 								{accepting ? 'Accepting...' : 'Accept'}
 							</button>
-							<button on:click={() => (showDeclineForm = !showDeclineForm)} disabled={accepting || declining} class="flex items-center gap-1 rounded-lg bg-[#F0F1F1] px-3 py-1.5 text-sm font-medium text-[#727375] disabled:opacity-50">
+							<button type="button" aria-expanded={showDeclineForm} on:click={() => (showDeclineForm = !showDeclineForm)} disabled={busy} class="flex items-center gap-1 rounded-lg bg-[#F0F1F1] px-3 py-1.5 text-sm font-medium text-[#727375] disabled:opacity-50">
 								Decline
 							</button>
 						</div>
@@ -109,22 +138,22 @@
 			<!-- Body -->
 			<div class="custom-scrollbar max-h-[70vh] space-y-6 overflow-y-auto px-5 py-6 text-gray-700">
 				{#if error}
-					<p class="rounded-md bg-red-50 p-3 text-sm text-red-600">{error}</p>
+					<p class="rounded-md bg-red-50 p-3 text-sm text-red-600" role="alert">{error}</p>
 				{/if}
 
 				<!-- Title -->
-				<h2 class="text-2xl font-semibold text-gray-900">
+				<h2 id="{uid}-title" class="text-2xl font-semibold text-gray-900">
 					Collaboration Request from {senderName} ({roleLabel})
 				</h2>
 
 				<!-- Decline Form -->
 				{#if showDeclineForm && isPending}
 					<div class="rounded-xl bg-red-50 p-4">
-						<p class="mb-2 text-sm font-medium text-red-800">Are you sure you want to decline this request?</p>
-						<textarea bind:value={declineReason} placeholder="Reason for declining (optional)..." rows="3" class="w-full resize-none rounded-md border border-red-200 bg-white px-3 py-2 text-sm"></textarea>
+						<label for="{uid}-decline-reason" class="mb-2 block text-sm font-medium text-red-800">Are you sure you want to decline this request?</label>
+						<textarea id="{uid}-decline-reason" bind:value={declineReason} placeholder="Reason for declining (optional)..." rows="3" class="w-full resize-none rounded-md border border-red-200 bg-white px-3 py-2 text-sm"></textarea>
 						<div class="mt-3 flex gap-2">
-							<button on:click={() => (showDeclineForm = false)} class="rounded-md bg-white px-3 py-1.5 text-sm text-gray-600 shadow-xs">Cancel</button>
-							<button on:click={handleDecline} disabled={declining} class="rounded-md bg-red-600 px-3 py-1.5 text-sm text-white shadow-xs disabled:opacity-50">
+							<button type="button" on:click={() => (showDeclineForm = false)} disabled={busy} class="min-h-[44px] rounded-md bg-white px-3 py-1.5 text-sm text-gray-600 shadow-xs disabled:opacity-50">Cancel</button>
+							<button type="button" on:click={handleDecline} disabled={busy} class="min-h-[44px] rounded-md bg-red-600 px-3 py-1.5 text-sm text-white shadow-xs disabled:opacity-50">
 								{declining ? 'Declining...' : 'Confirm Decline'}
 							</button>
 						</div>
@@ -136,9 +165,9 @@
 					<p class="mb-3 text-lg font-medium text-gray-900">Sender Details</p>
 					<div class="mt-2 flex items-center gap-3 border-t pt-4">
 						{#if request.senderProfilePicture}
-							<img src={request.senderProfilePicture} class="h-10 w-10 rounded-full object-cover" alt={senderName} />
+							<img src={request.senderProfilePicture} class="h-10 w-10 rounded-full object-cover" alt="" />
 						{:else}
-							<div class="flex h-10 w-10 items-center justify-center rounded-full bg-gray-200 text-lg font-medium text-gray-600">
+							<div class="flex h-10 w-10 items-center justify-center rounded-full bg-gray-200 text-lg font-medium text-gray-600" aria-hidden="true">
 								{senderName.charAt(0).toUpperCase()}
 							</div>
 						{/if}
@@ -169,12 +198,12 @@
 					{#if request.socialLinks && Object.keys(request.socialLinks).length > 0}
 						<div class="mt-3 flex items-center gap-3">
 							{#if request.socialLinks.linkedin}
-								<a href="https://linkedin.com/in/{request.socialLinks.linkedin}" target="_blank" rel="noopener noreferrer">
+								<a href="https://linkedin.com/in/{request.socialLinks.linkedin}" target="_blank" rel="noopener noreferrer" aria-label="{senderName} on LinkedIn (opens in a new tab)">
 									<Icon icon="simple-icons:linkedin" width="20" class="text-gray-600 hover:text-blue-600" />
 								</a>
 							{/if}
 							{#if request.socialLinks.twitter}
-								<a href="https://x.com/{request.socialLinks.twitter}" target="_blank" rel="noopener noreferrer">
+								<a href="https://x.com/{request.socialLinks.twitter}" target="_blank" rel="noopener noreferrer" aria-label="{senderName} on X (opens in a new tab)">
 									<Icon icon="simple-icons:x" width="20" class="text-gray-600 hover:text-black" />
 								</a>
 							{/if}
@@ -190,7 +219,7 @@
 							{#if serviceName}
 								<div class="flex items-start gap-3">
 									{#if productImageUrl}
-										<img src={productImageUrl} alt={serviceName} class="h-12 w-12 shrink-0 rounded-lg object-cover" />
+										<img src={productImageUrl} alt="" class="h-12 w-12 shrink-0 rounded-lg object-cover" />
 									{:else}
 										<div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-purple-50">
 											<Icon icon="mdi:package-variant-closed" class="h-6 w-6 text-purple-400" />

@@ -5,6 +5,8 @@
 	import { getStatusStyle } from '$lib/utils/statusStyle';
 	import { downloadCsv, safeFilePart, type CsvColumn } from '$lib/utils/exportCsv';
 	import { toast } from '$lib/stores/toast.store';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import AddParticipant from './modal/AddParticipant.svelte';
@@ -23,26 +25,29 @@
 	let showFilter = false;
 	let showStatus = false;
 	let showActionModal: string | null = null;
-	let buttonEl: HTMLElement;
 	let selectedExhibitor: any = null;
 
 	let exhibitors: any[] = [];
 	let loading = true;
+	let loadError = '';
 	let statusFilter = 'All';
 	let boothFilter = 'All';
 
 	async function loadExhibitors() {
 		if (!eventId) return;
 		loading = true;
+		loadError = '';
 		try {
 			const filters: any = {};
 			if (statusFilter !== 'All') filters.status = statusFilter;
 			if (searchQuery) filters.search = searchQuery;
 			if (boothFilter !== 'All') filters.boothStatus = boothFilter;
 			exhibitors = await getEventExhibitors(eventId, filters);
-		} catch (e) {
-			console.error('Failed to load exhibitors:', e);
+		} catch (e: any) {
+			// Show a retry instead of "No Exhibitors added, yet" when the request failed.
+			reportNonFatal('participants:exhibitors', e, { eventId });
 			exhibitors = [];
+			loadError = e?.message || 'Please try again.';
 		} finally {
 			loading = false;
 		}
@@ -125,7 +130,7 @@
 				<p class="text-sm text-gray-600">Manage businesses showcasing their products and services at your event.</p>
 			</div>
 			<div>
-				<button on:click={() => (showAddModal = true)} class="flex w-full items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white transition-colors hover:bg-gray-800 sm:w-fit">
+				<button type="button" on:click={() => (showAddModal = true)} class="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white transition-colors hover:bg-gray-800 sm:w-fit">
 					<Icon icon="mdi:plus" class="text-xl" />
 					Add Exhibitor
 				</button>
@@ -136,30 +141,30 @@
 		<!-- Search and Filters -->
 		<div class="mb-4 flex flex-col justify-between gap-2 lg:flex-row lg:items-center">
 			<div class="relative mb-4 w-full max-w-sm lg:mb-0">
-				<input type="text" bind:value={searchQuery} placeholder="Search exhibitors by company name, status..." class="h-[43px] w-full rounded-lg bg-[#FFFFFF] py-2 pr-4 pl-10 text-[#C5C6C6] focus:ring-0 focus:outline-none" />
+				<input type="text" aria-label="Search exhibitors" bind:value={searchQuery} placeholder="Search exhibitors by company name, status..." class="h-[43px] w-full rounded-lg bg-[#FFFFFF] py-2 pr-4 pl-10 text-[#C5C6C6] focus:ring-0 focus:outline-none" />
 				<span class="absolute top-2.5 left-3 text-gray-400">
-					<img src="/search-favorite.png" alt="search icon" class="h-5 w-5" />
+					<img src="/search-favorite.png" alt="" class="h-5 w-5" />
 				</span>
 			</div>
 
 			<div class="flex items-center gap-1 md:flex-row">
-				<button type="button" title="Download exhibitors as CSV" on:click={exportExhibitorsCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
-					<img src="/download-icon.svg" alt="download icon" />
+				<button type="button" title="Download exhibitors as CSV" aria-label="Download exhibitors as CSV" on:click={exportExhibitorsCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
+					<img src="/download-icon.svg" alt="" />
 				</button>
-				<button type="button" title="Export exhibitors as CSV" on:click={exportExhibitorsCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
-					<img src="/export.svg" alt="export icon" />
+				<button type="button" title="Export exhibitors as CSV" aria-label="Export exhibitors as CSV" on:click={exportExhibitorsCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
+					<img src="/export.svg" alt="" />
 				</button>
 
 				<div use:clickOutside={() => (showStatus = false)} class="relative">
-					<button on:click={() => (showStatus = !showStatus)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
-						<img src="/filter-edit.svg" alt="filter icon" class="h-5 w-5" />
+					<button type="button" aria-haspopup="menu" aria-expanded={showStatus} on:click={() => (showStatus = !showStatus)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
+						<img src="/filter-edit.svg" alt="" class="h-5 w-5" />
 						Status
 					</button>
 					<Status bind:open={showStatus} participant="exhibitor" on:select={(e) => { statusFilter = e.detail; loadExhibitors(); showStatus = false; }} />
 				</div>
 				<div use:clickOutside={() => (showFilter = false)} class="relative">
-					<button on:click={() => (showFilter = !showFilter)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
-						<img src="/filter-edit.svg" alt="filter icon" class="h-5 w-5" />
+					<button type="button" aria-haspopup="menu" aria-expanded={showFilter} on:click={() => (showFilter = !showFilter)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
+						<img src="/filter-edit.svg" alt="" class="h-5 w-5" />
 						Digital Booth Status
 					</button>
 					<Filter bind:open={showFilter} participant="exhibitor" on:select={(e) => { boothFilter = e.detail; loadExhibitors(); showFilter = false; }} />
@@ -181,6 +186,8 @@
 					</div>
 				{/each}
 			</div>
+		{:else if loadError}
+			<InlineRetry message="Couldn't load exhibitors." detail={loadError} onRetry={loadExhibitors} />
 		{:else if exhibitors.length > 0}
 			{#each exhibitors as exhibitor}
 				{@const statusLabel = getStatusLabel(exhibitor.status)}
@@ -188,12 +195,12 @@
 				{@const contributionStatus = getContributionStatus(exhibitor)}
 				<div class="mb-2 rounded-lg bg-white p-4">
 					<div class="flex items-end justify-between md:items-start lg:items-center">
-						<button class="flex flex-wrap gap-2 md:flex-row md:items-center md:gap-5" on:click={() => openProfile(exhibitor)}>
+						<button type="button" class="flex flex-wrap gap-2 text-left md:flex-row md:items-center md:gap-5" on:click={() => openProfile(exhibitor)}>
 							<div class="flex items-center gap-2">
 								{#if exhibitor.profilePictureUrl}
-									<img src={exhibitor.profilePictureUrl} alt={getDisplayName(exhibitor)} class="h-8 w-8 rounded-lg object-cover" />
+									<img src={exhibitor.profilePictureUrl} alt="" class="h-8 w-8 rounded-lg object-cover" />
 								{:else}
-									<div class="flex h-8 w-8 items-center justify-center rounded-lg bg-orange-100 text-sm font-medium text-orange-600">
+									<div class="flex h-8 w-8 items-center justify-center rounded-lg bg-orange-100 text-sm font-medium text-orange-600" aria-hidden="true">
 										{getDisplayName(exhibitor).charAt(0).toUpperCase()}
 									</div>
 								{/if}
@@ -215,11 +222,18 @@
 								{statusLabel}
 							</span>
 
-							<div class="group relative" bind:this={buttonEl} use:clickOutside={() => { if (showActionModal === exhibitor.id) showActionModal = null; }}>
-								<button on:click={() => (showActionModal = showActionModal === exhibitor.id ? null : exhibitor.id)} class="rounded p-1 hover:bg-gray-100">
+							<div class="group relative" use:clickOutside={() => { if (showActionModal === exhibitor.id) showActionModal = null; }}>
+								<button
+									type="button"
+									aria-label="Actions for {getDisplayName(exhibitor)}"
+									aria-haspopup="menu"
+									aria-expanded={showActionModal === exhibitor.id}
+									on:click={() => (showActionModal = showActionModal === exhibitor.id ? null : exhibitor.id)}
+									class="-m-2 flex min-h-[44px] min-w-[44px] items-center justify-center rounded p-1 hover:bg-gray-100"
+								>
 									<Icon icon="mdi:dots-horizontal" class="h-5 w-5 text-gray-500" />
 								</button>
-								<Dropdown open={showActionModal === exhibitor.id} {buttonEl} participant="exhibitor" speakerData={exhibitor} {eventId} {eventTitle} on:updated={handleExhibitorUpdated} />
+								<Dropdown open={showActionModal === exhibitor.id} participant="exhibitor" speakerData={exhibitor} {eventId} {eventTitle} on:updated={handleExhibitorUpdated} on:close={() => (showActionModal = null)} />
 							</div>
 						</div>
 					</div>
@@ -236,5 +250,5 @@
 </div>
 
 {#if selectedExhibitor}
-	<ProfileDetail bind:open={showProfile} participant="Exhibitor" speakerData={selectedExhibitor} {eventId} {eventTitle} on:save={handleExhibitorUpdated} on:close={() => { showProfile = false; selectedExhibitor = null; }} />
+	<ProfileDetail bind:open={showProfile} participant="Exhibitor" speakerData={selectedExhibitor} {eventId} on:save={handleExhibitorUpdated} on:close={() => { showProfile = false; selectedExhibitor = null; }} />
 {/if}

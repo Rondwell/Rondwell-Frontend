@@ -15,6 +15,11 @@
 	} from '$lib/services/admin.services';
 	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import PlanSelect from '$lib/components/hq/PlanSelect.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { modal } from '$lib/actions/modal';
+	import { clickOutside } from '$lib/utils/constant';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
+	import { toast } from '$lib/stores/toast.store';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 
@@ -32,6 +37,8 @@
 	let totalPages = 1;
 	let limit = 20;
 	let loading = true;
+	/** A failed list fetch must not render as "No Users Found". */
+	let listError = '';
 
 	// Filters
 	let searchQuery = '';
@@ -47,6 +54,8 @@
 	let selectedUser: any = null;
 	let modalLoading = false;
 	let statusUpdating = false;
+	/** Full profile fetch failed: the panel shows list-row data and says so. */
+	let detailError = '';
 
 	// Subscription plan (view + change)
 	let userPlan: any = null;
@@ -252,15 +261,25 @@
 			if (searchQuery) params.search = searchQuery;
 			if (statusFilter !== 'ALL') params.status = statusFilter;
 
+			listError = '';
 			const data = await getUsers(params);
 			users = data.users;
 			total = data.total;
 			totalPages = data.totalPages;
-		} catch {
+		} catch (e: any) {
+			reportNonFatal('hq-users:list', e);
+			listError = e?.message || 'Could not load users.';
 			users = [];
 		} finally {
 			loading = false;
 		}
+	}
+
+	function handleWindowKeydown(event: KeyboardEvent) {
+		// Anchored filter/sort menus: Escape closes whichever is open.
+		if (event.key !== 'Escape' || (!showStatusDropdown && !showSortDropdown)) return;
+		showStatusDropdown = false;
+		showSortDropdown = false;
 	}
 
 	function handleSearch() {
@@ -323,15 +342,56 @@
 			copiedUserId = true;
 			clearTimeout(copyTimer);
 			copyTimer = setTimeout(() => (copiedUserId = false), 2000);
-		} catch {
+		} catch (e) {
 			copiedUserId = false;
+			reportNonFatal('hq-users:copy-id', e);
+			toast.error('Could not copy the user ID. Select it and copy it manually.');
 		}
+	}
+
+	/** Full profile for the open panel. On failure the list-row data stays on screen, flagged. */
+	async function loadUserDetail(userId: string) {
+		modalLoading = true;
+		detailError = '';
+		try {
+			const detail = await getUser(userId);
+			// Ignore a late response for a panel that was closed or switched to another user.
+			if (showModal && selectedUser?._id === userId) selectedUser = detail;
+		} catch (e: any) {
+			reportNonFatal('hq-users:detail', e, { userId });
+			if (showModal && selectedUser?._id === userId) {
+				detailError = e?.message || 'Could not load the full profile.';
+			}
+		} finally {
+			if (selectedUser?._id === userId) modalLoading = false;
+		}
+	}
+
+	function closeUserModal() {
+		if (statusUpdating) return;
+		showModal = false;
+	}
+
+	function closePlanConfirm() {
+		if (planUpdating) return;
+		showPlanConfirm = false;
+	}
+
+	function closePayoutConfirm() {
+		if (payoutUpdating) return;
+		showPayoutConfirm = false;
+	}
+
+	function closeReleaseConfirm() {
+		if (payoutUpdating) return;
+		showReleaseConfirm = false;
 	}
 
 	async function openUserModal(user: any) {
 		selectedUser = user;
 		showModal = true;
 		modalLoading = true;
+		detailError = '';
 		copiedUserId = false;
 		// Reset plan state for the newly opened user.
 		userPlan = null;
@@ -350,11 +410,8 @@
 		showPayoutConfirm = false;
 		showReleaseConfirm = false;
 		releaseReason = '';
-		try {
-			const detail = await getUser(user._id);
-			selectedUser = detail;
-		} catch { /* use basic data */ }
-		finally { modalLoading = false; }
+		await loadUserDetail(user._id);
+		if (!showModal || selectedUser?._id !== user._id) return;
 		loadUserPlan(user._id);
 		if (canViewWallet) loadUserWallet(user._id);
 		if (canViewPayout) loadUserPayout(user._id);
@@ -472,7 +529,10 @@
 			const idx = users.findIndex((u) => u._id === userId);
 			if (idx >= 0) users[idx].status = newStatus;
 			users = users;
-		} catch (e) { console.error(e); }
+		} catch (e: any) {
+			// The status badge stays unchanged; say why instead of failing silently.
+			toast.error(e?.message || 'Could not update the user status.');
+		}
 		finally { statusUpdating = false; }
 	}
 
@@ -498,6 +558,7 @@
 </script>
 
 <svelte:head><title>Users | Rondwell HQ</title></svelte:head>
+<svelte:window on:keydown={handleWindowKeydown} />
 
 <div>
 	<div class="mb-6">
@@ -514,17 +575,18 @@
 
 	<!-- Filters -->
 	<div class="mb-4 flex items-center justify-between">
-		<div class="relative">
-			<button on:click={() => { showStatusDropdown = !showStatusDropdown; showSortDropdown = false; }}
-				class="flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm text-[#616265] shadow-sm">
-				<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 4h12M4 8h8M6 12h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+		<div class="relative" use:clickOutside={() => (showStatusDropdown = false)}>
+			<button type="button" on:click={() => { showStatusDropdown = !showStatusDropdown; showSortDropdown = false; }}
+				aria-expanded={showStatusDropdown} aria-label="Filter by status: {selectedStatusLabel}"
+				class="flex min-h-[44px] items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm text-[#616265] shadow-sm md:min-h-0">
+				<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 4h12M4 8h8M6 12h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 				{selectedStatusLabel}
-				<svg width="10" height="6" viewBox="0 0 10 6" fill="none"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+				<svg width="10" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 			</button>
 			{#if showStatusDropdown}
 				<div class="absolute left-0 z-50 mt-2 w-48 rounded-xl border border-gray-100 bg-white p-1 shadow-lg">
 					{#each statusOptions as option}
-						<button on:click={() => selectStatus(option.value)}
+						<button type="button" on:click={() => selectStatus(option.value)} aria-current={statusFilter === option.value ? 'true' : undefined}
 							class="flex w-full rounded-lg px-3 py-2 text-left text-sm transition hover:bg-gray-50 {statusFilter === option.value ? 'font-medium text-[#513BE2]' : 'text-[#616265]'}">
 							{option.label}
 						</button>
@@ -533,15 +595,17 @@
 			{/if}
 		</div>
 
-		<div class="relative">
-			<button on:click={() => { showSortDropdown = !showSortDropdown; showStatusDropdown = false; }}
-				class="flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm text-[#616265] shadow-sm">
+		<div class="relative" use:clickOutside={() => (showSortDropdown = false)}>
+			<button type="button" on:click={() => { showSortDropdown = !showSortDropdown; showStatusDropdown = false; }}
+				aria-expanded={showSortDropdown}
+				aria-label="Sort by {selectedSortLabel}, {sortOrder === 'asc' ? 'ascending' : 'descending'}"
+				class="flex min-h-[44px] items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm text-[#616265] shadow-sm md:min-h-0">
 				{selectedSortLabel} {sortOrder === 'asc' ? '↑' : '↓'}
 			</button>
 			{#if showSortDropdown}
 				<div class="absolute right-0 z-50 mt-2 w-44 rounded-xl border border-gray-100 bg-white p-1 shadow-lg">
 					{#each sortOptions as option}
-						<button on:click={() => selectSort(option.value)}
+						<button type="button" on:click={() => selectSort(option.value)} aria-current={sortBy === option.value ? 'true' : undefined}
 							class="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition hover:bg-gray-50 {sortBy === option.value ? 'font-medium text-[#513BE2]' : 'text-[#616265]'}">
 							{option.label}
 							{#if sortBy === option.value}<span class="text-xs">{sortOrder === 'asc' ? '↑' : '↓'}</span>{/if}
@@ -610,9 +674,11 @@
 				</div>
 			</div>
 		{/if}
+	{:else if listError}
+		<InlineRetry message="Users unavailable" detail={listError} onRetry={fetchUsers} />
 	{:else}
 		<div class="flex h-64 flex-col items-center justify-center gap-2 rounded-xl bg-white">
-			<svg width="48" height="48" viewBox="0 0 24 24" fill="none" class="text-gray-300"><path d="M12 12a5 5 0 100-10 5 5 0 000 10zM3 21c0-3.314 4.03-6 9-6s9 2.686 9 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+			<svg width="48" height="48" viewBox="0 0 24 24" fill="none" class="text-gray-300" aria-hidden="true"><path d="M12 12a5 5 0 100-10 5 5 0 000 10zM3 21c0-3.314 4.03-6 9-6s9 2.686 9 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 			<p class="text-lg font-medium text-[#646568]">No Users Found</p>
 			<p class="text-sm text-gray-400">Try adjusting your search or filters</p>
 		</div>
@@ -621,18 +687,20 @@
 
 <!-- User Detail Modal -->
 {#if showModal && selectedUser}
-	<div on:click={() => (showModal = false)} on:keydown={(e) => e.key === 'Escape' && (showModal = false)}
+	<div
+		use:modal={{ onClose: closeUserModal, closeOnEscape: !statusUpdating, disabled: statusUpdating }}
 		class="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-5 lg:justify-end lg:p-0 lg:pr-10"
-		role="dialog" aria-modal="true" tabindex="-1">
-		<div class="flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none"
-			role="document" on:click|stopPropagation on:keydown|stopPropagation>
+		role="dialog" aria-modal="true" aria-labelledby="users-detail-title">
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close user details" class="fixed inset-0 cursor-default" disabled={statusUpdating} on:click={closeUserModal}></button>
+		<div class="relative z-10 flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none">
 
 			<!-- Header -->
 			<div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-				<button on:click={() => (showModal = false)} class="text-gray-500 hover:text-gray-700">
-					<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M13 17l5-5-5-5M6 17l5-5-5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+				<button type="button" on:click={closeUserModal} disabled={statusUpdating} aria-label="Close user details"
+					class="-m-3 flex min-h-[44px] min-w-[44px] items-center justify-center text-gray-500 hover:text-gray-700">
+					<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M13 17l5-5-5-5M6 17l5-5-5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
 				</button>
-				<span class="text-sm font-medium text-gray-500">User Details</span>
+				<h2 id="users-detail-title" class="text-sm font-medium text-gray-500">User Details</h2>
 			</div>
 
 			<!-- Content -->
@@ -725,6 +793,16 @@
 					</div>
 
 					<!-- Details -->
+					{#if detailError}
+						<!-- Only list-row data is loaded; fields like "Email Verified" would read as false. -->
+						<div class="mt-6 border-t border-gray-200 pt-6">
+							<InlineRetry
+								message="Full profile unavailable"
+								detail="Showing basic account info only. {detailError}"
+								onRetry={() => selectedUser && loadUserDetail(selectedUser._id)}
+							/>
+						</div>
+					{:else}
 					<div class="mt-6 space-y-4 border-t border-gray-200 pt-6">
 						{#if selectedUser.phoneNumber}
 							<div><p class="text-xs text-[#C1C2C2]">Phone</p><p class="text-sm font-medium text-gray-800">{selectedUser.phoneNumber}</p></div>
@@ -737,6 +815,7 @@
 							<div><p class="text-xs text-[#C1C2C2]">Bio</p><p class="text-sm text-gray-700">{selectedUser.bio}</p></div>
 						{/if}
 					</div>
+					{/if}
 
 					<!-- Wallet Balance -->
 					{#if canViewWallet}
@@ -1178,11 +1257,14 @@
 
 <!-- Plan Change Confirmation Modal -->
 {#if showPlanConfirm && selectedUser}
-	<div on:click={() => !planUpdating && (showPlanConfirm = false)} on:keydown={(e) => e.key === 'Escape' && !planUpdating && (showPlanConfirm = false)}
-		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" tabindex="-1">
-		<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" role="document" on:click|stopPropagation on:keydown|stopPropagation>
+	<div
+		use:modal={{ onClose: closePlanConfirm, closeOnEscape: !planUpdating, disabled: planUpdating }}
+		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+		role="dialog" aria-modal="true" aria-labelledby="users-plan-confirm-title">
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close dialog" class="fixed inset-0 cursor-default" disabled={planUpdating} on:click={closePlanConfirm}></button>
+		<div class="relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
 			{#if planConfirmTier === 'PLUS'}
-				<h3 class="text-lg font-semibold text-gray-900">Grant Rondwell PLUS?</h3>
+				<h3 id="users-plan-confirm-title" class="text-lg font-semibold text-gray-900">Grant Rondwell PLUS?</h3>
 				<p class="mt-1 text-sm text-gray-500">
 					This grants <span class="font-medium text-gray-800">{selectedUser.name || selectedUser.email}</span> a complimentary PLUS plan. No charge is made.
 				</p>
@@ -1195,7 +1277,7 @@
 				</div>
 				<p class="mt-3 text-xs text-gray-400">After this date the plan reverts to Free automatically — no auto-charge, since this is a comp.</p>
 			{:else}
-				<h3 class="text-lg font-semibold text-gray-900">Revert to Free?</h3>
+				<h3 id="users-plan-confirm-title" class="text-lg font-semibold text-gray-900">Revert to Free?</h3>
 				<p class="mt-1 text-sm text-gray-500">
 					This immediately downgrades <span class="font-medium text-gray-800">{selectedUser.name || selectedUser.email}</span> to the Free plan. PLUS limits and fee discounts stop right away.
 				</p>
@@ -1206,9 +1288,9 @@
 			{/if}
 
 			<div class="mt-6 flex justify-end gap-2">
-				<button on:click={() => (showPlanConfirm = false)} disabled={planUpdating}
+				<button type="button" on:click={closePlanConfirm} disabled={planUpdating}
 					class="rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50">Cancel</button>
-				<button on:click={confirmPlanChange} disabled={planUpdating}
+				<button type="button" on:click={confirmPlanChange} disabled={planUpdating}
 					class="rounded-lg px-4 py-2 text-sm font-medium text-white transition disabled:opacity-50 {planConfirmTier === 'PLUS' ? 'bg-[#F31A7C] hover:bg-[#d1176b]' : 'bg-red-600 hover:bg-red-700'}">
 					{planUpdating ? 'Working…' : planConfirmTier === 'PLUS' ? 'Confirm Grant' : 'Confirm Revert'}
 				</button>
@@ -1219,11 +1301,14 @@
 
 <!-- Payout Policy Confirmation (FE-P5-03) -->
 {#if showPayoutConfirm && selectedUser}
-	<div on:click={() => !payoutUpdating && (showPayoutConfirm = false)} on:keydown={(e) => e.key === 'Escape' && !payoutUpdating && (showPayoutConfirm = false)}
-		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" tabindex="-1">
-		<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" role="document" on:click|stopPropagation on:keydown|stopPropagation>
+	<div
+		use:modal={{ onClose: closePayoutConfirm, closeOnEscape: !payoutUpdating, disabled: payoutUpdating }}
+		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+		role="dialog" aria-modal="true" aria-labelledby="users-payout-confirm-title">
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close dialog" class="fixed inset-0 cursor-default" disabled={payoutUpdating} on:click={closePayoutConfirm}></button>
+		<div class="relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
 			{#if payoutMode === 'INSTANT'}
-				<h3 class="text-lg font-semibold text-gray-900">Grant instant payouts?</h3>
+				<h3 id="users-payout-confirm-title" class="text-lg font-semibold text-gray-900">Grant instant payouts?</h3>
 				<p class="mt-1 text-sm text-gray-500">
 					<span class="font-medium text-gray-800">{selectedUser.name || selectedUser.email}</span>
 					will be able to withdraw 100% of every ticket sale as soon as it settles. Nothing will be
@@ -1235,7 +1320,7 @@
 					Only ease this for organizers you'd extend credit to.
 				</div>
 			{:else}
-				<h3 class="text-lg font-semibold text-gray-900">Update rolling reserve?</h3>
+				<h3 id="users-payout-confirm-title" class="text-lg font-semibold text-gray-900">Update rolling reserve?</h3>
 				<p class="mt-1 text-sm text-gray-500">
 					This changes how much of <span class="font-medium text-gray-800">{selectedUser.name || selectedUser.email}</span>'s
 					future ticket sales is held back.
@@ -1268,9 +1353,9 @@
 			{/if}
 
 			<div class="mt-6 flex justify-end gap-2">
-				<button on:click={() => (showPayoutConfirm = false)} disabled={payoutUpdating}
+				<button type="button" on:click={closePayoutConfirm} disabled={payoutUpdating}
 					class="rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50">Cancel</button>
-				<button on:click={confirmPayoutUpdate} disabled={payoutUpdating}
+				<button type="button" on:click={confirmPayoutUpdate} disabled={payoutUpdating}
 					class="rounded-lg bg-[#513BE2] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#4230bd] disabled:opacity-50">
 					{payoutUpdating ? 'Working…' : 'Confirm'}
 				</button>
@@ -1281,10 +1366,13 @@
 
 <!-- Release Held Funds Confirmation (FE-P5-03) -->
 {#if showReleaseConfirm && selectedUser && userPayout}
-	<div on:click={() => !payoutUpdating && (showReleaseConfirm = false)} on:keydown={(e) => e.key === 'Escape' && !payoutUpdating && (showReleaseConfirm = false)}
-		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" tabindex="-1">
-		<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" role="document" on:click|stopPropagation on:keydown|stopPropagation>
-			<h3 class="text-lg font-semibold text-gray-900">Release held funds now?</h3>
+	<div
+		use:modal={{ onClose: closeReleaseConfirm, closeOnEscape: !payoutUpdating, disabled: payoutUpdating, initialFocus: '#users-release-reason' }}
+		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+		role="dialog" aria-modal="true" aria-labelledby="users-release-confirm-title">
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close dialog" class="fixed inset-0 cursor-default" disabled={payoutUpdating} on:click={closeReleaseConfirm}></button>
+		<div class="relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+			<h3 id="users-release-confirm-title" class="text-lg font-semibold text-gray-900">Release held funds now?</h3>
 			<p class="mt-1 text-sm text-gray-500">
 				This immediately makes every held reserve for
 				<span class="font-medium text-gray-800">{selectedUser.name || selectedUser.email}</span>
@@ -1311,6 +1399,7 @@
 			<label class="mt-4 block">
 				<span class="text-xs text-[#C1C2C2]">Reason (required — recorded on the audit trail)</span>
 				<input
+					id="users-release-reason"
 					type="text"
 					bind:value={releaseReason}
 					disabled={payoutUpdating}
@@ -1324,9 +1413,9 @@
 			{/if}
 
 			<div class="mt-6 flex justify-end gap-2">
-				<button on:click={() => (showReleaseConfirm = false)} disabled={payoutUpdating}
+				<button type="button" on:click={closeReleaseConfirm} disabled={payoutUpdating}
 					class="rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-50">Cancel</button>
-				<button on:click={confirmReleaseHolds} disabled={payoutUpdating || releaseReason.trim().length < 3}
+				<button type="button" on:click={confirmReleaseHolds} disabled={payoutUpdating || releaseReason.trim().length < 3}
 					class="rounded-lg bg-[#F31A7C] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#d1176b] disabled:opacity-50">
 					{payoutUpdating ? 'Releasing…' : 'Confirm Release'}
 				</button>

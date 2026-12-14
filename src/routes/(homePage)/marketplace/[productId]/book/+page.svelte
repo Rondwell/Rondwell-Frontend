@@ -24,9 +24,18 @@
 	let loading = true;
 	let error = '';
 
+	// P2-15 — `$page.params.productId` is optional in the type; never request `/undefined`.
+	$: backHref = productId ? `/marketplace/${productId}` : '/marketplace';
+
 	onMount(async () => {
+		const id = productId;
+		if (!id) {
+			error = 'Missing product id in URL.';
+			loading = false;
+			return;
+		}
 		try {
-			product = await getMarketplaceProduct(productId);
+			product = await getMarketplaceProduct(id);
 		} catch (e: any) {
 			error = financialErrorMessage(e);
 		} finally {
@@ -41,7 +50,8 @@
 
 <div class="mx-auto max-w-3xl px-4 py-10">
 	<button
-		on:click={() => goto(`/marketplace/${productId}`)}
+		type="button"
+		on:click={() => goto(backHref)}
 		class="mb-6 flex items-center gap-2 text-sm text-gray-500 hover:text-gray-700"
 	>
 		<Icon icon="mdi:arrow-left" /> Back to product

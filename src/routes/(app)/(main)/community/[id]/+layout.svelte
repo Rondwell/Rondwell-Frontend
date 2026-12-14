@@ -9,6 +9,7 @@
 	import { toast } from '$lib/stores/toast.store';
 	import { activeSubItem, showSubMenu, subMenuItems } from '$lib/stores/uiStore';
 	import { clearPaymentCallbackFromUrl, parsePaymentCallback } from '$lib/utils/paymentCallback';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onDestroy, onMount, setContext } from 'svelte';
 	import { writable } from 'svelte/store';
@@ -20,6 +21,8 @@
 		viewerFollowing: boolean;
 		requiresPayment: boolean;
 		activatingMembership: boolean;
+		/** Checkout returned "success" but the membership wasn't live by the end of polling. */
+		settlementPending: boolean;
 		reload: () => Promise<void>;
 	}>({
 		community: null,
@@ -28,6 +31,7 @@
 		viewerFollowing: false,
 		requiresPayment: false,
 		activatingMembership: false,
+		settlementPending: false,
 		reload: async () => {}
 	});
 	setContext('standaloneCommunity', communityStore);
@@ -48,15 +52,22 @@
 		res: Awaited<ReturnType<typeof getStandaloneCommunity>>,
 		activatingMembership = false
 	) {
-		communityStore.set({
+		const live =
+			!res.requiresPayment &&
+			(res.viewerMembership?.status === 'ACTIVE' ||
+				res.community?.viewerMemberStatus === 'ACTIVE' ||
+				res.viewerRole !== 'NONE');
+		communityStore.update((prev) => ({
 			community: res.community,
 			viewerMembership: res.viewerMembership ?? res.community?.viewerMembership ?? null,
 			viewerRole: res.viewerRole,
 			viewerFollowing: res.viewerFollowing,
 			requiresPayment: res.requiresPayment,
 			activatingMembership,
+			// Survives reloads until a snapshot shows the membership live.
+			settlementPending: prev.settlementPending && !live,
 			reload: loadCommunity
-		});
+		}));
 	}
 
 	async function loadCommunity() {
@@ -74,22 +85,29 @@
 				if (cb.status === 'success') {
 					setStoreSnapshot(res, true);
 					loading = false;
+					// Settlement is best effort from here: the payment webhook settles
+					// server-side regardless, so failures are logged and polling continues.
 					try {
 						const raw = sessionStorage.getItem(`community_pay_tx_${cid}`);
 						if (raw) {
 							const parsed = JSON.parse(raw);
 							const ref = cb.reference || parsed.reference;
 							if (ref && parsed.verificationToken) {
-								await verifyAndSettleCommunityMembership(ref, parsed.verificationToken).catch(() => null);
+								await verifyAndSettleCommunityMembership(ref, parsed.verificationToken).catch((e) =>
+									reportNonFatal('community-studio:verify-settle', e, { communityId: cid })
+								);
 							}
 							sessionStorage.removeItem(`community_pay_tx_${cid}`);
 						}
-					} catch {
-						/* callback settlement fallback handled server-side */
+					} catch (e) {
+						reportNonFatal('community-studio:settle-callback', e, { communityId: cid });
 					}
 					clearPaymentCallbackFromUrl();
 					let settled = false;
-					const immediate = await getStandaloneCommunity(communityId).catch(() => null);
+					const immediate = await getStandaloneCommunity(communityId).catch((e) => {
+						reportNonFatal('community-studio:settle-refresh', e, { communityId });
+						return null;
+					});
 					if (immediate) {
 						settled =
 							!immediate.requiresPayment &&
@@ -101,7 +119,11 @@
 					if (!settled) {
 						for (const ms of [400, 600, 800, 1000, 1000, 1200, 1200, 1500]) {
 							await sleep(ms);
-							const polled = await getStandaloneCommunity(communityId).catch(() => null);
+							// A missed tick just waits for the next one.
+							const polled = await getStandaloneCommunity(communityId).catch((e) => {
+								reportNonFatal('community-studio:settle-poll', e, { communityId });
+								return null;
+							});
 							if (!polled) continue;
 							settled =
 								!polled.requiresPayment &&
@@ -112,7 +134,13 @@
 							if (settled) break;
 						}
 					}
-					communityStore.update((s) => ({ ...s, activatingMembership: false }));
+					// An unsettled result keeps a "still confirming" notice on the page
+					// instead of a bare "choose a plan" prompt that invites paying twice.
+					communityStore.update((s) => ({
+						...s,
+						activatingMembership: false,
+						settlementPending: !settled
+					}));
 					if (settled) {
 						toast.success(`Membership unlocked! Welcome to ${cname}.`);
 					} else {

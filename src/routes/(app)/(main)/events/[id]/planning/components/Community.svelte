@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/stores';
 	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { CommunityRoomModal, ConfirmModal } from '$lib/components/community';
 	import {
 		appointRoomModerator,
@@ -22,6 +23,7 @@
 	} from '$lib/services/event.services';
 	import { invalidateEventCache } from '$lib/stores/eventCache.store';
 	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
@@ -32,6 +34,10 @@
 	let rooms: CommunityRoom[] = [];
 	let overviewStats = { activeUsers: 0, totalPosts: 0, chatRooms: 0 };
 	let loading = true;
+	/** The overview failed; showing "Launch your community" would claim it is off. */
+	let loadError = '';
+	/** Admins or attendees failed to load, so the moderator picker is incomplete. */
+	let candidatesError = false;
 	let showBanner = true;
 	let saving = false;
 
@@ -74,6 +80,7 @@
 	async function loadData() {
 		if (!eventId) return;
 		loading = true;
+		loadError = '';
 		try {
 			const overview = await getEventOverview(eventId);
 			community = overview.community;
@@ -95,7 +102,8 @@
 					: (s.profanityKeywords ?? '');
 			}
 		} catch (e: any) {
-			toast.error(e?.message || 'Failed to load community');
+			reportNonFatal('event-community:overview', e, { eventId });
+			loadError = e?.message || 'Failed to load community';
 		} finally {
 			loading = false;
 		}
@@ -103,10 +111,21 @@
 
 	async function loadCandidates() {
 		if (!eventId) return;
+		candidatesError = false;
 		try {
+			// Either list failing still leaves the other usable (and the manual
+			// user-ID field when both fail), but the picker says it is incomplete.
 			const [admins, attendees] = await Promise.all([
-				getEventAdmins(eventId).catch(() => []),
-				getEventAttendees(eventId).catch(() => [])
+				getEventAdmins(eventId).catch((e) => {
+					reportNonFatal('event-community:candidate-admins', e, { eventId });
+					candidatesError = true;
+					return [];
+				}),
+				getEventAttendees(eventId).catch((e) => {
+					reportNonFatal('event-community:candidate-attendees', e, { eventId });
+					candidatesError = true;
+					return [];
+				})
 			]);
 			const map = new Map<string, { userId: string; label: string }>();
 			for (const a of Array.isArray(admins) ? admins : []) {
@@ -130,8 +149,10 @@
 				}
 			}
 			memberCandidates = Array.from(map.values());
-		} catch {
+		} catch (e) {
+			reportNonFatal('event-community:candidates', e, { eventId });
 			memberCandidates = [];
+			candidatesError = true;
 		}
 	}
 
@@ -153,17 +174,30 @@
 					updateEvent(eventId, { communityEnabled: true }),
 					enableEventCommunity(eventId)
 				]);
-				await setCommunityEnabled(eventId, true).catch(() => {});
-				toast.success('Event community enabled');
+				// The community service may still be creating the community that
+				// `enable-community` asked for, so its own switch can fail briefly.
+				// Not fatal: the reload below reports the real state either way.
+				await setCommunityEnabled(eventId, true).catch((e) =>
+					reportNonFatal('event-community:toggle-on', e, { eventId })
+				);
 			} else {
 				await Promise.all([
 					updateEvent(eventId, { communityEnabled: false }),
 					setCommunityEnabled(eventId, false)
 				]);
-				toast.success('Event community disabled');
 			}
 			invalidateEventCache(eventId);
 			await loadData();
+			// Confirm what the server now says, not what was requested.
+			if (loadError) {
+				toast.warning(`Community ${next ? 'enabled' : 'disabled'}, but the page could not reload to confirm it.`);
+			} else if (communityEnabled === next) {
+				toast.success(next ? 'Event community enabled' : 'Event community disabled');
+			} else if (next) {
+				toast.warning('The community is still being set up. Try again in a moment if it does not go live.');
+			} else {
+				toast.warning('The community still shows as on. Try switching it off again in a moment.');
+			}
 		} catch (e: any) {
 			communityEnabled = previous;
 			toast.error(e?.message || 'Failed to update community state');
@@ -471,6 +505,12 @@
 				<div class="h-16 animate-pulse rounded-xl bg-gray-100"></div>
 			{/each}
 		</div>
+	{:else if loadError}
+		<InlineRetry
+			message="The event community couldn't be loaded."
+			detail="Its spaces, settings and on/off state are unknown until it loads."
+			onRetry={loadData}
+		/>
 	{:else if !communityEnabled}
 		<!-- Disabled Onboarding Showcase -->
 		<div class="rounded-2xl border border-dashed border-gray-300 bg-white p-6 text-center shadow-xs sm:p-10">
@@ -913,6 +953,15 @@
 							<Icon icon="mdi:close" width="16" />
 						</button>
 					</div>
+
+					{#if candidatesError}
+						<InlineRetry
+							compact
+							class="mb-3"
+							message="Some admins or attendees couldn't be loaded, so this list may be incomplete."
+							onRetry={loadCandidates}
+						/>
+					{/if}
 
 					<div class="grid grid-cols-1 gap-6 md:grid-cols-2">
 						<!-- Assign moderators -->

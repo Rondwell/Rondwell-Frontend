@@ -2,7 +2,9 @@
 	import { page } from '$app/stores';
 	import { getEventRooms, updateEventRoom } from '$lib/services/event.services';
 	import { getRoomChatState, syncRoomCommunityChannel } from '$lib/services/roomChat';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { clickOutside } from '$lib/utils/constant';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import CreateEditRoom from './modal/CreateEditRoom.svelte';
@@ -35,14 +37,19 @@
 	let chatNotice = '';
 	let togglingChatFor: string | null = null;
 
+	/** The room list failed; "No Rooms added, yet" would be a false claim. */
+	let loadError = '';
+
 	async function loadRooms() {
 		if (!eventId) return;
 		loading = true;
+		loadError = '';
 		try {
 			rooms = await getEventRooms(eventId);
-		} catch (e) {
-			console.error('Failed to load rooms:', e);
+		} catch (e: any) {
+			reportNonFatal('rooms:load', e, { eventId });
 			rooms = [];
+			loadError = e?.message || 'Could not load rooms.';
 		} finally {
 			loading = false;
 		}
@@ -143,12 +150,12 @@
 				<div class="space-y-3">
 					<h2 class="text-xl font-semibold text-gray-600">Add Room</h2>
 					<p class="max-w-[70%] text-sm text-gray-400">Set up and manage the virtual or physical spaces where your event will take place.</p>
-					<button on:click={openCreate} class="flex items-center gap-2 rounded-lg bg-[#EBECED] px-4 py-2 text-sm text-black">
+					<button type="button" on:click={openCreate} class="flex items-center gap-2 rounded-lg bg-[#EBECED] px-4 py-2 text-sm text-black">
 						<Icon icon="mdi:plus" class="text-xl" /> Create New Room
 					</button>
 				</div>
 				<img src="/rooms.svg" alt="" class="hidden w-50 lg:block" />
-				<button on:click={() => (showBanner = false)} class="absolute top-2 right-2 flex h-[29px] w-[29px] items-center justify-center rounded-full bg-[#EBECED] text-[#616265]">
+				<button type="button" on:click={() => (showBanner = false)} class="absolute top-2 right-2 flex h-[29px] w-[29px] items-center justify-center rounded-full bg-[#EBECED] text-[#616265]">
 					<Icon icon="mdi:close" class="text-xl" />
 				</button>
 			</div>
@@ -160,7 +167,7 @@
 				<h2 class="mb-1 text-xl font-semibold">Event Rooms for {eventTitle || 'Event'}</h2>
 				<p class="text-sm text-[#8C8F93]">Set up and manage the virtual or physical spaces where your event will take place.</p>
 			</div>
-			<button on:click={openCreate} class="flex w-full items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white transition-colors hover:bg-gray-800 sm:w-fit">
+			<button type="button" on:click={openCreate} class="flex w-full items-center justify-center gap-2 rounded-md bg-black px-4 py-2 font-medium text-white transition-colors hover:bg-gray-800 sm:w-fit">
 				<Icon icon="mdi:plus" class="text-xl" /> Create New Room
 			</button>
 		</div>
@@ -185,13 +192,13 @@
 				</div>
 
 				<div use:clickOutside={() => (showChatFilter = false)} class="relative">
-					<button on:click={() => (showChatFilter = !showChatFilter)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
+					<button type="button" on:click={() => (showChatFilter = !showChatFilter)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
 						<img src="/filter-edit.svg" alt="filter icon" class="h-5 w-5" /> Community Chat
 					</button>
 					<RoomFilter bind:open={showChatFilter} type="chat" on:select={(e) => { chatFilter = e.detail; showChatFilter = false; }} />
 				</div>
 				<div use:clickOutside={() => (showAccessFilter = false)} class="relative">
-					<button on:click={() => (showAccessFilter = !showAccessFilter)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
+					<button type="button" on:click={() => (showAccessFilter = !showAccessFilter)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
 						<img src="/filter-edit.svg" alt="filter icon" class="h-5 w-5" /> Access
 					</button>
 					<RoomFilter bind:open={showAccessFilter} type="access" on:select={(e) => { accessFilter = e.detail; showAccessFilter = false; }} />
@@ -205,7 +212,7 @@
 					<Icon icon="mdi:alert-outline" class="mt-0.5 flex-shrink-0 text-base" />
 					{chatNotice}
 				</span>
-				<button aria-label="Dismiss" on:click={() => (chatNotice = '')} class="flex-shrink-0 text-amber-700">
+				<button type="button" aria-label="Dismiss" on:click={() => (chatNotice = '')} class="flex-shrink-0 text-amber-700">
 					<Icon icon="mdi:close" class="text-base" />
 				</button>
 			</div>
@@ -221,6 +228,8 @@
 					</div>
 				{/each}
 			</div>
+		{:else if loadError}
+			<InlineRetry class="mt-6" message="Rooms couldn't be loaded." detail={loadError} onRetry={loadRooms} />
 		{:else if filteredRooms.length > 0}
 			<div class="mt-6 grid grid-cols-1 gap-6 md:grid-cols-2">
 				{#each filteredRooms as room}
@@ -233,14 +242,14 @@
 
 						<!-- 3-dot menu -->
 						<div class="absolute top-4 right-4" use:clickOutside={() => { if (showActionModal === room.id) showActionModal = null; }}>
-							<button bind:this={buttonEls[room.id]} on:click={() => (showActionModal = showActionModal === room.id ? null : room.id)} class="text-gray-400 hover:text-gray-600">
+							<button type="button" bind:this={buttonEls[room.id]} aria-label="Actions for {room.name}" aria-haspopup="true" aria-expanded={showActionModal === room.id} on:click={() => (showActionModal = showActionModal === room.id ? null : room.id)} class="text-gray-400 hover:text-gray-600">
 								<Icon icon="mdi:dots-horizontal" class="h-5 w-5" />
 							</button>
-							<RoomDropdown open={showActionModal === room.id} buttonEl={buttonEls[room.id]} {room} {eventId} on:action={handleDropdownAction} on:updated={(e) => { showActionModal = null; if (e.detail?.notice) chatNotice = e.detail.notice; loadRooms(); loadCommunityState(); }} />
+							<RoomDropdown open={showActionModal === room.id} buttonEl={buttonEls[room.id]} {room} {eventId} on:action={handleDropdownAction} on:close={() => (showActionModal = null)} on:updated={(e) => { showActionModal = null; if (e.detail?.notice) chatNotice = e.detail.notice; loadRooms(); loadCommunityState(); }} />
 						</div>
 
 						<!-- Room name (clickable to edit) -->
-						<button on:click={() => openEdit(room)} class="mt-10 text-left">
+						<button type="button" on:click={() => openEdit(room)} class="mt-10 text-left">
 							<h3 class="text-2xl font-semibold">{room.name}</h3>
 						</button>
 
@@ -255,7 +264,7 @@
 							<!-- Access -->
 							<div class="flex items-center justify-between gap-2 text-sm text-gray-600 md:justify-normal">
 								<span class="font-medium">Access:</span>
-								<button on:click={() => openAccess(room)} class="flex items-center gap-2 rounded-xl bg-gray-100 px-2 py-1.5">
+								<button type="button" on:click={() => openAccess(room)} class="flex items-center gap-2 rounded-xl bg-gray-100 px-2 py-1.5">
 									<span class="flex items-center gap-1">
 										<Icon icon={room.accessType === 'PUBLIC' ? 'mdi:web' : 'mdi:eye-off-outline'} class="text-xl" />
 										{getAccessLabel(room)}
@@ -275,6 +284,7 @@
 									{/if}
 								</span>
 								<button
+									type="button"
 									aria-label="Toggle community chat for {room.name}"
 									disabled={togglingChatFor === room.id}
 									on:click={() => toggleChat(room)}

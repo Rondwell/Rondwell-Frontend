@@ -34,8 +34,11 @@
 		requestWithdrawalOtp,
 		verifyWithdrawalOtp,
 	} from '$lib/services/wallet.services';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { kycStore, loadKyc } from '$lib/stores/kyc.store';
 	import { clickOutside } from '$lib/utils/constant';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { formatMoney, koboToMajor } from '$lib/utils/money';
 	import { openReceipt } from '$lib/utils/receipt';
 	import { COMMON_TIMEZONES, getBrowserTz } from '$lib/utils/tz';
@@ -60,6 +63,8 @@
 	let showAggregateView = false;
 	let aggregateDisplayCurrency: CurrencyKey = 'NGN';
 	let loadingBalance = true;
+	// A failed balance read must not render as ₦0 — that reads as "you have no money".
+	let balanceError = false;
 	let showBalanceBreakdown: Record<CurrencyKey, boolean> = { NGN: false, USD: false, ETH: false };
 
 	// Bank accounts (needed for withdrawal modal bank selector)
@@ -103,6 +108,7 @@
 	const dateOptions = ['All Time', 'This Week', 'This Month', 'This Year'];
 	let eventEarnings: any[] = [];
 	let loadingEarnings = true;
+	let earningsError = false;
 
 	// FE-P1-06: withdrawal transactions with status state machine.
 	let withdrawalRows: any[] = [];
@@ -135,6 +141,7 @@
 
 	async function loadWalletBalance() {
 		loadingBalance = true;
+		balanceError = false;
 		try {
 			const wallet = await getWalletBalance();
 			// Backend stores all balances in integer minor units (kobo / cents).
@@ -196,7 +203,8 @@
 			const firstNonZero = CURRENCIES.find((c) => balancesByCurrency[c] > 0);
 			if (firstNonZero) activeCurrency = firstNonZero;
 		} catch (e: any) {
-			console.error('Failed to load wallet balance:', e);
+			balanceError = true;
+			reportNonFatal('settings-wallet:balance', e);
 		} finally {
 			loadingBalance = false;
 		}
@@ -217,18 +225,27 @@
 
 	async function loadEarnings() {
 		loadingEarnings = true;
+		earningsError = false;
 		try {
 			const result = await getEarningsSummary({ tz: timezone });
 			const items = Array.isArray(result) ? result : [];
 			const { getEventById } = await import('$lib/services/event.services');
 			for (const item of items) {
 				if (!item.name && item.eventId) {
-					try { const event = await getEventById(item.eventId); item.name = event?.title ?? ''; } catch {}
+					try {
+						const event = await getEventById(item.eventId);
+						item.name = event?.title ?? '';
+					} catch (err) {
+						// The row keeps its amount and falls back to the generic "Event" label.
+						reportNonFatal('settings-wallet:earnings-event-name', err, { eventId: item.eventId });
+					}
 				}
 			}
 			eventEarnings = items;
 		} catch (e: any) {
-			console.error('Failed to load earnings:', e);
+			// Shown instead of "No earnings yet", which would be untrue.
+			earningsError = true;
+			reportNonFatal('settings-wallet:earnings', e);
 		} finally {
 			loadingEarnings = false;
 		}
@@ -416,6 +433,14 @@
 		}
 	}
 
+	// While money moves or a PIN is being written, the dialog cannot be dismissed.
+	$: withdrawBusy = withdrawing || settingPin || resettingPin;
+
+	function closeWithdrawModal() {
+		if (withdrawBusy) return;
+		showWithdrawModal = false;
+	}
+
 	async function openWithdrawModal() {
 		clearWithdrawalState();
 		clearPinResetState();
@@ -428,9 +453,10 @@
 		try {
 			const status = await getWalletPinStatus();
 			hasPin = status.hasPin;
-		} catch {
+		} catch (err) {
 			// If the status check fails, assume a PIN exists and fall back to the
 			// enter-PIN flow (the withdrawal itself still enforces PIN server-side).
+			reportNonFatal('settings-wallet:pin-status', err);
 			hasPin = true;
 		} finally {
 			checkingPin = false;
@@ -640,6 +666,8 @@
 			</div>
 			{#if loadingBalance}
 				<div class="mt-1.5 h-9 w-40 animate-pulse rounded-lg bg-gray-200"></div>
+			{:else if balanceError}
+				<InlineRetry class="mt-2" compact message="Balance unavailable" onRetry={loadWalletBalance} />
 			{:else}
 				<p class="mt-1.5 text-2xl font-bold tracking-tight text-[#17161E] tabular-nums sm:text-3xl">{formatMoney(balancesByCurrency[activeCurrency], activeCurrency)}</p>
 			{/if}
@@ -667,6 +695,8 @@
 					</div>
 					{#if loadingBalance}
 						<div class="mt-1.5 h-9 w-40 animate-pulse rounded-lg bg-gray-200"></div>
+					{:else if balanceError}
+						<InlineRetry class="mt-2" compact message="Balance unavailable" onRetry={loadWalletBalance} />
 					{:else}
 						<p class="mt-1.5 text-2xl font-bold tracking-tight text-emerald-600 tabular-nums sm:text-3xl">{formatMoney(withdrawableByCurrency[activeCurrency], activeCurrency)}</p>
 					{/if}
@@ -866,6 +896,12 @@
 					</div>
 				{/each}
 			</div>
+		{:else if earningsError}
+			<InlineRetry
+				message="We couldn't load your earnings."
+				detail="Your balance above is unaffected."
+				onRetry={loadEarnings}
+			/>
 		{:else if eventEarnings.length > 0}
 			<div class="overflow-hidden rounded-xl border border-gray-200/80 bg-[#FAFAFC]">
 				<div class="hidden border-b border-gray-200/70 bg-white px-4 py-3 text-xs font-semibold tracking-wider text-[#6B6878] uppercase lg:flex">
@@ -952,7 +988,7 @@
 						options={TX_CURRENCY_OPTIONS}
 						bind:value={txCurrencyFilter}
 						size="sm"
-						minWidth="168px"
+						minWidth={168}
 						ariaLabel="Filter transactions by currency"
 						on:change={(e) => setTxCurrency(String(e.detail.value))}
 					/>
@@ -1113,29 +1149,35 @@
 {#if showWithdrawModal}
 <div
 	use:portal
-	on:click={() => (showWithdrawModal = false)}
-	on:keydown={(e) => e.key === 'Escape' && (showWithdrawModal = false)}
+	use:modal={{ onClose: closeWithdrawModal, closeOnEscape: !withdrawBusy, disabled: withdrawBusy }}
 	class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-4 backdrop-blur-sm"
 	role="dialog"
 	aria-modal="true"
-	tabindex="-1"
+	aria-labelledby="wallet-withdraw-title"
 	transition:fade={{ duration: 140 }}
 >
+<button
+	type="button"
+	data-modal-backdrop
+	tabindex="-1"
+	aria-label="Close dialog"
+	class="fixed inset-0 cursor-default"
+	disabled={withdrawBusy}
+	on:click={closeWithdrawModal}
+></button>
 <div
-	class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200/80 bg-white shadow-2xl"
-	role="document"
-	on:click|stopPropagation
-	on:keydown|stopPropagation
+	class="relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200/80 bg-white shadow-2xl"
 	transition:scale={{ duration: 160, start: 0.97 }}
 >
 	<div class="p-5 sm:p-6">
 		<div class="mb-1 flex items-center justify-between">
-			<h2 class="text-lg font-bold tracking-tight text-[#17161E] sm:text-xl">Withdraw Funds</h2>
+			<h2 id="wallet-withdraw-title" class="text-lg font-bold tracking-tight text-[#17161E] sm:text-xl">Withdraw Funds</h2>
 			<button
 				type="button"
-				on:click={() => (showWithdrawModal = false)}
-				aria-label="Close modal"
-				class="flex h-8 w-8 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+				on:click={closeWithdrawModal}
+				disabled={withdrawBusy}
+				aria-label="Close"
+				class="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50"
 			>
 				<Icon icon="mdi:close" class="text-lg" />
 			</button>

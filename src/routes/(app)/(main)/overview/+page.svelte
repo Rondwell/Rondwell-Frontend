@@ -8,6 +8,8 @@
 	import { getEarningsSummary, getWalletBalance } from '$lib/services/wallet.services';
 	import { isAuthenticated } from '$lib/stores/auth.store';
 	import { isPlusUser, loadSubscription, subscriptionStore } from '$lib/stores/subscription.store';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
@@ -23,27 +25,44 @@
 	let totalAttendees = 0;
 	let walletBalance = 0;
 
+	// Each source fails on its own. A failure renders "Unavailable — Retry"
+	// where its numbers would be, never a zero or an empty state that looks real.
+	let eventsError = false;
+	let collectionsError = false;
+	let walletError = false;
+	let revenueError = false;
+
 	onMount(async () => {
 		if (!$isAuthenticated) return;
 		loadSubscription();
-		try {
-			const [events, subCollections] = await Promise.all([
-				getMyEvents(),
-				getMySubscribedCollections(),
-				loadWalletAndRevenue(),
-			]);
-			createdEvents = events;
-			subscribedCollections = subCollections;
-			totalEvents = createdEvents.length;
-			totalAttendees = createdEvents.reduce((sum: number, e: any) => sum + (e.attendeeCount ?? 0), 0);
-		} catch (e: any) {
-			console.error('Failed to load overview data', e);
-		} finally {
-			pageReady = true;
-		}
+		await Promise.all([loadEvents(), loadCollections(), loadWallet(), loadRevenue()]);
+		pageReady = true;
 	});
 
-	async function loadWalletAndRevenue() {
+	async function loadEvents() {
+		eventsError = false;
+		try {
+			createdEvents = await getMyEvents();
+			totalEvents = createdEvents.length;
+			totalAttendees = createdEvents.reduce((sum: number, e: any) => sum + (e.attendeeCount ?? 0), 0);
+		} catch (e) {
+			eventsError = true;
+			reportNonFatal('overview:events', e);
+		}
+	}
+
+	async function loadCollections() {
+		collectionsError = false;
+		try {
+			subscribedCollections = await getMySubscribedCollections();
+		} catch (e) {
+			collectionsError = true;
+			reportNonFatal('overview:subscribed-collections', e);
+		}
+	}
+
+	async function loadWallet() {
+		walletError = false;
 		try {
 			const wallet = await getWalletBalance();
 			const agg = wallet?.aggregatedBalance;
@@ -55,15 +74,35 @@
 				// Fallback: raw balance is kobo — convert to naira.
 				walletBalance = (Number(wallet?.balance?.NGN ?? 0)) / 100;
 			}
-		} catch { /* non-critical */ }
+		} catch (e) {
+			walletError = true;
+			reportNonFatal('overview:wallet', e);
+		}
+	}
 
+	async function loadRevenue() {
+		revenueError = false;
 		try {
 			const earnings = await getEarningsSummary();
 			const items = Array.isArray(earnings) ? earnings : [];
 			// Total Revenue = NET earnings (after platform fee), not gross.
 			// getEarningsSummary returns integer kobo; convert to naira for display.
 			totalRevenue = items.reduce((sum: number, e: any) => sum + (e.netAmount ?? 0), 0) / 100;
-		} catch { /* non-critical */ }
+		} catch (e) {
+			revenueError = true;
+			reportNonFatal('overview:revenue', e);
+		}
+	}
+
+	/** Which stat tile a failed source affects, and how to retry it. */
+	function statFailure(icon: string): (() => Promise<void>) | null {
+		switch (icon) {
+			case 'revenue': return revenueError ? loadRevenue : null;
+			case 'events':
+			case 'attendees': return eventsError ? loadEvents : null;
+			case 'wallet': return walletError ? loadWallet : null;
+			default: return null;
+		}
 	}
 
 	function normalizeEvent(e: any) {
@@ -333,7 +372,12 @@
 								{card.icon === 'revenue' ? 'This Month' : card.icon === 'wallet' ? '' : 'All Time'}
 							</span>
 						</div>
-						<div class="text-2xl font-bold text-gray-900">{getStatValue(card.icon)}</div>
+						{#if statFailure(card.icon)}
+							<div class="text-2xl font-bold text-gray-400" aria-hidden="true">—</div>
+							<InlineRetry compact message="Unavailable" onRetry={statFailure(card.icon) ?? undefined} />
+						{:else}
+							<div class="text-2xl font-bold text-gray-900">{getStatValue(card.icon)}</div>
+						{/if}
 						<div class="mt-1 text-xs text-gray-500">{card.title}</div>
 					</div>
 				{/each}
@@ -422,7 +466,9 @@
 				</div>
 			</div>
 
-			{#if latestEvent}
+			{#if activeTab === 'Created' && eventsError}
+				<InlineRetry message="We couldn't load your events." onRetry={loadEvents} />
+			{:else if latestEvent}
 				<div class="mb-12 w-full space-y-10">
 					<div class="flex flex-col items-stretch gap-4 md:flex-row">
 						<div class="flex w-full max-w-[120px] justify-between">
@@ -476,7 +522,9 @@
 		<div>
 			<h2 class="mb-4 text-2xl font-medium">Subscribed Collections</h2>
 
-			{#if subscribedCollections.length === 0}
+			{#if collectionsError}
+				<InlineRetry message="We couldn't load your subscribed collections." onRetry={loadCollections} />
+			{:else if subscribedCollections.length === 0}
 				<div class="flex h-32 items-center justify-center rounded-xl bg-[#FDFDFD] text-sm text-gray-400">
 					No subscribed collections yet.
 				</div>

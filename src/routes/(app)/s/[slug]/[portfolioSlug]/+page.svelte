@@ -86,7 +86,9 @@
 					<div class="overflow-hidden rounded-2xl bg-white">
 						{#if selectedMedia}
 							{#if selectedMedia.type === 'VIDEO'}
-								<video src={selectedMedia.url} controls class="h-80 w-full object-cover" />
+								<!-- Speaker-uploaded video: portfolio media stores no caption track (no WebVTT URL) to attach. -->
+								<!-- svelte-ignore a11y_media_has_caption -->
+								<video src={selectedMedia.url} controls class="h-80 w-full object-cover"></video>
 							{:else}
 								<img src={selectedMedia.url} alt={portfolio.title} class="h-80 w-full object-cover" />
 							{/if}

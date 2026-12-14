@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { modal } from '$lib/actions/modal';
 	import { smartRequestOTP, smartVerifyOTP, googleSignIn, beginPasskeyAuth, completePasskeyAuth } from '$lib/services/auth.services';
 	import { authState, setUser, setVerified } from '$lib/stores/auth.store';
 	import { toast } from '$lib/stores/toast.store';
@@ -22,6 +23,17 @@
 	let resendTimer = 0;
 	let timerInterval: ReturnType<typeof setInterval>;
 	let googleBtnContainer: HTMLDivElement;
+
+	// Requests the dialog must not be dismissed over. Google's prompt is left
+	// out: it can stay pending without ever calling back, and its callback
+	// still completes sign-in if the dialog was closed in the meantime.
+	$: busy = loading || passkeyLoading;
+
+	function close() {
+		if (busy) return;
+		open = false;
+		dispatch('close');
+	}
 
 	function startTimer() {
 		resendTimer = 60;
@@ -109,8 +121,10 @@
         // The email is kept only to show the user which account they are
         // completing; the server no longer reads it.
         localStorage.setItem('2fa-temp-token', result.tempToken ?? '');
+				// Navigate before closing: create-event's unsaved-changes guard is
+				// off only while this dialog is open (the draft was saved first).
+				await goto('/auth/2fa');
 				open = false;
-				goto('/auth/2fa');
 				return;
 			}
 			toast.success(result.isNewUser ? 'Account created successfully!' : 'Signed in successfully!');
@@ -184,8 +198,9 @@
 				// C-07 — the tempToken IS the credential for the second step.
 				// Without it `/auth/2fa` has nothing to authenticate with.
 				localStorage.setItem('2fa-temp-token', result.tempToken ?? '');
+				// Navigate before closing — see completeGoogleSignInFlow.
+				await goto('/auth/2fa');
 				open = false;
-				goto('/auth/2fa');
 				return;
 			}
 
@@ -260,13 +275,32 @@
 </script>
 
 {#if open}
-	<!-- Backdrop -->
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm px-4">
-		<div class="w-full max-w-sm rounded-2xl bg-white p-8 shadow-xl">
+	<div
+		use:modal={{
+			onClose: close,
+			closeOnEscape: !busy,
+			disabled: busy,
+			initialFocus: step === 'otp' ? '#create-event-auth-otp' : '#create-event-auth-contact'
+		}}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm px-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="create-event-auth-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close sign-in"
+			class="fixed inset-0 cursor-default"
+			disabled={busy}
+			on:click={close}
+		></button>
+		<div class="relative z-10 w-full max-w-sm rounded-2xl bg-white p-8 shadow-xl">
 			<!-- Header -->
 			<div class="mb-6 flex items-center justify-between">
 				<div>
-					<h2 class="text-xl font-semibold text-gray-900">
+					<h2 id="create-event-auth-title" class="text-xl font-semibold text-gray-900">
 						{step === 'email' ? 'Sign in to create your event' : 'Enter verification code'}
 					</h2>
 					<p class="mt-1 text-sm text-gray-500">
@@ -276,8 +310,11 @@
 					</p>
 				</div>
 				<button
-					on:click={() => { open = false; dispatch('close'); }}
-					class="flex h-8 w-8 items-center justify-center rounded-full bg-gray-100 text-gray-500 hover:bg-gray-200"
+					type="button"
+					aria-label="Close"
+					disabled={busy}
+					on:click={close}
+					class="flex h-8 w-8 items-center justify-center rounded-full bg-gray-100 text-gray-500 hover:bg-gray-200 disabled:opacity-50"
 				>✕</button>
 			</div>
 
@@ -289,15 +326,18 @@
 				<div class="space-y-4">
 					<!-- Email input -->
 					<input
+						id="create-event-auth-contact"
 						type="text"
 						bind:value={contact}
 						placeholder="Email or phone number"
+						aria-label="Email or phone number"
 						class="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm focus:border-gray-400 focus:outline-none"
 						on:keydown={(e) => e.key === 'Enter' && sendOTP()}
 					/>
 
 					<!-- Continue with Email button -->
 					<button
+						type="button"
 						on:click={sendOTP}
 						disabled={loading}
 						class="w-full rounded-xl bg-gray-900 py-3 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:opacity-60"
@@ -317,6 +357,7 @@
 
 					<!-- Google sign in button -->
 					<button
+						type="button"
 						on:click={triggerGoogleSignIn}
 						disabled={googleLoading || loading}
 						class="flex w-full items-center justify-center gap-2 rounded-xl bg-gray-100 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-200 disabled:opacity-60"
@@ -329,6 +370,7 @@
 
 					<!-- Passkey sign in button -->
 					<button
+						type="button"
 						on:click={handlePasskeySignIn}
 						disabled={passkeyLoading || loading}
 						class="flex w-full items-center justify-center gap-2 rounded-xl bg-gray-100 py-3 text-sm font-medium text-gray-700 transition hover:bg-gray-200 disabled:opacity-60"
@@ -346,14 +388,17 @@
 				<!-- OTP Verification Step -->
 				<div class="space-y-4">
 					<input
+						id="create-event-auth-otp"
 						type="text"
 						bind:value={otp}
 						placeholder="6-digit code"
+						aria-label="Verification code"
 						maxlength={6}
 						class="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-center text-lg tracking-widest focus:border-gray-400 focus:outline-none"
 						on:keydown={(e) => e.key === 'Enter' && verifyOTP()}
 					/>
 					<button
+						type="button"
 						on:click={verifyOTP}
 						disabled={loading}
 						class="w-full rounded-xl bg-gray-900 py-3 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:opacity-60"
@@ -364,10 +409,11 @@
 						{#if resendTimer > 0}
 							Resend in {resendTimer}s
 						{:else}
-							<button on:click={resend} class="text-gray-800 underline">Resend code</button>
+							<button type="button" on:click={resend} class="text-gray-800 underline">Resend code</button>
 						{/if}
 					</div>
 					<button
+						type="button"
 						on:click={() => { step = 'email'; otp = ''; error = ''; }}
 						class="w-full text-center text-sm text-gray-400 hover:text-gray-600"
 					>← Change email/phone</button>

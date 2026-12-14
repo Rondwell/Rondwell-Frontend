@@ -90,3 +90,64 @@ export async function deleteNotification(id: string): Promise<void> {
     throw new Error(json.message ?? 'Failed to delete notification');
   }
 }
+
+// ─── Notification preferences (account-wide, shared by every profile) ─────
+
+const PREFERENCES_URL = `${BASE_URL}/api/v1/notifications/preferences`;
+
+export type NotificationAudience =
+  | 'ATTENDEE'
+  | 'ORGANIZER'
+  | 'SPEAKER'
+  | 'VENDOR'
+  | 'EXHIBITOR'
+  | 'GENERAL';
+
+export type NotificationPreferenceChannel = 'email' | 'inApp';
+
+export interface NotificationPreferenceTopic {
+  key: string;
+  label: string;
+  description: string;
+  audiences: NotificationAudience[];
+  /** Channels this topic is actually delivered on. */
+  channels: NotificationPreferenceChannel[];
+  /** `null` when the topic is not sent on that channel. */
+  email: boolean | null;
+  inApp: boolean | null;
+}
+
+export interface NotificationPreferences {
+  /** Master switch for the in-app feed. */
+  inAppEnabled: boolean;
+  topics: NotificationPreferenceTopic[];
+  /** Mail that cannot be switched off (tickets, payments, security, ...). */
+  alwaysOn: { label: string; description: string }[];
+  updatedAt: string | null;
+}
+
+export interface NotificationPreferencesPatch {
+  inAppEnabled?: boolean;
+  topics?: Record<string, Partial<Record<NotificationPreferenceChannel, boolean>>>;
+}
+
+export async function getNotificationPreferences(): Promise<NotificationPreferences> {
+  const res = await authFetch(PREFERENCES_URL);
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.message ?? 'Failed to load notification preferences');
+  return json.data as NotificationPreferences;
+}
+
+/** Partial update; resolves with the preferences as stored by the server. */
+export async function updateNotificationPreferences(
+  patch: NotificationPreferencesPatch
+): Promise<NotificationPreferences> {
+  const res = await authFetch(PREFERENCES_URL, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.message ?? 'Failed to save notification preferences');
+  return json.data as NotificationPreferences;
+}

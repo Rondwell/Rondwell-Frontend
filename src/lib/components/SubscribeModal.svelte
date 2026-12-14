@@ -1,7 +1,12 @@
+<script module lang="ts">
+	let instanceCount = 0;
+</script>
+
 <script lang="ts">
 	import { publicSubscribeToCollection } from '$lib/services/collection.services';
 	import { authState, isAuthenticated } from '$lib/stores/auth.store';
 	import { toast } from '$lib/stores/toast.store';
+	import { modal } from '$lib/actions/modal';
 	import type { Color } from '$lib/utils/colors';
 	import { colors } from '$lib/utils/colors';
 
@@ -16,6 +21,14 @@
 	let email = '';
 	let errors: Record<string, string> = {};
 	let submitting = false;
+
+	// Label ↔ field ids, unique per instance.
+	const uid = `subscribe-modal-${++instanceCount}`;
+
+	function close() {
+		if (submitting) return;
+		open = false;
+	}
 
 	$: currentUser = $authState.user;
 
@@ -96,53 +109,61 @@
 </script>
 
 {#if open && !$isAuthenticated}
-<div class="fixed inset-0 z-50 flex items-center justify-center px-4"
-	on:click={() => (open = false)}
-	on:keydown={(e) => { if (e.key === 'Escape') open = false; }}
+<div
+	use:modal={{ onClose: close, closeOnEscape: !submitting, disabled: submitting, initialFocus: `#${uid}-first-name` }}
+	class="fixed inset-0 z-50 flex items-center justify-center px-4"
 	role="dialog"
-	aria-modal="true">
-	<div class="absolute inset-0" style="background-color: {themeColor.bg}CC; backdrop-filter: blur(12px);"></div>
-	<div class="relative w-full max-w-sm rounded-2xl p-6 shadow-xl"
-		style="background-color: {themeColor.cover}; border: 1px solid {themeColor.toggle};"
-		on:click|stopPropagation
-		on:keydown|stopPropagation
-		role="document">
+	aria-modal="true"
+	aria-labelledby="{uid}-title">
+	<button
+		type="button"
+		data-modal-backdrop
+		tabindex="-1"
+		aria-label="Close dialog"
+		class="fixed inset-0 cursor-default"
+		style="background-color: {themeColor.bg}CC; backdrop-filter: blur(12px);"
+		disabled={submitting}
+		on:click={close}
+	></button>
+	<div class="relative z-10 w-full max-w-sm rounded-2xl p-6 shadow-xl"
+		style="background-color: {themeColor.cover}; border: 1px solid {themeColor.toggle};">
 
 		<!-- Close -->
-		<button class="absolute right-4 top-4 flex h-7 w-7 items-center justify-center rounded-full transition"
+		<button type="button" class="absolute right-4 top-4 flex h-7 w-7 items-center justify-center rounded-full transition disabled:opacity-50"
 			style="background-color: {themeColor.smallCover}; color: {themeColor.text};"
-			on:click={() => (open = false)} aria-label="Close">
-			<svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+			disabled={submitting}
+			on:click={close} aria-label="Close">
+			<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
 		</button>
 
 		<!-- Header -->
 		<div class="mb-5 flex items-center gap-3">
 			<div class="flex h-11 w-11 items-center justify-center rounded-xl" style="background-color: {themeColor.smallCover};">
-				<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M22 8.608v.153l-9.422 5.685a1.2 1.2 0 01-1.156 0L2 8.76v-.153A3.6 3.6 0 015.6 5h12.8A3.6 3.6 0 0122 8.608z" fill="{themeColor.button}"/><path d="M2 8.76v6.64A3.6 3.6 0 005.6 19h12.8a3.6 3.6 0 003.6-3.6V8.608l-9.422 5.685a1.2 1.2 0 01-1.156 0L2 8.76z" fill="{themeColor.button}" opacity="0.4"/></svg>
+				<svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M22 8.608v.153l-9.422 5.685a1.2 1.2 0 01-1.156 0L2 8.76v-.153A3.6 3.6 0 015.6 5h12.8A3.6 3.6 0 0122 8.608z" fill="{themeColor.button}"/><path d="M2 8.76v6.64A3.6 3.6 0 005.6 19h12.8a3.6 3.6 0 003.6-3.6V8.608l-9.422 5.685a1.2 1.2 0 01-1.156 0L2 8.76z" fill="{themeColor.button}" opacity="0.4"/></svg>
 			</div>
 			<div>
-				<h3 class="text-lg font-semibold" style="color: {themeColor.text};">Subscribe</h3>
+				<h3 id="{uid}-title" class="text-lg font-semibold" style="color: {themeColor.text};">Subscribe</h3>
 				<p class="text-xs" style="color: {themeColor.lightText};">Get updates from {collectionName}</p>
 			</div>
 		</div>
 
 		<form class="flex flex-col gap-4" on:submit|preventDefault={handleGuestSubscribe}>
 			<div>
-				<label class="text-xs font-medium" style="color: {themeColor.lightText};">First Name *</label>
-				<input bind:value={firstName} type="text" placeholder="Your first name"
+				<label for="{uid}-first-name" class="text-xs font-medium" style="color: {themeColor.lightText};">First Name *</label>
+				<input id="{uid}-first-name" bind:value={firstName} type="text" placeholder="Your first name" autocomplete="given-name"
 					class="mt-1 w-full rounded-lg border px-3 py-2.5 text-sm focus:outline-none focus:ring-2"
 					style="background-color: {themeColor.bg}; border-color: {errors.firstName ? '#ef4444' : themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 				{#if errors.firstName}<p class="mt-1 text-xs text-red-500">{errors.firstName}</p>{/if}
 			</div>
 			<div>
-				<label class="text-xs font-medium" style="color: {themeColor.lightText};">Last Name</label>
-				<input bind:value={lastName} type="text" placeholder="Your last name"
+				<label for="{uid}-last-name" class="text-xs font-medium" style="color: {themeColor.lightText};">Last Name</label>
+				<input id="{uid}-last-name" bind:value={lastName} type="text" placeholder="Your last name" autocomplete="family-name"
 					class="mt-1 w-full rounded-lg border px-3 py-2.5 text-sm focus:outline-none focus:ring-2"
 					style="background-color: {themeColor.bg}; border-color: {themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 			</div>
 			<div>
-				<label class="text-xs font-medium" style="color: {themeColor.lightText};">Email *</label>
-				<input bind:value={email} type="email" placeholder="you@example.com"
+				<label for="{uid}-email" class="text-xs font-medium" style="color: {themeColor.lightText};">Email *</label>
+				<input id="{uid}-email" bind:value={email} type="email" placeholder="you@example.com" autocomplete="email"
 					class="mt-1 w-full rounded-lg border px-3 py-2.5 text-sm focus:outline-none focus:ring-2"
 					style="background-color: {themeColor.bg}; border-color: {errors.email ? '#ef4444' : themeColor.toggle}; color: {themeColor.text}; --tw-ring-color: {themeColor.button}40;" />
 				{#if errors.email}<p class="mt-1 text-xs text-red-500">{errors.email}</p>{/if}

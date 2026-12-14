@@ -1,6 +1,8 @@
 <script lang="ts">
 	import Icon from '@iconify/svelte';
 	import CustomSelect, { type SelectBadgeTone, type SelectOption } from '$lib/components/CustomSelect.svelte';
+	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { REST_ENDPOINTS } from './docsData';
 
 	const DEFAULT_GATEWAY = import.meta.env.VITE_API_URL || 'https://api.rondwell.com';
@@ -74,8 +76,15 @@
 			const res = await fetch(`${DEFAULT_GATEWAY}${resolvedPath}`, init);
 			latencyMs = Math.round(performance.now() - startedAt);
 			statusCode = res.status;
-			const json = await res.json().catch(() => null);
-			responseText = json ? JSON.stringify(json, null, 2) : await res.text();
+			// Read the body once. `res.json()` followed by `res.text()` threw
+			// "body already used" for every non-JSON response.
+			const raw = await res.text();
+			try {
+				responseText = JSON.stringify(JSON.parse(raw), null, 2);
+			} catch {
+				// Not JSON (HTML error page, plain text, empty body): show it verbatim.
+				responseText = raw || '(empty response body)';
+			}
 		} catch (e: any) {
 			latencyMs = Math.round(performance.now() - startedAt);
 			responseText = e?.message || 'Network request failed';
@@ -84,11 +93,17 @@
 		}
 	}
 
-	function copyResponse() {
+	async function copyResponse() {
 		if (!responseText) return;
-		navigator.clipboard?.writeText(responseText);
-		copiedResponse = true;
-		setTimeout(() => (copiedResponse = false), 1800);
+		try {
+			await navigator.clipboard.writeText(responseText);
+			copiedResponse = true;
+			setTimeout(() => (copiedResponse = false), 1800);
+		} catch (e) {
+			// Only claim "copied" when the clipboard write actually succeeded.
+			reportNonFatal('api-docs-console:copy-response', e);
+			toast.error("Couldn't copy the response. Select it and copy it manually.");
+		}
 	}
 </script>
 

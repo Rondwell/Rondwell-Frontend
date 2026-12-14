@@ -5,10 +5,19 @@
 	import { toast } from '$lib/stores/toast.store';
 	import { deleteCollection, enableCollectionCommunity, getMyCollections, updateCollection } from '$lib/services/event.services';
 	import { setContextCommunityEnabled } from '$lib/services/community.services';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	$: collectionId = $page.params.id ?? '';
 
 	let loading = true;
+	/**
+	 * Set when the saved settings could not be read. The toggles below would
+	 * otherwise show defaults, and "Save changes" would write those defaults
+	 * over the real settings, so the form is replaced and saving is disabled.
+	 */
+	let loadError = '';
 	let saving = false;
 	let deleting = false;
 	let showDeleteModal = false;
@@ -28,26 +37,40 @@
 	onMount(load);
 
 	async function load() {
+		if (!collectionId) {
+			loadError = 'Missing collection ID in URL.';
+			loading = false;
+			return;
+		}
 		loading = true;
 		try {
+			// `getMyCollections` returns [] instead of throwing when the request
+			// fails, so a missing row is treated as a failed load too.
 			const cols = await getMyCollections();
 			const col = (cols ?? []).find((c: any) => (c._id ?? c.id) === collectionId);
-			if (col) {
-				collectionName = col.name ?? 'Collection';
-				visibility = (col.eventDefaults?.visibility ?? 'PUBLIC').toUpperCase() === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
-				publicAttendeeListEnabled = !!col.publicAttendeeListEnabled;
-				feedbackCollectionEnabled = !!col.feedbackCollectionEnabled;
-				communityEnabled = !!col.communityEnabled;
-			}
-		} catch {
-			/* keep defaults */
+			if (!col) throw new Error('Collection not found in your collections');
+			collectionName = col.name ?? 'Collection';
+			visibility = (col.eventDefaults?.visibility ?? 'PUBLIC').toUpperCase() === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC';
+			publicAttendeeListEnabled = !!col.publicAttendeeListEnabled;
+			feedbackCollectionEnabled = !!col.feedbackCollectionEnabled;
+			communityEnabled = !!col.communityEnabled;
+			// Cleared only once real values are in place, so a retry never shows
+			// the defaults mid-request.
+			loadError = '';
+		} catch (e) {
+			reportNonFatal('collection-settings:options-load', e, { collectionId });
+			loadError = "Couldn't load this collection's settings.";
 		} finally {
 			loading = false;
 		}
 	}
 
+	function closeVisibilityMenu(e: KeyboardEvent) {
+		if (e.key === 'Escape' && visOpen) visOpen = false;
+	}
+
 	async function save() {
-		if (!collectionId) return;
+		if (!collectionId || loadError) return;
 		saving = true;
 		try {
 			const payload: Record<string, any> = {
@@ -80,7 +103,11 @@
 		togglingCommunity = true;
 		try {
 			if (next) {
-				await enableCollectionCommunity(collectionId).catch(() => null);
+				// Provisioning is best-effort; the toggle call below decides
+				// whether the switch sticks (it reverts on failure).
+				await enableCollectionCommunity(collectionId).catch((e) =>
+					reportNonFatal('collection-settings:enable-community', e, { collectionId })
+				);
 			}
 			await setContextCommunityEnabled('COLLECTION', collectionId, next);
 			toast.success(next ? 'Collection community enabled.' : 'Collection community disabled.');
@@ -95,6 +122,11 @@
 	function openDeleteModal() {
 		deleteError = '';
 		showDeleteModal = true;
+	}
+
+	function closeDeleteModal() {
+		if (deleting) return;
+		showDeleteModal = false;
 	}
 
 	async function confirmDelete() {
@@ -120,13 +152,15 @@
 	}
 </script>
 
+<svelte:window on:keydown={closeVisibilityMenu} />
+
 <div class="mb-6 overflow-x-hidden">
 	<div class="mb-3 flex items-center justify-between">
 		<h2 class="text-lg font-semibold">Ticket Sales</h2>
 		<button
 			type="button"
 			class="rounded-md bg-black px-4 py-2 text-sm text-white disabled:opacity-50"
-			disabled={saving || loading}
+			disabled={saving || loading || !!loadError}
 			on:click={save}
 		>
 			{saving ? 'Saving…' : 'Save changes'}
@@ -134,22 +168,34 @@
 	</div>
 	<p class="text-[#8C8F93]">Default settings for events on this collection ({collectionName}).</p>
 
+	{#if loadError}
+		<InlineRetry
+			class="mt-6"
+			message={loadError}
+			detail="Saving is turned off until the current settings load, so nothing is overwritten with defaults."
+			onRetry={load}
+		/>
+	{:else}
 	<div class="mt-6 rounded-md bg-white p-3 sm:p-4">
 		<!-- Event Visibility -->
 		<div class="flex items-start justify-between gap-4 border-b border-gray-200 pb-4 pt-2">
 			<div class="flex flex-col">
-				<span class="text-[#131517]">Event Visibility</span>
+				<span id="options-visibility-label" class="text-[#131517]">Event Visibility</span>
 				<span class="text-sm text-[#9a9c9c]">Whether events are shown on the discover page.</span>
 			</div>
 
 			<div class="relative">
 				<button
+					id="options-visibility-button"
 					type="button"
+					aria-haspopup="true"
+					aria-expanded={visOpen}
+					aria-labelledby="options-visibility-label options-visibility-button"
 					class="flex items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-sm text-[#616265]"
 					on:click={() => (visOpen = !visOpen)}
 				>
 					{visibility === 'PUBLIC' ? 'Public' : 'Private'}
-					<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9" /></svg>
+					<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
 				</button>
 				{#if visOpen}
 					<div class="absolute right-0 z-10 mt-1 w-32 rounded-md border border-gray-200 bg-white shadow-md">
@@ -171,10 +217,12 @@
 			</div>
 			<button
 				type="button"
+				role="switch"
+				aria-checked={applyVisibilityToAllEvents}
 				class="flex h-5 w-10 flex-shrink-0 items-center rounded-full p-1 transition-colors duration-200"
 				class:bg-gray-300={!applyVisibilityToAllEvents}
 				class:bg-black={applyVisibilityToAllEvents}
-				aria-label="Toggle override all events"
+				aria-label="Override all events' visibility"
 				on:click={() => (applyVisibilityToAllEvents = !applyVisibilityToAllEvents)}
 			>
 				<div class="h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-200" class:translate-x-4={applyVisibilityToAllEvents}></div>
@@ -189,10 +237,12 @@
 			</div>
 			<button
 				type="button"
+				role="switch"
+				aria-checked={publicAttendeeListEnabled}
 				class="flex h-5 w-10 flex-shrink-0 items-center rounded-full p-1 transition-colors duration-200"
 				class:bg-gray-300={!publicAttendeeListEnabled}
 				class:bg-black={publicAttendeeListEnabled}
-				aria-label="Toggle public attendee list"
+				aria-label="Public attendee list"
 				on:click={() => (publicAttendeeListEnabled = !publicAttendeeListEnabled)}
 			>
 				<div class="h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-200" class:translate-x-4={publicAttendeeListEnabled}></div>
@@ -207,10 +257,12 @@
 			</div>
 			<button
 				type="button"
+				role="switch"
+				aria-checked={feedbackCollectionEnabled}
 				class="flex h-5 w-10 flex-shrink-0 items-center rounded-full p-1 transition-colors duration-200"
 				class:bg-gray-300={!feedbackCollectionEnabled}
 				class:bg-black={feedbackCollectionEnabled}
-				aria-label="Toggle collect feedback"
+				aria-label="Collect feedback"
 				on:click={() => (feedbackCollectionEnabled = !feedbackCollectionEnabled)}
 			>
 				<div class="h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-200" class:translate-x-4={feedbackCollectionEnabled}></div>
@@ -240,18 +292,20 @@
 			</div>
 			<button
 				type="button"
+				role="switch"
+				aria-checked={communityEnabled}
 				disabled={togglingCommunity || loading}
 				class="flex h-5 w-10 flex-shrink-0 items-center rounded-full p-1 transition-colors duration-200 disabled:opacity-50"
 				class:bg-gray-300={!communityEnabled}
 				class:bg-black={communityEnabled}
-				aria-label="Toggle collection community"
-				aria-pressed={communityEnabled}
+				aria-label="Collection community forum"
 				on:click={toggleCollectionCommunityQuick}
 			>
 				<div class="h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-200" class:translate-x-4={communityEnabled}></div>
 			</button>
 		</div>
 	</div>
+	{/if}
 
 	<p class="border-b pb-8 pt-4 text-xs text-[#7F8082]">
 		Changing the default visibility only affects new events unless you enable "Override all events'
@@ -278,41 +332,44 @@
 </div>
 
 {#if showDeleteModal}
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<div
+		use:modal={{ onClose: closeDeleteModal, closeOnEscape: !deleting, disabled: deleting }}
 		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3"
-		role="dialog"
+		role="alertdialog"
 		aria-modal="true"
-		tabindex="-1"
-		on:click={() => !deleting && (showDeleteModal = false)}
-		on:keydown={(e) => e.key === 'Escape' && !deleting && (showDeleteModal = false)}
+		aria-labelledby="delete-collection-title"
+		aria-describedby="delete-collection-message"
 	>
-		<div
-			class="w-full max-w-md rounded-xl bg-white p-6 shadow-xl"
-			role="document"
-			on:click|stopPropagation
-			on:keydown|stopPropagation
-		>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={deleting}
+			on:click={closeDeleteModal}
+		></button>
+		<div class="relative z-10 w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
 			<div class="mb-3 flex items-center gap-3">
 				<div class="flex h-11 w-11 items-center justify-center rounded-full bg-red-100">
-					<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ED2B32" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+					<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ED2B32" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
 				</div>
-				<h3 class="text-lg font-semibold">Delete “{collectionName}”?</h3>
+				<h3 id="delete-collection-title" class="text-lg font-semibold">Delete “{collectionName}”?</h3>
 			</div>
 
-			<p class="mb-4 text-sm text-[#737577]">
+			<p id="delete-collection-message" class="mb-4 text-sm text-[#737577]">
 				This permanently deletes the collection along with its tags, admins and subscriber list.
 				This cannot be undone. All events must be moved to another collection first.
 			</p>
 
 			{#if deleteError}
-				<p class="mb-4 rounded-md bg-red-50 p-3 text-sm text-red-600">{deleteError}</p>
+				<p class="mb-4 rounded-md bg-red-50 p-3 text-sm text-red-600" role="alert">{deleteError}</p>
 			{/if}
 
 			<div class="flex justify-end gap-3">
 				<button
 					type="button"
-					on:click={() => (showDeleteModal = false)}
+					on:click={closeDeleteModal}
 					disabled={deleting}
 					class="rounded-lg border border-gray-200 px-4 py-2 text-sm text-gray-600 hover:bg-gray-50 disabled:opacity-50"
 				>

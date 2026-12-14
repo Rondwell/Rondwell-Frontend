@@ -1,36 +1,56 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
-	import { clickOutside } from '$lib/utils/constant';
+	import { modal } from '$lib/actions/modal';
 	import { createEventDispatcher } from 'svelte';
 
 	export let open: boolean = false;
 	const dispatch = createEventDispatcher();
 
 	$: collectionId = $page.params.id ?? '';
+
+	function close() {
+		dispatch('close');
+	}
 </script>
 
 {#if open}
 	<!-- Container -->
 	<div
+		use:modal={{ onClose: close }}
 		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3 pt-[40px] backdrop-blur-sm lg:inset-y-0 lg:p-0 lg:pr-10"
-		on:click={() => dispatch('close')}
+		role="dialog"
+		aria-modal="true"
+		aria-label="Add an event to this collection"
 	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			on:click={close}
+		></button>
 		<!-- Panel -->
 		<div
-			class="flex max-h-[90vh] w-full max-w-lg flex-col rounded-md bg-[#F8F9F9] shadow-lg lg:w-lg lg:max-w-none lg:shadow-none"
-			use:clickOutside={() => dispatch('close')}
-			on:click|stopPropagation
+			class="relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col rounded-md bg-[#F8F9F9] shadow-lg lg:w-lg lg:max-w-none lg:shadow-none"
 		>
-			<!-- Header -->
+			<!-- Header. The previous / next arrows that sat on the right had no
+			     handlers (there is nothing to step through here) and were removed. -->
 			<div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-				<button aria-label="Close" on:click={() => dispatch('close')}>
+				<button
+					type="button"
+					aria-label="Close"
+					class="-ml-3 flex min-h-[44px] min-w-[44px] items-center justify-center"
+					on:click={close}
+				>
 					<svg
 						width="16"
 						height="15"
 						viewBox="0 0 16 15"
 						fill="none"
 						xmlns="http://www.w3.org/2000/svg"
+						aria-hidden="true"
 					>
 						<rect
 							y="12.8203"
@@ -67,39 +87,6 @@
 						/>
 					</svg>
 				</button>
-
-				<div class="flex gap-2">
-					<button
-						aria-label="revert"
-						class="bg-[#F5F5F5] p-1 text-[#68696B] transition-transform duration-300"
-					>
-						<svg
-							xmlns="http://www.w3.org/2000/svg"
-							class="h-4 w-4 rotate-90"
-							fill="none"
-							viewBox="0 0 24 24"
-							stroke="currentColor"
-							stroke-width="2"
-						>
-							<path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-						</svg>
-					</button>
-					<button
-						aria-label="forward"
-						class="bg-[#F5F5F5] p-1 text-[#68696B] transition-transform duration-300"
-					>
-						<svg
-							xmlns="http://www.w3.org/2000/svg"
-							class="h-4 w-4 -rotate-90"
-							fill="none"
-							viewBox="0 0 24 24"
-							stroke="currentColor"
-							stroke-width="2"
-						>
-							<path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-						</svg>
-					</button>
-				</div>
 			</div>
 
 			<!-- Event Creation buttons -->
@@ -107,6 +94,7 @@
 				<div class="mb-4 flex w-full flex-wrap gap-4 p-6">
 					<div class="relative w-full lg:mb-5">
 						<button
+							type="button"
 							on:click={() => {
 								dispatch('close');
 								goto(`/create-event?collectionId=${collectionId}`);
@@ -148,6 +136,7 @@
 					</div>
 					<div class="w-full">
 						<button
+							type="button"
 							on:click={() => dispatch('createdEvent')}
 							class="add-event-button flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm"
 						>
@@ -217,6 +206,7 @@
 					</div>
 
 					<button
+						type="button"
 						on:click={() => dispatch('externalEvent')}
 						class="add-external-button flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm"
 					>

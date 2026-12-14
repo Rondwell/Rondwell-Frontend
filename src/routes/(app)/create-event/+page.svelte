@@ -18,11 +18,22 @@
 		type ThemeFont
 	} from '$lib/utils/themeFonts';
 	import ThemeBackdrop from '$lib/components/ThemeBackdrop.svelte';
+	// P0-5 — the two halves of "don't lose the organizer's work": the guard
+	// intercepts the navigation, the autosaver keeps the work recoverable even
+	// when the navigation cannot be intercepted (tab close, crash, OS kill).
+	import UnsavedChangesGuard from '$lib/components/UnsavedChangesGuard.svelte';
+	import {
+		createDraftAutosaver,
+		describeDraftAge,
+		loadDraft,
+		type DraftOptions
+	} from '$lib/utils/formDraft';
 	import { clickOutside } from '$lib/utils/constant';
 	import { detectMeetingPlatform } from '$lib/utils/meetingPlatform';
 	import { majorToKobo } from '$lib/utils/money';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
-	import { onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import Sidebar from '../components/Sidebar.svelte';
 	import AILoadingOverlay from './components/AILoadingOverlay.svelte';
 	import AIModal from './components/AIModal.svelte';
@@ -358,6 +369,8 @@
 	async function openAIAssistant(which: 'desktop' | 'mobile') {
 		if (!$isAuthenticated) {
 			toast.info('Sign in or create a free account to generate events with AI.');
+			// Same reason as `handleCreateEvent` — sign-in can navigate away.
+			draftAutosaver.flush();
 			showAuthModal = true;
 			return;
 		}
@@ -423,7 +436,341 @@
 	// Load the chosen pairing so the live preview renders in the real faces.
 	$: ensureThemeFontLoaded(selectedFont);
 
+	// ──────────────────────────────────────────────────────────────────────
+	// P0-5 — unsaved work on this screen used to vanish without a word.
+	//
+	// This is the longest form in the product and it had neither draft storage
+	// nor a navigation guard. One stray tap on the fixed mobile nav bar, one
+	// back gesture, one accidental reload, and the title, schedule, location,
+	// description, tickets and theme the organizer had just spent minutes on
+	// were gone — with no warning before and no way back after.
+	//
+	// Three pieces, all of them local to the browser:
+	//
+	//   1. `draftSnapshot` — the serialisable form state. It is built as an
+	//      object LITERAL inside a `$:` statement on purpose. Svelte 4
+	//      reactivity tracks what a statement REFERENCES, not what a function
+	//      it calls reads, so a `buildSnapshot()` call here would be recorded
+	//      as depending on nothing and the autosave would quietly stop firing
+	//      after the first render. Every field must be named here.
+	//
+	//   2. `draftBaseline` — the form as it looked before the organizer
+	//      touched it. `isDirty` is the comparison against it, which is what
+	//      lets programmatic hydration (default collection, browser timezone,
+	//      reverse-geocoded city) and a restored draft be folded in via
+	//      `acceptHydration`/`rebaseDraft` instead of being mistaken for
+	//      typing and nagging someone who never edited anything.
+	//
+	//   3. `draftAutosaver` + `<UnsavedChangesGuard>` — the persistence and
+	//      the "leave without saving?" interception.
+	//
+	// Nothing here touches the backend. The draft is localStorage only, and
+	// the event still does not exist until Create Event succeeds.
+	// ──────────────────────────────────────────────────────────────────────
+
+	/** A day of a multi-day event, with `Date` flattened for JSON. */
+	type DraftDay = {
+		dayNumber: number;
+		label: string;
+		/** ISO string — a `Date` does not survive `JSON.parse`. */
+		date: string;
+		startTime: string;
+		endTime: string;
+	};
+
+	/**
+	 * Exactly what is written to disk.
+	 *
+	 * Deliberately absent: `selectedImageFile` (a `File`), `eventImageUrl`
+	 * when it is a `blob:`/remote URL, `pendingStockDownloadLocation`, every
+	 * modal-open flag, `submitting`/`submitError`, `aiLoading`/`aiError`,
+	 * `activeDay*` picker indices and `visibility_icon` (derived from
+	 * `visibility`). See the field notes on `draftSnapshot` below.
+	 */
+	type EventDraft = {
+		eventName: string;
+		description: string;
+		visibility: EventVisibility;
+		eventType: 'Virtual' | 'Physical' | 'Hybrid';
+		eventCategories: string[];
+		location: string;
+		physicalAddress: string;
+		timezone: string;
+		locationName: string;
+		startDate: string;
+		endDate: string;
+		startTime: string;
+		endTime: string;
+		isMultiDay: boolean;
+		eventDays: DraftDay[];
+		registrationType: 'FREE' | 'PAID';
+		maxAttendees: number | null;
+		waitlistEnabled: boolean;
+		expectedGuestCount: number | null;
+		roughBudget: number | null;
+		showAttendeeCount: boolean;
+		publicGuestListEnabled: boolean;
+		postEventFeedbackEnabled: boolean;
+		donationsEnabled: boolean;
+		ageRestrictionEnabled: boolean;
+		ageRestrictionMinimumAge: number;
+		giftRegistryEnabled: boolean;
+		memoriesEnabled: boolean;
+		promoterEnabled: boolean;
+		budgetEnabled: boolean;
+		communityEnabled: boolean;
+		selectedCollectionId: string;
+		selectedCollectionName: string;
+		/** Theme is stored by NAME and re-resolved through `findTheme`. */
+		themeColorName: string;
+		/** Font is stored by ID and re-resolved through `resolveThemeFont`. */
+		themeFontId: string;
+		/** A same-origin preset path only (`/events.png`). Never a blob/remote URL. */
+		coverPreset: string;
+		/** The organizer had picked an upload/stock cover we cannot persist. */
+		hadCustomCover: boolean;
+	};
+
+	const DRAFT_ID = 'create-event';
+	const DRAFT_OPTIONS = {
+		version: 1,
+		// `local`, not `session`: the whole point is surviving a tab close.
+		storage: 'local',
+		/**
+		 * Belt and braces. `formDraft` already drops `File`/`Blob`/functions
+		 * and oversized data URIs, and none of these names appear in
+		 * `draftSnapshot` — they are listed so that adding one of them to the
+		 * snapshot later cannot silently put bytes or credentials on disk.
+		 */
+		stripKeys: [
+			'selectedImageFile',
+			'eventImageUrl',
+			'pendingStockDownloadLocation',
+			'accessToken',
+			'refreshToken'
+		]
+	} satisfies DraftOptions;
+
+	const draftAutosaver = createDraftAutosaver<EventDraft>(DRAFT_ID, {
+		...DRAFT_OPTIONS,
+		debounceMs: 700
+	});
+
+	/** `Date` → ISO, tolerating the Invalid Date that `new Date('x')` returns. */
+	function draftISO(value: Date): string {
+		const t = value instanceof Date ? value.getTime() : NaN;
+		return isNaN(t) ? '' : new Date(t).toISOString();
+	}
+
+	/** ISO → `Date`, falling back rather than poisoning the form with NaN. */
+	function draftDate(value: unknown, fallback: Date): Date {
+		const d = new Date(String(value ?? ''));
+		return isNaN(d.getTime()) ? fallback : d;
+	}
+
+	/**
+	 * Only a same-origin preset path is restorable.
+	 *
+	 * `blob:` URLs are dead after a reload and remote stock URLs have no bytes
+	 * behind them once `selectedImageFile` is gone — restoring either would
+	 * show a cover that silently fails to save, which is the same trap the
+	 * stock-photo handler above already refuses to set. The leading `[^/]` is
+	 * what keeps a tampered `//evil.example` out of `<img src>`.
+	 */
+	function safeCoverPath(value: unknown): string {
+		const s = typeof value === 'string' ? value : '';
+		return /^\/[^/]/.test(s) ? s : '';
+	}
+
+	/** Pristine form state. `null` until the first paint, so SSR never nags. */
+	let draftBaseline: EventDraft | null = null;
+	/** A draft found in storage on mount — offered, never auto-applied. */
+	let draftOffer: { data: Partial<EventDraft>; savedAt: number } | null = null;
+	/** Stops late async hydration from undoing a draft the organizer restored. */
+	let draftRestored = false;
+	/** True once the event exists server-side: the guard must stand down. */
+	let eventCreated = false;
+
+	$: draftSnapshot = {
+		eventName,
+		description,
+		visibility,
+		eventType,
+		eventCategories: [...eventCategories],
+		location,
+		physicalAddress,
+		timezone,
+		locationName,
+		startDate: draftISO(startDate),
+		endDate: draftISO(endDate),
+		startTime,
+		endTime,
+		isMultiDay,
+		eventDays: eventDays.map((d) => ({
+			dayNumber: d.dayNumber,
+			label: d.label,
+			date: draftISO(d.date),
+			startTime: d.startTime,
+			endTime: d.endTime
+		})),
+		registrationType,
+		maxAttendees,
+		waitlistEnabled,
+		expectedGuestCount,
+		roughBudget,
+		showAttendeeCount,
+		publicGuestListEnabled,
+		postEventFeedbackEnabled,
+		donationsEnabled,
+		ageRestrictionEnabled,
+		ageRestrictionMinimumAge,
+		giftRegistryEnabled,
+		memoriesEnabled,
+		promoterEnabled,
+		budgetEnabled,
+		communityEnabled,
+		selectedCollectionId,
+		selectedCollectionName,
+		themeColorName: selectedColor.name,
+		themeFontId: selectedFont.id,
+		// An upload/stock pick has no restorable path; record only that one
+		// was made, so the restore banner can say the cover needs re-picking
+		// instead of quietly dropping it.
+		coverPreset: selectedImageFile ? '' : safeCoverPath(eventImageUrl),
+		hadCustomCover: selectedImageFile !== null
+	} satisfies EventDraft;
+
+	$: isDirty =
+		!eventCreated &&
+		draftBaseline !== null &&
+		JSON.stringify(draftSnapshot) !== JSON.stringify(draftBaseline);
+
+	// Reads state, writes storage. No reactive assignment here, so it cannot
+	// feed itself; `schedule` debounces so typing does not hammer the disk.
+	$: if (browser && isDirty) draftAutosaver.schedule(draftSnapshot);
+
+	/** Treat the values currently on screen as pristine. */
+	async function rebaseDraft() {
+		await tick();
+		draftBaseline = { ...draftSnapshot };
+	}
+
+	/**
+	 * Fold a write the ORGANIZER did not make into the baseline.
+	 *
+	 * The default collection, the browser's timezone and the reverse-geocoded
+	 * city all land in form state without anyone touching the form. Counting
+	 * them as edits would put a "leave without saving?" modal in front of
+	 * someone who opened the page and immediately tapped away.
+	 */
+	function acceptHydration(patch: Partial<EventDraft>) {
+		if (draftBaseline) draftBaseline = { ...draftBaseline, ...patch };
+	}
+
+	/**
+	 * Put a stored draft back into form state.
+	 *
+	 * Every field is re-validated on the way in: this data came from
+	 * localStorage, which the page does not control and cannot trust.
+	 */
+	function applyDraft(d: Partial<EventDraft>) {
+		if (typeof d.eventName === 'string') eventName = d.eventName;
+		if (typeof d.description === 'string') description = d.description;
+		// C-13 — coerce through the shared helper and derive the icon, exactly
+		// as the AI prefill does. A legacy lowercase draft normalises here.
+		visibility = toEventVisibility(d.visibility);
+		visibility_icon = visibilityIcon(visibility);
+		eventType = d.eventType === 'Physical' || d.eventType === 'Hybrid' ? d.eventType : 'Virtual';
+		eventCategories = Array.isArray(d.eventCategories)
+			? d.eventCategories.filter((c) => typeof c === 'string')
+			: [];
+		location = typeof d.location === 'string' ? d.location : '';
+		physicalAddress = typeof d.physicalAddress === 'string' ? d.physicalAddress : '';
+		if (d.timezone) timezone = d.timezone;
+		if (d.locationName) locationName = d.locationName;
+		startDate = draftDate(d.startDate, startDate);
+		endDate = draftDate(d.endDate, endDate);
+		if (d.startTime) startTime = d.startTime;
+		if (d.endTime) endTime = d.endTime;
+		isMultiDay = d.isMultiDay === true;
+		eventDays = Array.isArray(d.eventDays)
+			? d.eventDays.map((day, i) => ({
+				dayNumber: typeof day?.dayNumber === 'number' ? day.dayNumber : i + 1,
+				label: typeof day?.label === 'string' ? day.label : `Day ${i + 1}`,
+				date: draftDate(day?.date, new Date(startDate.getTime() + i * 86400000)),
+				startTime: typeof day?.startTime === 'string' ? day.startTime : '9:00 AM',
+				endTime: typeof day?.endTime === 'string' ? day.endTime : '5:00 PM'
+			}))
+			: [];
+		registrationType = d.registrationType === 'PAID' ? 'PAID' : 'FREE';
+		maxAttendees = typeof d.maxAttendees === 'number' ? d.maxAttendees : null;
+		waitlistEnabled = d.waitlistEnabled === true;
+		expectedGuestCount = typeof d.expectedGuestCount === 'number' ? d.expectedGuestCount : null;
+		roughBudget = typeof d.roughBudget === 'number' ? d.roughBudget : null;
+		showAttendeeCount = d.showAttendeeCount !== false;
+		publicGuestListEnabled = d.publicGuestListEnabled === true;
+		postEventFeedbackEnabled = d.postEventFeedbackEnabled === true;
+		donationsEnabled = d.donationsEnabled === true;
+		ageRestrictionEnabled = d.ageRestrictionEnabled === true;
+		ageRestrictionMinimumAge =
+			typeof d.ageRestrictionMinimumAge === 'number' ? d.ageRestrictionMinimumAge : 18;
+		giftRegistryEnabled = d.giftRegistryEnabled === true;
+		memoriesEnabled = d.memoriesEnabled === true;
+		promoterEnabled = d.promoterEnabled === true;
+		budgetEnabled = d.budgetEnabled === true;
+		communityEnabled = d.communityEnabled === true;
+		if (typeof d.selectedCollectionId === 'string') selectedCollectionId = d.selectedCollectionId;
+		if (d.selectedCollectionName) selectedCollectionName = d.selectedCollectionName;
+		// A theme that no longer exists resolves to null — keep the current one
+		// rather than rendering an event with no colour tokens at all.
+		const theme = findTheme(d.themeColorName);
+		if (theme) selectedColor = theme;
+		selectedFont = resolveThemeFont(d.themeFontId);
+		const cover = safeCoverPath(d.coverPreset);
+		if (cover) {
+			eventImageUrl = cover;
+			selectedImageFile = null;
+			pendingStockDownloadLocation = null;
+		}
+	}
+
+	async function restoreDraft() {
+		const saved = draftOffer;
+		if (!saved) return;
+		applyDraft(saved.data);
+		draftOffer = null;
+		draftRestored = true;
+		// Getting your own work back is not an edit. Re-baselining here is what
+		// keeps the guard quiet until the organizer changes something NEW.
+		await rebaseDraft();
+		toast.success('Your saved draft is back.');
+	}
+
+	function discardDraft() {
+		draftOffer = null;
+		draftAutosaver.clear();
+		// Local only — nothing was sent anywhere, and the copy says so.
+		toast.info('Saved draft discarded.');
+	}
+
+	onDestroy(() => {
+		// A debounced write may still be in flight; land it before letting go.
+		// After `clear()` this is a no-op, and on the server `saveDraft` is too.
+		draftAutosaver.flush();
+		draftAutosaver.dispose();
+	});
+
 	onMount(async () => {
+		// P0-5 — everything on screen right now is the untouched form. Anything
+		// that differs from this from here on is work worth warning about.
+		draftBaseline = { ...draftSnapshot };
+
+		// Offer, never auto-apply. Silently overwriting a form the organizer
+		// may have opened deliberately fresh is its own kind of data loss, so
+		// this only raises a banner and waits.
+		const saved = loadDraft<Partial<EventDraft>>(DRAFT_ID, DRAFT_OPTIONS);
+		if (saved) draftOffer = saved;
+
 		// Pre-load collections and check for pre-selected collectionId from query params
 		try {
 			const collections = await getMyCollections();
@@ -434,13 +781,23 @@
 					selectedCollectionId = match._id ?? match.id ?? '';
 					selectedCollectionName = match.name ?? 'Personal Collection';
 				}
-			} else if (collections.length > 0) {
+			} else if (collections.length > 0 && !draftRestored) {
+				// `?collectionId=` is an explicit instruction and still wins; this
+				// branch is only a guess, so it must not overwrite a restored draft
+				// if the request happened to resolve after the organizer restored.
 				const latest = collections[collections.length - 1];
 				selectedCollectionId = latest._id ?? latest.id ?? '';
 				selectedCollectionName = latest.name ?? 'Personal Collection';
 			}
-		} catch {
-			// keep defaults
+			acceptHydration({ selectedCollectionId, selectedCollectionName });
+		} catch (err) {
+			// Keep the "Personal Collection" default; the collection menu loads its
+			// own list. An explicit `?collectionId=` that couldn't be applied must
+			// not be dropped silently, or the event lands in the wrong collection.
+			reportNonFatal('create-event:collections-preload', err);
+			if ($page.url.searchParams.get('collectionId')) {
+				toast.warning("Couldn't load your collections. Choose one from the collection menu before publishing.");
+			}
 		}
 
 		// Default to browser's canonical IANA timezone immediately (rather than waiting for geolocation)
@@ -453,11 +810,17 @@
 			} catch {
 				timezone = 'UTC';
 			}
+			acceptHydration({ timezone, locationName });
 		}
 
 		// Get user’s location
 		if (navigator.geolocation) {
 			navigator.geolocation.getCurrentPosition(async (position) => {
+				// P0-5 — a restored draft carries the organizer's own zone and city.
+				// This callback can land many seconds later (the permission prompt
+				// is modal); it must not quietly undo what they just got back.
+				if (draftRestored) return;
+
 				const { latitude, longitude } = position.coords;
 
 				// Only fall back to fixed offset if browser did not report an IANA timezone
@@ -469,24 +832,31 @@
 				}
 
 				// Get city name using reverse geocoding (OpenStreetMap API)
+				let city = 'Unknown';
 				try {
 					const res = await fetch(
 						`https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json`
 					);
 					const data = await res.json();
-					locationName =
+					city =
 						data.address.city ||
 						data.address.town ||
 						data.address.village ||
 						data.address.state ||
 						'Unknown';
 				} catch (e) {
-					locationName = 'Unknown';
+					city = 'Unknown';
 				}
+				// Re-checked AFTER the round trip: the organizer may have restored
+				// a draft while the reverse lookup was in flight.
+				if (draftRestored) return;
+				locationName = city;
+				acceptHydration({ timezone, locationName });
 			});
 		} else {
 			locationName = 'Unavailable';
 			timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+			acceptHydration({ timezone, locationName });
 		}
 	});
 
@@ -690,6 +1060,15 @@
 
 			const result = await createEvent(payload);
 			const eventId = result.eventId;
+
+			// P0-5 — the work is on the server now, so the local copy is the
+			// stale one. Dropping it and standing the guard down HERE, before
+			// the photo upload and the redirect, is what stops a successful
+			// creation from ending in "Leave without saving?" — and stops the
+			// next visit from offering to restore an event that already exists.
+			eventCreated = true;
+			draftAutosaver.clear();
+
 			void trackUserAction('event_created', { delayMs: 2500 });
 
 			if (communityEnabled) {
@@ -778,6 +1157,10 @@
 		if ($isAuthenticated) {
 			await doCreateEvent();
 		} else {
+			// Signing in can bounce through /auth/2fa, which unmounts this page
+			// before the debounce timer fires. Put the draft on disk first so
+			// the form is waiting for them when they come back.
+			draftAutosaver.flush();
 			showAuthModal = true;
 		}
 	}
@@ -1049,6 +1432,63 @@
 
 		<!-- Right Panel: Create Event Form -->
 		<div class="w-full space-y-5 p-6 lg:max-w-2xl lg:p-0">
+			<!--
+				P0-5 — the restore offer is a BANNER, not a dialog.
+				A modal on load would be the second thing in a row that takes the
+				page away from the organizer, and it would block the one case we
+				must support: opening this screen to start something genuinely
+				new. This sits in the flow and can simply be ignored.
+			-->
+			{#if draftOffer}
+				<div
+					class="flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between"
+					style="background-color: {selectedColor.cover}; border: 1px solid {selectedColor.toggle};"
+					role="status"
+					aria-live="polite"
+				>
+					<div class="flex items-start gap-3">
+						<Icon
+							icon="mdi:history"
+							width="22"
+							class="mt-0.5 flex-shrink-0"
+							style="color: {selectedColor.lightText};"
+							aria-hidden="true"
+						/>
+						<div class="min-w-0">
+							<p class="text-sm font-semibold">
+								We saved your progress from {describeDraftAge(draftOffer.savedAt)}
+							</p>
+							<p class="mt-0.5 text-xs leading-relaxed" style="color: {selectedColor.lightText};">
+								{#if draftOffer.data.hadCustomCover}
+									Restore it to pick up where you left off. Cover photos aren't part of a
+									draft, so you'll need to choose yours again.
+								{:else}
+									Restore it to pick up where you left off, or discard it and start fresh.
+								{/if}
+							</p>
+						</div>
+					</div>
+					<div class="flex flex-shrink-0 items-center gap-2">
+						<button
+							type="button"
+							class="min-h-[44px] flex-1 rounded-xl px-4 text-sm font-medium transition-opacity hover:opacity-80 sm:flex-none"
+							style="background-color: {selectedColor.smallCover}; color: {selectedColor.text};"
+							on:click={discardDraft}
+						>
+							Discard
+						</button>
+						<button
+							type="button"
+							class="min-h-[44px] flex-1 rounded-xl px-4 text-sm font-semibold transition-opacity hover:opacity-90 sm:flex-none"
+							style="background-color: {selectedColor.button}; color: {selectedColor.buttonText};"
+							on:click={restoreDraft}
+						>
+							Restore draft
+						</button>
+					</div>
+				</div>
+			{/if}
+
 			<!-- Collection & Visibility -->
 			<div class="flex items-center justify-between text-sm">
 				<div
@@ -1955,3 +2395,27 @@
 
 <!-- Auth modal for unauthenticated users -->
 <AuthModal bind:open={showAuthModal} on:authenticated={onAuthenticated} />
+
+<!--
+	P0-5 — the navigation guard half of draft protection.
+
+	`isDirty` already stands down once the event exists (`eventCreated`), so the
+	post-create redirect to /welcome is never intercepted. It is also disabled
+	while the sign-in modal is open: that modal can `goto('/auth/2fa')` on the
+	organizer's behalf, and the draft has been flushed to disk just before it
+	opens, so nothing is at risk on that hop.
+
+	Leaving keeps the draft (it is flushed, not cleared), so the copy promises a
+	restore rather than threatening a loss — the restore banner at the top of
+	this form is where the organizer can discard it.
+-->
+<UnsavedChangesGuard
+	dirty={isDirty}
+	enabled={!showAuthModal}
+	themeColor={selectedColor}
+	title="Leave Create Event?"
+	message="Your progress is saved as a draft on this device. Open Create Event again to restore it, or stay and finish now."
+	stayLabel="Keep editing"
+	leaveLabel="Leave for now"
+	onDiscard={() => draftAutosaver.flush()}
+/>

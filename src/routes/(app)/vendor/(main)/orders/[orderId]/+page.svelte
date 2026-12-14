@@ -30,10 +30,18 @@
 	onMount(load);
 
 	async function load() {
+		// P2-15 — `params.orderId` is typed optional; never request `/undefined`.
+		const id = orderId;
+		if (!id) {
+			order = null;
+			error = 'This link is missing an order ID. Go back to your orders and open the order again.';
+			loading = false;
+			return;
+		}
 		loading = true;
 		error = '';
 		try {
-			order = await getMyVendorOrder(orderId);
+			order = await getMyVendorOrder(id);
 		} catch (e: any) {
 			error = financialErrorMessage(e);
 		} finally {

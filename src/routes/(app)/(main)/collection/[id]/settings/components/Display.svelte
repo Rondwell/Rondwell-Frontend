@@ -7,6 +7,8 @@
 		uploadCollectionProfilePicture
 	} from '$lib/services/event.services';
 	import { toast } from '$lib/stores/toast.store';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { colors, DEFAULT_THEME_NAME, resolveTheme, themeSwatch } from '$lib/utils/colors';
 	import Icon from '@iconify/svelte';
 	import PlaceholderExtension from '@tiptap/extension-placeholder';
@@ -80,9 +82,18 @@
 		}
 	}
 
-	// Load existing collection data
-	onMount(async () => {
-		if (!collectionId) { pageLoading = false; return; }
+	/**
+	 * Set when the collection could not be read. The form would otherwise
+	 * render empty, and "Save" would write that empty name and description
+	 * over the real ones, so it is replaced by a retry state instead.
+	 */
+	let loadError = '';
+
+	async function loadCollection(): Promise<boolean> {
+		if (!collectionId) {
+			loadError = 'Missing collection ID in URL.';
+			return false;
+		}
 		try {
 			const c = await getCollectionById(collectionId);
 			eventData.name = c.name ?? '';
@@ -103,11 +114,26 @@
 					website: c.socialLinks.website ?? ''
 				};
 			}
+			loadError = '';
+			return true;
 		} catch (e) {
-			console.error('Failed to load collection:', e);
-		} finally {
-			pageLoading = false;
+			reportNonFatal('collection-settings:display-load', e, { collectionId });
+			loadError = "Couldn't load this collection's details.";
+			return false;
 		}
+	}
+
+	async function retryLoad() {
+		if (await loadCollection()) {
+			// The editor was created empty while the load was failing.
+			$descEditor?.commands.setContent(eventData.description || '');
+		}
+	}
+
+	// Load existing collection data
+	onMount(async () => {
+		await loadCollection();
+		pageLoading = false;
 
 		descEditor = createEditor({
 			extensions: [
@@ -226,7 +252,7 @@
 	}
 
 	async function saveChanges() {
-		if (!collectionId) return;
+		if (!collectionId || loadError) return;
 		saving = true;
 		saveMessage = '';
 		try {
@@ -280,6 +306,12 @@
 				{#each [1,2,3] as _}<div class="h-10 w-full max-w-md rounded bg-gray-200"></div>{/each}
 			</div>
 		</div>
+	{:else if loadError}
+		<InlineRetry
+			message={loadError}
+			detail="The form stays hidden until the current details load, so Save can't overwrite them with blanks."
+			onRetry={retryLoad}
+		/>
 	{:else}
 	<!-- HEADER CARD -->
 	<div class="rounded-lg">
@@ -394,7 +426,7 @@
 			<!-- Public URL -->
 			<div class="mb-4">
 				<div class="mb-2 flex items-center justify-between">
-					<label class="text-sm font-medium text-gray-700">Public URL (Slug)</label>
+					<label for="collection-display-slug" class="text-sm font-medium text-gray-700">Public URL (Slug)</label>
 					<button
 						type="button"
 						class="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-gray-500 transition-colors hover:bg-gray-100"
@@ -411,6 +443,7 @@
 				<div class="max-w-xl">
 					<p class="mb-1 text-xs text-gray-400">rondwell.com/c/</p>
 					<input
+						id="collection-display-slug"
 						type="text"
 						placeholder="my-collection"
 						value={eventData.publicUrl}

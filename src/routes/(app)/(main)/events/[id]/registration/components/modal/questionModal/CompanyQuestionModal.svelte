@@ -1,10 +1,18 @@
 <!-- src/lib/components/CompanyQuestionModal.svelte -->
+<script module lang="ts">
+	let instanceCount = 0;
+</script>
+
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import { clickOutside } from '$lib/utils/constant';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher } from 'svelte';
 
 	const dispatch = createEventDispatcher();
+
+	// Mounted twice (add flow + edit flow), so element ids carry an instance suffix.
+	const uid = `company-question-${++instanceCount}`;
 
 	type QuestionData = {
 		question: string;
@@ -65,27 +73,58 @@
 		open = false;
 		dispatch('return');
 	}
+
+	/** Escape folds an open ticket list first; use:modal ignores the handled event. */
+	function handleDialogKeydown(e: KeyboardEvent) {
+		if (e.key === 'Escape' && buttonOpen) {
+			e.preventDefault();
+			buttonOpen = false;
+		}
+	}
 </script>
 
 {#if open}
-	<div class="fixed inset-0 z-50 flex px-3 items-center justify-center bg-black/50  backdrop-blur-sm">
+	<div
+		use:modal={{ onClose: closeModal, closeOnEscape: !addingQuestion, disabled: addingQuestion }}
+		on:keydown={handleDialogKeydown}
+		class="fixed inset-0 z-50 flex px-3 items-center justify-center bg-black/50  backdrop-blur-sm"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="{uid}-title"
+		tabindex="-1"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={addingQuestion}
+			on:click={closeModal}
+		></button>
 		<div
-			class="custom-scrollbar max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white p-4 shadow-xl"
+			class="custom-scrollbar relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white p-4 shadow-xl"
 		>
 			<!-- Header -->
 			<div class="mb-2 flex items-start justify-between">
 				<button
+					type="button"
 					on:click={handleReturn}
-					class="flex h-[29px] w-[29px] items-center justify-center rounded-full bg-[#EBECED] text-[#616265]"
+					disabled={addingQuestion}
+					aria-label="Back"
+					class="relative flex h-[29px] w-[29px] items-center justify-center rounded-full bg-[#EBECED] text-[#616265] after:absolute after:-inset-2"
 				>
-					<img src="/arrow-right.svg" alt="arrow back" />
+					<img src="/arrow-right.svg" alt="" />
 				</button>
 
-				<h2 class="text-xl font-bold">{isEditing ? 'Edit Question' : 'Add Question'}</h2>
+				<h2 id="{uid}-title" class="text-xl font-bold">{isEditing ? 'Edit Question' : 'Add Question'}</h2>
 
 				<button
-					on:click={() => (open = false)}
-					class="flex h-[29px] w-[29px] items-center justify-center rounded-full bg-[#EBECED] text-[#616265]"
+					type="button"
+					on:click={closeModal}
+					disabled={addingQuestion}
+					aria-label="Close"
+					class="relative flex h-[29px] w-[29px] items-center justify-center rounded-full bg-[#EBECED] text-[#616265] after:absolute after:-inset-2"
 				>
 					<Icon icon="mdi:close" class="text-xl" />
 				</button>
@@ -97,7 +136,7 @@
 					<div
 						class="flex h-[29px] w-[29px] items-center justify-center rounded-sm bg-[#F0F0F0] text-[#616265]"
 					>
-						<img src="/buildings-2.svg" alt="arrow back" />
+						<img src="/buildings-2.svg" alt="" />
 					</div>
 					<div>
 						<h3 class="font-medium">Company</h3>
@@ -107,10 +146,11 @@
 
 				<div class="space-y-3">
 					<div>
-						<label for="question" class="mb-1 block text-sm font-medium text-[#696B6D]"
+						<label for="{uid}-question" class="mb-1 block text-sm font-medium text-[#696B6D]"
 							>Question</label
 						>
 						<input
+							id="{uid}-question"
 							type="text"
 							bind:value={questionData.question}
 							on:input={updateQuestion}
@@ -124,8 +164,11 @@
 
 				<div class="inline-flex cursor-pointer items-center">
 					<button
-						aria-label="toggle"
-						class="relative h-6 w-10 rounded-full transition-colors duration-300"
+						type="button"
+						role="switch"
+						aria-checked={questionData.isRequired}
+						aria-label="Required"
+						class="relative h-6 w-10 rounded-full transition-colors duration-300 after:absolute after:-inset-2.5"
 						class:bg-gray-300={!questionData.isRequired}
 						class:bg-gray-800={questionData.isRequired}
 						on:click={toggleRequired}
@@ -140,6 +183,9 @@
 
 				<div use:clickOutside={() => (buttonOpen = false)} class="relative w-full">
 					<button
+						type="button"
+						aria-expanded={buttonOpen}
+						aria-controls="{uid}-tickets"
 						class="mb-2 flex w-full cursor-pointer items-center justify-between rounded-lg border border-[#ECEDED] bg-[#FDFDFD] p-3 text-sm font-medium text-[#B3B5B7]"
 						on:click={() => (buttonOpen = !buttonOpen)}
 					>
@@ -152,11 +198,14 @@
 
 					{#if buttonOpen}
 						<div
+							id="{uid}-tickets"
 							class="absolute left-0 z-10 w-full rounded-lg border border-gray-200 bg-white p-2 shadow-lg"
 						>
 							<div class="flex flex-col gap-2">
 								{#each questionData.ticketOptions as option, i}
 									<button
+										type="button"
+										aria-pressed={questionData.ticketIds.includes(option)}
 										on:click={() => toggleTicket(option)}
 										class="flex w-full items-center justify-between rounded-sm p-2
 				{questionData.ticketIds.includes(option) ? 'bg-[#F0F0F0]' : ''}"
@@ -186,6 +235,7 @@
 				</div>
 
 				<button
+					type="button"
 					on:click={addQuestion}
 					disabled={addingQuestion}
 					class="w-full rounded-md bg-black px-4 py-3 font-medium text-white transition-colors hover:bg-gray-800 disabled:opacity-60"

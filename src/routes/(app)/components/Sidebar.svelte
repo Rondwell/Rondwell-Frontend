@@ -9,11 +9,14 @@
 	import ProfileMenu from './ProfileMenu.svelte';
 	import NotificationMenu from './NotificationMenu.svelte';
 
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import ProfileSwitchOverlay from '$lib/components/ProfileSwitchOverlay.svelte';
 	import { getAllProfiles, switchProfile } from '$lib/services/profile.services';
 	import { authState, isAuthenticated, setActiveProfile } from '$lib/stores/auth.store';
 	import { unreadCount, startUnreadPolling, stopUnreadPolling } from '$lib/stores/notifications.store';
 	import type { Color } from '$lib/utils/colors';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	export let background_color = '';
 	export let eventTheme: Color | null = null;
@@ -25,6 +28,27 @@
 	let showSignInModal = false;
 	let switchingToOrganizer = false;
 	let avatarBroken = false;
+	let profileLoadFailed = false;
+	let profileNoticeDismissed = false;
+
+	/**
+	 * Bootstraps `activeProfile` when the session starts without one. A failure
+	 * used to be swallowed, which left every profile-dependent view (role menus,
+	 * dashboards, the avatar) empty with no explanation; it now leaves a small
+	 * retry notice instead.
+	 */
+	async function loadProfiles(): Promise<void> {
+		try {
+			const all = await getAllProfiles();
+			const org = all.find((p) => p.role === 'ORGANIZER') || all[0];
+			if (org) setActiveProfile(org);
+			profileLoadFailed = false;
+		} catch (err) {
+			profileLoadFailed = true;
+			profileNoticeDismissed = false;
+			reportNonFatal('sidebar:profiles', err);
+		}
+	}
 
 	$: activeProfile = $authState.activeProfile;
 	$: avatarUrl = activeProfile?.profilePictureUrl || '/you-rondwell.png';
@@ -157,14 +181,7 @@
 		window.addEventListener('resize', checkScreenSize);
 		if ($isAuthenticated) {
 			startUnreadPolling();
-			if (!$authState.activeProfile) {
-				getAllProfiles()
-					.then((all) => {
-						const org = all.find((p) => p.role === 'ORGANIZER') || all[0];
-						if (org) setActiveProfile(org);
-					})
-					.catch(() => {});
-			}
+			if (!$authState.activeProfile) loadProfiles();
 		}
 		return () => {
 			window.removeEventListener('resize', checkScreenSize);
@@ -221,6 +238,8 @@
 						showMenu = !showMenu;
 					}}
 					aria-label="Open account menu"
+					aria-haspopup="menu"
+					aria-expanded={showMenu}
 					class="relative flex h-[38px] w-[38px] items-center justify-center rounded-full border p-0.5 backdrop-blur-xl transition active:scale-95 {eventTheme ? '' : 'border-white/80 bg-white/75 shadow-[0_4px_14px_rgba(17,15,28,0.08)] ring-1 ring-black/8'}"
 					style={eventTheme
 						? `background-color: ${eventTheme.cover}CC; border-color: ${eventTheme.toggle}; color: ${eventTheme.text}; box-shadow: ${isDarkEventTheme ? '0 4px 16px rgba(0,0,0,0.45)' : '0 4px 14px rgba(17,15,28,0.08)'};`
@@ -229,7 +248,7 @@
 					{#if !avatarBroken}
 						<img
 							src={avatarUrl}
-							alt="profile"
+							alt=""
 							class="h-full w-full rounded-full object-cover"
 							on:error={() => (avatarBroken = true)}
 						/>
@@ -257,7 +276,9 @@
 					style={eventTheme
 						? `background-color: ${eventTheme.cover}CC; border-color: ${eventTheme.toggle}; color: ${eventTheme.text}; box-shadow: ${isDarkEventTheme ? '0 4px 16px rgba(0,0,0,0.45)' : '0 4px 14px rgba(17,15,28,0.08)'};`
 						: ''}
-					aria-label="Notifications"
+					aria-label={$unreadCount > 0 ? `Notifications, ${$unreadCount} unread` : 'Notifications'}
+					aria-haspopup="menu"
+					aria-expanded={showNotifications}
 				>
 					<svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style={eventTheme ? `color: ${eventTheme.text};` : 'color: #171717;'}>
 						<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
@@ -340,7 +361,7 @@
 	>
 		<div class="flex flex-col items-center space-y-10">
 			<!-- Hamburger Menu -->
-			<button aria-label="menu" class="h-5 cursor-pointer" on:click={toggleSubMenu}>
+			<button type="button" aria-label="menu" aria-expanded={$showSubMenu} class="h-5 cursor-pointer" on:click={toggleSubMenu}>
 				{#if $showSubMenu}
 					<svg
 						width="24"
@@ -374,6 +395,7 @@
 
 			<!-- Create Event (active) -->
 			<button
+				type="button"
 				class="flex flex-col items-center justify-center gap-1"
 				on:click={() => {
 					goto('/create-event');
@@ -401,6 +423,8 @@
 		<div class="custom-scrollbar space-y-5 overflow-y-auto">
 			{#each menuItems.slice(1) as item}
 				<button
+					type="button"
+					aria-current={activeItem === item.id ? 'page' : undefined}
 					on:click={() => handleNavClick(item)}
 					class="flex w-full flex-col items-center justify-center gap-1 p-2 {!eventTheme ? (activeItem === item.id ? 'text-[#513BE2]' : 'text-gray-500') : ''} transition-colors"
 					style={eventTheme ? `color: ${activeItem === item.id ? eventTheme.button : eventTheme.lightText};` : ''}
@@ -419,9 +443,12 @@
 		<div class="mt-auto flex w-full flex-col items-center justify-center space-y-4">
 			<div class="relative" use:clickOutside={() => (showNotifications = false)}>
 				<button
+					type="button"
 					on:click={() => (showNotifications = !showNotifications)}
 					class="relative cursor-pointer"
-					aria-label="Notifications"
+					aria-label={$unreadCount > 0 ? `Notifications, ${$unreadCount} unread` : 'Notifications'}
+					aria-haspopup="menu"
+					aria-expanded={showNotifications}
 				>
 					<svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style={eventTheme ? `color: ${eventTheme.text};` : 'color: #4B5563;'}>
 						<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
@@ -439,11 +466,15 @@
 			</div>
 			<div use:clickOutside={() => (showMenu = false)}>
 				<button
+					type="button"
+					aria-label="Open account menu"
+					aria-haspopup="menu"
+					aria-expanded={showMenu}
 					on:click={() => {
 						showMenu = !showMenu;
 					}}
 				>
-					<img src={avatarUrl} alt="profile" class="h-9 w-9 rounded-full object-cover" />
+					<img src={avatarUrl} alt="" class="h-9 w-9 rounded-full object-cover" />
 				</button>
 				<ProfileMenu bind:showMenu />
 			</div>
@@ -454,24 +485,48 @@
 <!-- Spacer to prevent content overlap with fixed sidebar/bottom nav -->
 <!-- <div class={isMobile ? 'pb-20' : 'pl-16'}></div> -->
 
+<!--
+	Profile bootstrap failed: say so, with a retry, instead of leaving
+	profile-dependent views silently empty.
+-->
+{#if profileLoadFailed && !profileNoticeDismissed && $isAuthenticated && !$authState.activeProfile}
+	<div
+		class="fixed inset-x-3.5 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-[396px] items-center justify-between gap-2 rounded-2xl border border-gray-200 bg-white/95 py-1 pr-1 pl-3 shadow-lg backdrop-blur md:inset-x-auto md:bottom-6 md:left-[133px] md:mx-0 md:max-w-sm"
+	>
+		<InlineRetry compact message="Couldn't load your profile." onRetry={loadProfiles} />
+		<button
+			type="button"
+			aria-label="Dismiss"
+			class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-600"
+			on:click={() => (profileNoticeDismissed = true)}
+		>
+			<svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+				<path d="M6 6l12 12M18 6L6 18" />
+			</svg>
+		</button>
+	</div>
+{/if}
+
 <!-- Sign In Modal -->
 {#if showSignInModal}
 <div
+	use:modal={{ onClose: () => (showSignInModal = false) }}
 	class="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-sm"
-	on:click={() => (showSignInModal = false)}
-	on:keydown={(e) => e.key === 'Escape' && (showSignInModal = false)}
 	role="dialog"
 	aria-modal="true"
-	tabindex="-1"
+	aria-labelledby="sidebar-signin-title"
 >
-	<div
-		class="mx-4 w-full max-w-[320px] rounded-2xl bg-white p-6 shadow-xl"
-		on:click|stopPropagation
-		on:keydown|stopPropagation
-		role="document"
-	>
+	<button
+		type="button"
+		data-modal-backdrop
+		tabindex="-1"
+		aria-label="Close dialog"
+		class="fixed inset-0 cursor-default"
+		on:click={() => (showSignInModal = false)}
+	></button>
+	<div class="relative z-10 mx-4 w-full max-w-[320px] rounded-2xl bg-white p-6 shadow-xl">
 		<div class="flex flex-col items-center gap-4 text-center">
-			<p class="text-sm text-gray-500">You're not signed in</p>
+			<h2 id="sidebar-signin-title" class="text-sm text-gray-500">You're not signed in</h2>
 			<a
 				href="/auth"
 				on:click={() => (showSignInModal = false)}

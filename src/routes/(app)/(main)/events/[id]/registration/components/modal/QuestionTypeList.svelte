@@ -1,5 +1,6 @@
 <!-- src/lib/components/QuestionTypeList.svelte -->
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher } from 'svelte';
 	import CheckboxQuestionModal from './questionModal/CheckboxQuestionModal.svelte';
@@ -13,7 +14,6 @@
 	const dispatch = createEventDispatcher();
 
 	export let open = false;
-	export let eventId = '';
 	export let tickets: any[] = [];
 
 	$: ticketOptions = tickets.map((t: any) => t.name);
@@ -38,6 +38,47 @@
 	let showOptionsModal = false;
 	let showTextModal = false;
 
+	/**
+	 * The chosen type's dialog opens as this picker unmounts, so its own opener
+	 * (a button in the picker) is gone by the time it closes. Remember what
+	 * launched the picker and hand focus back to it at the end of the flow.
+	 */
+	let launcher: HTMLElement | null = null;
+
+	function rememberLauncher(_node: HTMLElement) {
+		const active = document.activeElement;
+		// Reopening via "Back" starts from <body>; keep the original launcher.
+		if (active instanceof HTMLElement && active !== document.body) launcher = active;
+	}
+
+	function returnFocusToLauncher() {
+		const target = launcher;
+		// Two frames: let the closing dialog run its own focus restore first.
+		requestAnimationFrame(() =>
+			requestAnimationFrame(() => {
+				if (target?.isConnected && !document.querySelector('[aria-modal="true"]')) target.focus();
+			})
+		);
+	}
+
+	function close() {
+		open = false;
+		returnFocusToLauncher();
+	}
+
+	function handleTypeModalClosed() {
+		showCompanyModal = false;
+		showTermsModal = false;
+		showCheckboxModal = false;
+		showSocialModal = false;
+		showWebsiteModal = false;
+		showOptionsModal = false;
+		showTextModal = false;
+		returnFocusToLauncher();
+	}
+
+	// The picker closes in the same tick the chosen type's dialog opens, so only
+	// one dialog is ever mounted and Escape always lands on the visible one.
 	function handleSelectQuestionType(typeId: string) {
 		open = false;
 		if (typeId === 'company') showCompanyModal = true;
@@ -76,12 +117,27 @@
 
 <section class="">
 	{#if open}
-		<div class="fixed inset-0 z-50 px-3 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-			<div class="custom-scrollbar max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white p-4 shadow-xl">
+		<div
+			use:rememberLauncher
+			use:modal={{ onClose: close }}
+			class="fixed inset-0 z-50 px-3 flex items-center justify-center bg-black/50 backdrop-blur-sm"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="question-type-list-title"
+		>
+			<button
+				type="button"
+				data-modal-backdrop
+				tabindex="-1"
+				aria-label="Close dialog"
+				class="fixed inset-0 cursor-default"
+				on:click={close}
+			></button>
+			<div class="custom-scrollbar relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg bg-white p-4 shadow-xl">
 				<div class="mb-3 flex items-start justify-between">
 					<div class="flex h-[60px] w-[60px] items-center justify-center rounded-full bg-[#EFF0F0]">
 						<div class="flex h-9 w-9 items-center justify-center">
-							<svg width="37" height="35" viewBox="0 0 37 35" fill="none" xmlns="http://www.w3.org/2000/svg">
+							<svg width="37" height="35" viewBox="0 0 37 35" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 								<rect x="3.41797" width="22.7783" height="2.27783" rx="1.13892" fill="#737577"/>
 								<rect x="23.918" y="4.55469" width="4.55567" height="2.27783" rx="1.13892" transform="rotate(-90 23.918 4.55469)" fill="#737577"/>
 								<rect x="3.41797" y="4.55469" width="4.55567" height="2.27783" rx="1.13892" transform="rotate(-90 3.41797 4.55469)" fill="#737577"/>
@@ -95,19 +151,22 @@
 						</div>
 					</div>
 					<button
-						on:click={() => (open = false)}
-						class="flex h-[29px] w-[29px] items-center justify-center rounded-full bg-[#EBECED] text-[#616265]"
+						type="button"
+						on:click={close}
+						aria-label="Close"
+						class="relative flex h-[29px] w-[29px] items-center justify-center rounded-full bg-[#EBECED] text-[#616265] after:absolute after:-inset-2"
 					>
 						<Icon icon="mdi:close" class="text-xl" />
 					</button>
 				</div>
 
-				<h3 class="mb-1 text-xl font-medium text-gray-700">Add Questions</h3>
+				<h3 id="question-type-list-title" class="mb-1 text-xl font-medium text-gray-700">Add Questions</h3>
 				<p class="mb-4 text-sm text-gray-500">Ask guests custom questions when they register</p>
 
 				<div class="grid gap-2 md:grid-cols-2">
 					{#each questionTypes as type}
 						<button
+							type="button"
 							on:click={() => handleSelectQuestionType(type.id)}
 							class="flex w-full items-center space-x-3 rounded-md bg-[#F0F0F0] p-3 text-[#696B6D] transition-colors"
 						>
@@ -124,7 +183,7 @@
 		bind:open={showCompanyModal}
 		questionData={{ question: '', isRequired: false, helpText: "We'll automatically get this information from their profile if available", ticketIds: [], ticketOptions }}
 		on:add={handleQuestionAdded}
-		on:close={() => (showCompanyModal = false)}
+		on:close={handleTypeModalClosed}
 		on:return={handleReturnToQuestionTypeList}
 	/>
 
@@ -132,7 +191,7 @@
 		bind:open={showTermsModal}
 		questionData={{ contentType: 'text', termsContent: '', termsLink: '', collectSignature: false, helpText: 'Guests will type their signature to agree', ticketIds: [], ticketOptions }}
 		on:add={handleQuestionAdded}
-		on:close={() => (showTermsModal = false)}
+		on:close={handleTypeModalClosed}
 		on:return={handleReturnToQuestionTypeList}
 	/>
 
@@ -140,7 +199,7 @@
 		bind:open={showCheckboxModal}
 		{ticketOptions}
 		on:add={handleQuestionAdded}
-		on:close={() => (showCheckboxModal = false)}
+		on:close={handleTypeModalClosed}
 		on:return={handleReturnToQuestionTypeList}
 	/>
 
@@ -148,7 +207,7 @@
 		bind:open={showSocialModal}
 		{ticketOptions}
 		on:add={handleQuestionAdded}
-		on:close={() => (showSocialModal = false)}
+		on:close={handleTypeModalClosed}
 		on:return={handleReturnToQuestionTypeList}
 	/>
 
@@ -156,7 +215,7 @@
 		bind:open={showWebsiteModal}
 		{ticketOptions}
 		on:add={handleQuestionAdded}
-		on:close={() => (showWebsiteModal = false)}
+		on:close={handleTypeModalClosed}
 		on:return={handleReturnToQuestionTypeList}
 	/>
 
@@ -164,7 +223,7 @@
 		bind:open={showOptionsModal}
 		{ticketOptions}
 		on:add={handleQuestionAdded}
-		on:close={() => (showOptionsModal = false)}
+		on:close={handleTypeModalClosed}
 		on:return={handleReturnToQuestionTypeList}
 	/>
 
@@ -172,7 +231,7 @@
 		bind:open={showTextModal}
 		{ticketOptions}
 		on:add={handleQuestionAdded}
-		on:close={() => (showTextModal = false)}
+		on:close={handleTypeModalClosed}
 		on:return={handleReturnToQuestionTypeList}
 	/>
 </section>

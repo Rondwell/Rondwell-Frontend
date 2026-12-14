@@ -5,6 +5,8 @@
 	import { getStatusStyle } from '$lib/utils/statusStyle';
 	import { downloadCsv, safeFilePart, type CsvColumn } from '$lib/utils/exportCsv';
 	import { toast } from '$lib/stores/toast.store';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { onMount } from 'svelte';
 	import Filter from './modal/Filter.svelte';
 	import RequestDetail from './modal/RequestDetail.svelte';
@@ -21,21 +23,25 @@
 
 	let requests: any[] = [];
 	let loading = true;
+	let loadError = '';
 	let statusFilter = 'All';
 	let roleFilter = 'All';
 
 	async function loadRequests() {
 		if (!eventId) return;
 		loading = true;
+		loadError = '';
 		try {
 			requests = await getCollaborationRequests(eventId, {
 				status: statusFilter,
 				role: roleFilter,
 				search: searchQuery || undefined,
 			});
-		} catch (e) {
-			console.error('Failed to load collaboration requests:', e);
+		} catch (e: any) {
+			// Show a retry instead of "No collaboration requests yet" when the request failed.
+			reportNonFatal('participants:collaboration-requests', e, { eventId });
 			requests = [];
+			loadError = e?.message || 'Please try again.';
 		} finally {
 			loading = false;
 		}
@@ -110,30 +116,30 @@
 		<!-- Search and Filters -->
 		<div class="mb-4 flex flex-col justify-between gap-2 lg:flex-row lg:items-center">
 			<div class="relative mb-4 w-full max-w-sm lg:mb-0">
-				<input type="text" bind:value={searchQuery} placeholder="Search requests by name, role, or topic..." class="h-[43px] w-full rounded-lg bg-[#FFFFFF] py-2 pr-4 pl-10 text-[#C5C6C6] focus:ring-0 focus:outline-none" />
+				<input type="text" aria-label="Search collaboration requests" bind:value={searchQuery} placeholder="Search requests by name, role, or topic..." class="h-[43px] w-full rounded-lg bg-[#FFFFFF] py-2 pr-4 pl-10 text-[#C5C6C6] focus:ring-0 focus:outline-none" />
 				<span class="absolute top-2.5 left-3 text-gray-400">
-					<img src="/search-favorite.png" alt="search icon" class="h-5 w-5" />
+					<img src="/search-favorite.png" alt="" class="h-5 w-5" />
 				</span>
 			</div>
 
 			<div class="flex items-center gap-1 md:flex-row">
-				<button type="button" title="Download requests as CSV" on:click={exportRequestsCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
-					<img src="/download-icon.svg" alt="download icon" />
+				<button type="button" title="Download requests as CSV" aria-label="Download requests as CSV" on:click={exportRequestsCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
+					<img src="/download-icon.svg" alt="" />
 				</button>
-				<button type="button" title="Export requests as CSV" on:click={exportRequestsCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
-					<img src="/export.svg" alt="export icon" />
+				<button type="button" title="Export requests as CSV" aria-label="Export requests as CSV" on:click={exportRequestsCsv} class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-[#e0e1e2]">
+					<img src="/export.svg" alt="" />
 				</button>
 
 				<div use:clickOutside={() => (showStatus = false)} class="relative">
-					<button on:click={() => (showStatus = !showStatus)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
-						<img src="/filter-edit.svg" alt="filter icon" class="h-5 w-5" />
+					<button type="button" aria-haspopup="menu" aria-expanded={showStatus} on:click={() => (showStatus = !showStatus)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
+						<img src="/filter-edit.svg" alt="" class="h-5 w-5" />
 						Status
 					</button>
 					<Status bind:open={showStatus} participant="cr" on:select={(e) => { statusFilter = e.detail; loadRequests(); showStatus = false; }} />
 				</div>
 				<div use:clickOutside={() => (showFilter = false)} class="relative">
-					<button on:click={() => (showFilter = !showFilter)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
-						<img src="/filter-edit.svg" alt="filter icon" class="h-5 w-5" />
+					<button type="button" aria-haspopup="menu" aria-expanded={showFilter} on:click={() => (showFilter = !showFilter)} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
+						<img src="/filter-edit.svg" alt="" class="h-5 w-5" />
 						Role
 					</button>
 					<Filter bind:open={showFilter} participant="cr" on:select={(e) => { roleFilter = e.detail; loadRequests(); showFilter = false; }} />
@@ -155,6 +161,8 @@
 					</div>
 				{/each}
 			</div>
+		{:else if loadError}
+			<InlineRetry message="Couldn't load collaboration requests." detail={loadError} onRetry={loadRequests} />
 		{:else if requests.length > 0}
 			{#each requests as request}
 				{@const statusLabel = getStatusLabel(request.status)}
@@ -164,9 +172,9 @@
 						<div class="flex flex-col gap-2 md:flex-row md:items-center md:gap-5">
 							<div class="flex items-center gap-2">
 								{#if request.senderProfilePicture}
-									<img src={request.senderProfilePicture} alt={request.senderName} class="h-8 w-8 rounded-full object-cover" />
+									<img src={request.senderProfilePicture} alt="" class="h-8 w-8 rounded-full object-cover" />
 								{:else}
-									<div class="flex h-8 w-8 items-center justify-center rounded-full bg-gray-200 text-sm font-medium text-gray-600">
+									<div class="flex h-8 w-8 items-center justify-center rounded-full bg-gray-200 text-sm font-medium text-gray-600" aria-hidden="true">
 										{(request.senderName || 'U').charAt(0).toUpperCase()}
 									</div>
 								{/if}
@@ -187,7 +195,7 @@
 							<span class="rounded-[11px] px-2 py-1 text-xs" style="background: {styling.bg}; color: {styling.text}">
 								{statusLabel}
 							</span>
-							<button on:click={() => openDetail(request)} class="rounded-md bg-gray-200 px-3 py-1 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-300">
+							<button type="button" aria-label="Review & Respond: {request.senderName || 'request'}" on:click={() => openDetail(request)} class="min-h-[44px] rounded-md bg-gray-200 px-3 py-1 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-300">
 								Review & Respond
 							</button>
 						</div>
@@ -205,5 +213,5 @@
 </div>
 
 {#if selectedRequest}
-	<RequestDetail bind:open={showDetail} request={selectedRequest} {eventId} {eventTitle} on:responded={handleResponded} on:close={() => { showDetail = false; selectedRequest = null; }} />
+	<RequestDetail bind:open={showDetail} request={selectedRequest} {eventId} on:responded={handleResponded} on:close={() => { showDetail = false; selectedRequest = null; }} />
 {/if}

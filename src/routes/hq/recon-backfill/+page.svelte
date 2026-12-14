@@ -15,6 +15,8 @@
 	} from '$lib/services/reconciliation.services';
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
 	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
@@ -27,8 +29,11 @@
 	let loadingMore = false;
 
 	let viewingId = '';
+	let viewingRun: ReconBackfillRun | null = null;
 	let viewingPayload: any = null;
 	let loadingDetail = false;
+	/** Shown inside the viewer, so a failed fetch doesn't read as "No payload available". */
+	let detailError = '';
 
 	let processing = '';
 	let approveNote = '';
@@ -64,16 +69,32 @@
 
 	async function viewPayload(r: ReconBackfillRun) {
 		viewingId = r.id;
+		viewingRun = r;
 		viewingPayload = null;
+		detailError = '';
 		loadingDetail = true;
 		try {
 			const detail = await getBackfillRun(r.id);
+			// Ignore a late response for a viewer the admin already closed or switched.
+			if (viewingId !== r.id) return;
 			viewingPayload = detail.rawOutput ?? detail;
 		} catch (e) {
-			error = financialErrorMessage(e);
+			if (viewingId === r.id) detailError = financialErrorMessage(e);
 		} finally {
-			loadingDetail = false;
+			if (viewingId === r.id) loadingDetail = false;
 		}
+	}
+
+	function retryViewer() {
+		if (viewingRun) return viewPayload(viewingRun);
+	}
+
+	function closeViewer() {
+		viewingId = '';
+		viewingRun = null;
+		viewingPayload = null;
+		detailError = '';
+		loadingDetail = false;
 	}
 
 	async function handleApprove() {
@@ -293,17 +314,26 @@
 
 <!-- JSON viewer modal -->
 {#if viewingId}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" on:click|self={() => (viewingId = '')}>
-		<div class="max-h-[80vh] w-full max-w-3xl overflow-hidden rounded-xl bg-white shadow-xl">
+	<div
+		use:modal={{ onClose: closeViewer }}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="backfill-viewer-title"
+	>
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close dialog" class="fixed inset-0 cursor-default" on:click={closeViewer}></button>
+		<div class="relative z-10 max-h-[80vh] w-full max-w-3xl overflow-hidden rounded-xl bg-white shadow-xl">
 			<div class="flex items-center justify-between border-b p-4">
-				<h2 class="text-base font-semibold text-gray-900">Run #{viewingId.slice(-10)}</h2>
-				<button on:click={() => (viewingId = '')} aria-label="Close">
+				<h2 id="backfill-viewer-title" class="text-base font-semibold text-gray-900">Run #{viewingId.slice(-10)}</h2>
+				<button type="button" on:click={closeViewer} aria-label="Close" class="-m-2 flex min-h-[44px] min-w-[44px] items-center justify-center">
 					<Icon icon="mdi:close" class="text-xl text-gray-400 hover:text-gray-600" />
 				</button>
 			</div>
 			<div class="max-h-[60vh] overflow-auto p-4">
 				{#if loadingDetail}
 					<div class="h-24 animate-pulse rounded-md bg-gray-100"></div>
+				{:else if detailError}
+					<InlineRetry message="Couldn't load this run's output" detail={detailError} onRetry={retryViewer} />
 				{:else if viewingPayload}
 					<pre class="text-xs text-gray-700">{JSON.stringify(viewingPayload, null, 2)}</pre>
 				{:else}

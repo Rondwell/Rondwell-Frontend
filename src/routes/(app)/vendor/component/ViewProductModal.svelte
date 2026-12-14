@@ -1,10 +1,13 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
 	import Icon from '@iconify/svelte';
 
 	export let open = false;
 	export let product: any = null;
 	export let onEdit: (product: any) => void = () => {};
+
+	function close() { open = false; }
 
 	$: pricingType = product?.pricingType || 'FIXED';
 	$: priceVal = parseFloat(product?.price?.$numberDecimal || product?.price || 0);
@@ -37,32 +40,30 @@
 </script>
 
 {#if open && product}
-<div on:click={() => (open = false)} on:keydown={(e) => e.key === 'Escape' && (open = false)}
+<div
+	use:modal={{ onClose: close }}
 	class="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-5 lg:justify-end lg:p-0 lg:pr-10"
-	role="dialog" aria-modal="true" tabindex="-1">
-	<div class="flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none"
-		role="document" on:click|stopPropagation on:keydown|stopPropagation>
+	role="dialog"
+	aria-modal="true"
+	aria-labelledby="view-product-modal-title"
+>
+	<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close dialog" class="fixed inset-0 cursor-default" on:click={close}></button>
+	<div class="relative z-10 flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none">
 
 		<!-- Header -->
 		<div class="flex items-center justify-between border-b border-gray-200 px-4 py-3 sm:px-6 sm:py-4">
 			<div class="flex items-center gap-2">
-				<button aria-label="Close" on:click={() => (open = false)}>
-					<Icon icon="mdi:chevron-double-right" class="text-lg text-gray-500" />
+				<button type="button" aria-label="Close product details" on:click={close}>
+					<Icon icon="mdi:chevron-double-right" class="text-lg text-gray-500" aria-hidden="true" />
 				</button>
-				<span class="text-sm font-semibold text-gray-700">Product Details</span>
+				<span id="view-product-modal-title" class="text-sm font-semibold text-gray-700">Product Details</span>
 			</div>
 			<div class="flex items-center gap-1.5 sm:gap-2">
-				<button on:click={handleEdit} class="hidden items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-gray-700 shadow-sm hover:bg-gray-50 sm:flex">
-					<Icon icon="mdi:pencil-outline" class="h-3.5 w-3.5" /> Edit Product
+				<button type="button" on:click={handleEdit} class="hidden items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-gray-700 shadow-sm hover:bg-gray-50 sm:flex">
+					<Icon icon="mdi:pencil-outline" class="h-3.5 w-3.5" aria-hidden="true" /> Edit Product
 				</button>
-				<button on:click={handleEdit} class="flex items-center rounded-md bg-white p-1.5 text-gray-700 shadow-sm hover:bg-gray-50 sm:hidden" aria-label="Edit Product">
-					<Icon icon="mdi:pencil-outline" class="h-4 w-4" />
-				</button>
-				<button aria-label="Previous" class="rounded-md bg-[#F0F1F1] p-1.5 text-[#68696B] hover:bg-gray-200">
-					<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
-				</button>
-				<button aria-label="Next" class="rounded-md bg-[#F0F1F1] p-1.5 text-[#68696B] hover:bg-gray-200">
-					<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 -rotate-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
+				<button type="button" on:click={handleEdit} class="flex items-center rounded-md bg-white p-1.5 text-gray-700 shadow-sm hover:bg-gray-50 sm:hidden" aria-label="Edit Product">
+					<Icon icon="mdi:pencil-outline" class="h-4 w-4" aria-hidden="true" />
 				</button>
 			</div>
 		</div>
@@ -153,17 +154,17 @@
 						</div>
 					{/if}
 
-					<!-- Toggle rows -->
+					<!-- Toggle rows (read-only indicators, not controls) -->
 					{#each pricingToggles as row}
 						<div class="flex items-center gap-3 rounded-lg bg-white p-3">
 							<div class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gray-100">
-								<Icon icon={row.icon} class="h-3 w-3 text-gray-500" />
+								<Icon icon={row.icon} class="h-3 w-3 text-gray-500" aria-hidden="true" />
 							</div>
 							<div class="min-w-0 flex-1">
-								<p class="text-sm font-medium text-gray-800">{row.label}</p>
+								<p class="text-sm font-medium text-gray-800">{row.label}<span class="sr-only">: {row.active ? 'on' : 'off'}</span></p>
 								<p class="text-[11px] leading-tight text-gray-400">{row.desc}</p>
 							</div>
-							<div class="h-[18px] w-8 shrink-0 rounded-full {row.active ? 'bg-black' : 'bg-gray-200'} relative">
+							<div class="h-[18px] w-8 shrink-0 rounded-full {row.active ? 'bg-black' : 'bg-gray-200'} relative" aria-hidden="true">
 								<div class="absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white shadow-sm transition-all {row.active ? 'left-[15px]' : 'left-[2px]'}"></div>
 							</div>
 						</div>
@@ -186,17 +187,17 @@
 						</div>
 					</div>
 
-					<!-- Additional toggle rows -->
+					<!-- Additional toggle rows (read-only indicators, not controls) -->
 					{#each additionalToggles as row}
 						<div class="flex items-center gap-3 rounded-lg bg-white p-3">
 							<div class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gray-100">
-								<Icon icon={row.icon} class="h-3 w-3 text-gray-500" />
+								<Icon icon={row.icon} class="h-3 w-3 text-gray-500" aria-hidden="true" />
 							</div>
 							<div class="min-w-0 flex-1">
-								<p class="text-sm font-medium text-gray-800">{row.label}</p>
+								<p class="text-sm font-medium text-gray-800">{row.label}<span class="sr-only">: {row.active ? 'on' : 'off'}</span></p>
 								<p class="text-[11px] leading-tight text-gray-400">{row.desc}</p>
 							</div>
-							<div class="h-[18px] w-8 shrink-0 rounded-full {row.active ? 'bg-black' : 'bg-gray-200'} relative">
+							<div class="h-[18px] w-8 shrink-0 rounded-full {row.active ? 'bg-black' : 'bg-gray-200'} relative" aria-hidden="true">
 								<div class="absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white shadow-sm transition-all {row.active ? 'left-[15px]' : 'left-[2px]'}"></div>
 							</div>
 						</div>
@@ -225,9 +226,7 @@
 												<p class="text-[10px] text-gray-400">Uploaded</p>
 											</div>
 										</div>
-										<button class="shrink-0 p-1 text-gray-300 hover:text-red-400" aria-label="Delete file">
-											<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" />
-										</button>
+										<!-- Files are removed from the Edit form; this view is read-only. -->
 									</div>
 								{/each}
 							</div>
@@ -242,8 +241,8 @@
 			<span class="text-[10px] text-[#C1C2C2] sm:text-xs">
 				{#if product.updatedAt}Last updated {formatDate(product.updatedAt)}{/if}
 			</span>
-			<button on:click={handleEdit} class="flex items-center gap-1.5 rounded-lg bg-black px-4 py-2 text-xs font-bold text-white hover:bg-gray-800">
-				<Icon icon="mdi:pencil-outline" class="h-3.5 w-3.5" /> Edit Product
+			<button type="button" on:click={handleEdit} class="flex items-center gap-1.5 rounded-lg bg-black px-4 py-2 text-xs font-bold text-white hover:bg-gray-800">
+				<Icon icon="mdi:pencil-outline" class="h-3.5 w-3.5" aria-hidden="true" /> Edit Product
 			</button>
 		</div>
 	</div>

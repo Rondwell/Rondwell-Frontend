@@ -5,8 +5,10 @@
 	import { onMount } from 'svelte';
 	import Seo from '$lib/components/Seo.svelte';
 	import ThemeBackdrop from '$lib/components/ThemeBackdrop.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { applyThemeColor } from '$lib/stores/themeColor';
 	import { resolveTheme } from '$lib/utils/colors';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	export let data: any;
 
@@ -18,6 +20,40 @@
 	}
 
 	let notFound = false;
+	/**
+	 * P1-10 — the lookup itself failed (network / 5xx / unreadable body). That
+	 * is not "Event Not Found", so it gets its own state with a retry.
+	 */
+	let lookupFailed = false;
+
+	/** Client-side slug lookup, used when the server load could not resolve it. */
+	async function resolveSlug() {
+		lookupFailed = false;
+		if (!slug) { notFound = true; return; }
+		const EVENT_URL = import.meta.env.VITE_EVENT_API_URL || 'http://localhost:3000';
+		try {
+			const res = await fetch(`${EVENT_URL}/api/v1/events/by-slug/${encodeURIComponent(slug)}`);
+			if (res.status === 404) {
+				notFound = true;
+				return;
+			}
+			if (!res.ok) throw new Error(`Slug lookup failed (HTTP ${res.status})`);
+			const d = await res.json();
+			const eventId = d.event?._id || d.event?.id || d.eventId;
+			if (!eventId) {
+				notFound = true;
+				return;
+			}
+			// Show the canonical slug in the address bar (a retired slug
+			// still resolves, but we display the current one).
+			const displaySlug = d.canonicalSlug || slug;
+			await goto(`/event-page/${eventId}`, { replaceState: true });
+			window.history.replaceState(window.history.state, '', `/e/${displaySlug}`);
+		} catch (err) {
+			reportNonFatal('event-slug:resolve', err, { slug });
+			lookupFailed = true;
+		}
+	}
 
 	onMount(async () => {
 		if (data?.eventId) {
@@ -28,24 +64,7 @@
 		}
 
 		// Fallback: client-side lookup if server didn't resolve
-		if (!slug) { notFound = true; return; }
-		const EVENT_URL = import.meta.env.VITE_EVENT_API_URL || 'http://localhost:3000';
-		try {
-			const res = await fetch(`${EVENT_URL}/api/v1/events/by-slug/${encodeURIComponent(slug)}`);
-			if (res.ok) {
-				const d = await res.json();
-				const eventId = d.event?._id || d.event?.id || d.eventId;
-				if (eventId) {
-					// Show the canonical slug in the address bar (a retired slug
-					// still resolves, but we display the current one).
-					const displaySlug = d.canonicalSlug || slug;
-					await goto(`/event-page/${eventId}`, { replaceState: true });
-					window.history.replaceState(window.history.state, '', `/e/${displaySlug}`);
-					return;
-				}
-			}
-		} catch { /* fallthrough */ }
-		notFound = true;
+		await resolveSlug();
 	});
 </script>
 
@@ -59,6 +78,18 @@
 		<a href="/discover" class="mt-2 rounded-lg bg-gray-900 px-6 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800">
 			Discover Events
 		</a>
+	</div>
+{:else if lookupFailed}
+	<div class="relative isolate flex h-screen items-center justify-center px-4" style="background-color: {theme.bg};">
+		<ThemeBackdrop {theme} behind />
+		<div class="w-full max-w-md">
+			<InlineRetry
+				message="We couldn't open this event right now."
+				detail="Check your connection and try again."
+				onRetry={resolveSlug}
+				themeColor={theme}
+			/>
+		</div>
 	</div>
 {:else}
 	<div class="relative isolate flex h-screen items-center justify-center" style="background-color: {theme.bg};">

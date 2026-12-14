@@ -9,6 +9,7 @@
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { createEditor, Editor, EditorContent } from 'svelte-tiptap';
 	import type { Readable } from 'svelte/store';
+	import { modal } from '$lib/actions/modal';
 
 	export let open = false;
 	export let eventId = '';
@@ -97,8 +98,19 @@
 	}
 
 	function close() {
+		// The parent owns `submitting`; closing mid-publish would hide the result.
+		if (submitting) return;
 		reset(false); // cancel/backdrop → drop any unpublished draft images
 		dispatch('close');
+	}
+
+	/** Escape inside the link field closes just that field, not the dialog. */
+	function handleLinkKeydown(e: KeyboardEvent) {
+		if (e.key === 'Enter') insertLink();
+		else if (e.key === 'Escape') {
+			e.preventDefault();
+			showLinkInput = false;
+		}
 	}
 
 	async function handleCover(e: Event) {
@@ -167,9 +179,23 @@
 </script>
 
 {#if open}
-<div class="fixed inset-0 z-[999] flex items-center justify-center p-4">
-	<!-- Backdrop -->
-	<button class="absolute inset-0 bg-black/50 backdrop-blur-sm" aria-label="Close" on:click={close}></button>
+<div
+	use:modal={{ onClose: close, closeOnEscape: !submitting, disabled: submitting }}
+	class="fixed inset-0 z-[999] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+	role="dialog"
+	aria-modal="true"
+	aria-labelledby="event-post-composer-title"
+>
+	<!-- Backdrop: click-outside target, out of the tab order -->
+	<button
+		type="button"
+		data-modal-backdrop
+		tabindex="-1"
+		class="fixed inset-0 cursor-default"
+		aria-label="Close dialog"
+		disabled={submitting}
+		on:click={close}
+	></button>
 
 	<!-- Modal -->
 	<div class="relative z-10 flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl shadow-2xl"
@@ -177,11 +203,11 @@
 		<!-- Header -->
 		<div class="flex items-center justify-between border-b px-5 py-4" style="border-color: {themeColor.toggle};">
 			<div>
-				<h2 class="text-base font-semibold" style="color: {themeColor.text};">Create Post</h2>
+				<h2 id="event-post-composer-title" class="text-base font-semibold" style="color: {themeColor.text};">Create Post</h2>
 				{#if roomName}<p class="text-xs" style="color: {themeColor.lightText};">in {roomName}</p>{/if}
 			</div>
-			<button class="flex h-8 w-8 items-center justify-center rounded-full" style="background-color: {themeColor.smallCover}; color: {themeColor.lightText};" on:click={close}>
-				<Icon icon="mdi:close" width="18" />
+			<button type="button" class="flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-50" style="background-color: {themeColor.smallCover}; color: {themeColor.lightText};" aria-label="Close" disabled={submitting} on:click={close}>
+				<Icon icon="mdi:close" width="18" aria-hidden="true" />
 			</button>
 		</div>
 
@@ -191,6 +217,7 @@
 			<input
 				bind:value={title}
 				placeholder="Post title"
+				aria-label="Post title"
 				maxlength="200"
 				class="mb-4 w-full rounded-lg border px-4 py-3 text-sm font-medium outline-none"
 				style="background-color: {themeColor.cover}; border-color: {themeColor.toggle}; color: {themeColor.text};"
@@ -199,13 +226,14 @@
 			<!-- Cover image -->
 			{#if coverUrl}
 			<div class="relative mb-4 overflow-hidden rounded-xl">
-				<img src={coverUrl} alt="cover" class="max-h-56 w-full object-cover" />
-				<button class="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white" on:click={() => { discardDraft(coverUrl); coverUrl = ''; }}>
-					<Icon icon="mdi:close" width="16" />
+				<img src={coverUrl} alt="Post cover" class="max-h-56 w-full object-cover" />
+				<button type="button" class="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white" aria-label="Remove cover image" on:click={() => { discardDraft(coverUrl); coverUrl = ''; }}>
+					<Icon icon="mdi:close" width="16" aria-hidden="true" />
 				</button>
 			</div>
 			{:else}
 			<button
+				type="button"
 				class="mb-4 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed py-4 text-sm transition-colors"
 				style="border-color: {themeColor.toggle}; color: {themeColor.lightText};"
 				on:click={() => coverInput?.click()}
@@ -239,7 +267,7 @@
 
 			{#if showLinkInput}
 			<div class="flex items-center gap-2 border-x px-2 py-2" style="border-color: {themeColor.toggle}; background-color: {themeColor.cover};">
-				<input type="url" bind:value={linkUrl} placeholder="https://example.com" class="flex-1 rounded-md border px-2 py-1 text-sm outline-none" style="border-color: {themeColor.toggle}; background-color: {themeColor.bg}; color: {themeColor.text};" on:keydown={(e) => e.key === 'Enter' && insertLink()} />
+				<input type="url" bind:value={linkUrl} placeholder="https://example.com" aria-label="Link URL" class="flex-1 rounded-md border px-2 py-1 text-sm outline-none" style="border-color: {themeColor.toggle}; background-color: {themeColor.bg}; color: {themeColor.text};" on:keydown={handleLinkKeydown} />
 				<button type="button" class="rounded-md px-3 py-1 text-xs font-medium" style="background-color: {themeColor.button}; color: {themeColor.buttonText};" on:click={insertLink}>Apply</button>
 			</div>
 			{/if}
@@ -258,8 +286,9 @@
 
 		<!-- Footer -->
 		<div class="flex items-center justify-end gap-2 border-t px-5 py-4" style="border-color: {themeColor.toggle};">
-			<button class="rounded-lg px-4 py-2 text-sm" style="color: {themeColor.lightText};" on:click={close}>Cancel</button>
+			<button type="button" class="rounded-lg px-4 py-2 text-sm disabled:opacity-50" style="color: {themeColor.lightText};" disabled={submitting} on:click={close}>Cancel</button>
 			<button
+				type="button"
 				class="flex items-center gap-1.5 rounded-lg px-5 py-2 text-sm font-medium disabled:opacity-50"
 				style="background-color: {themeColor.button}; color: {themeColor.buttonText};"
 				on:click={submit}

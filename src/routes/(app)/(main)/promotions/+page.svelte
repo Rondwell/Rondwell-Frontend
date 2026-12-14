@@ -21,8 +21,11 @@
 	 */
 	import { onMount } from 'svelte';
 	import Icon from '@iconify/svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { isAuthenticated } from '$lib/stores/auth.store';
+	import { toast } from '$lib/stores/toast.store';
 	import { formatMoney } from '$lib/utils/money';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { getMyEvents } from '$lib/services/event.services';
 	import {
 		bpsToPercentLabel,
@@ -39,6 +42,8 @@
 
 	let rows: Row[] = [];
 	let loading = true;
+	// Without this, a failed event fetch rendered "You're not promoting anything yet".
+	let loadError = false;
 	let copiedCode = '';
 
 	$: totals = rows.reduce(
@@ -61,8 +66,16 @@
 			return;
 		}
 		loading = true;
+		loadError = false;
 		try {
-			const events = await getMyEvents().catch(() => []);
+			let events: any;
+			try {
+				events = await getMyEvents();
+			} catch (e) {
+				loadError = true;
+				reportNonFatal('promotions:events', e);
+				return;
+			}
 			const candidates = (Array.isArray(events) ? events : (events as any)?.events ?? []).slice(0, 60);
 
 			const results = await Promise.all(
@@ -96,8 +109,10 @@
 			await navigator.clipboard.writeText(shareUrl(row));
 			copiedCode = row.promoter.refCode;
 			setTimeout(() => (copiedCode = ''), 2000);
-		} catch {
-			/* clipboard can be blocked; the link is visible on screen regardless */
+		} catch (e) {
+			// Clipboard access can be blocked; the link stays visible on screen.
+			reportNonFatal('promotions:copy-link', e);
+			toast.error("Couldn't copy the link. Select it and copy it manually.");
 		}
 	}
 
@@ -136,6 +151,8 @@
 				<div class="h-28 animate-pulse rounded-2xl bg-[#F0EFF1]"></div>
 			{/each}
 		</div>
+	{:else if loadError}
+		<InlineRetry message="We couldn't load your promotions." onRetry={load} />
 	{:else if rows.length === 0}
 		<div class="rounded-2xl border border-[#EBECED] bg-[#FDFDFD] p-10 text-center">
 			<div class="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#FDF0F6]">
@@ -215,6 +232,7 @@
 								<div class="mb-3 flex items-center gap-2 rounded-lg bg-[#F7F7F8] px-2.5 py-1.5">
 									<span class="flex-1 truncate text-[11px] text-[#5D646F]">{shareUrl(row)}</span>
 									<button
+										type="button"
 										on:click={() => copy(row)}
 										class="flex-shrink-0 rounded-md bg-[#F31A7C] px-2 py-1 text-[11px] font-medium text-white hover:opacity-90"
 									>

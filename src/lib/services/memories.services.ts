@@ -177,13 +177,18 @@ export async function getMemoriesStats(eventId: string): Promise<{
 	reportedCount: number;
 	contributorCount: number;
 }> {
-	try {
-		const res = await authFetch(`${api(eventId)}/moderation/stats`);
-		if (!res.ok) return { photoCount: 0, pendingCount: 0, reportedCount: 0, contributorCount: 0 };
-		return await res.json();
-	} catch {
-		return { photoCount: 0, pendingCount: 0, reportedCount: 0, contributorCount: 0 };
-	}
+	/*
+	 * Throws on failure rather than returning all-zero counts.
+	 *
+	 * P1-10: zeroed stats are indistinguishable from "nobody has uploaded a
+	 * photo yet", so a failing moderation service rendered a confident
+	 * "0 photos, 0 pending" on both the Overview tile and the planning
+	 * Memories panel — hiding a queue the organizer still needed to action.
+	 * Both callers already catch and show an error, so this surfaces it.
+	 */
+	const res = await authFetch(`${api(eventId)}/moderation/stats`);
+	if (!res.ok) await throwApiError(res, 'Could not load the memories moderation stats');
+	return await res.json();
 }
 
 export async function moderateMemory(

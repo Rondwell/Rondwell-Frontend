@@ -40,10 +40,17 @@
 	});
 
 	async function loadProduct() {
+		// P2-15 — `$page.params.productId` is optional in the type; never request `/undefined`.
+		const id = productId;
+		if (!id) {
+			error = 'Missing product id in URL.';
+			loading = false;
+			return;
+		}
 		loading = true;
 		error = '';
 		try {
-			product = await getMarketplaceProduct(productId);
+			product = await getMarketplaceProduct(id);
 		} catch (e: any) {
 			error = financialErrorMessage(e);
 		} finally {

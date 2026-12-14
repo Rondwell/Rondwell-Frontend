@@ -6,7 +6,10 @@
 		verifyCheckinPasscode,
 		verifyCheckinQr
 	} from '$lib/services/event.services';
+	import { modal } from '$lib/actions/modal';
 	import { trackUserAction } from '$lib/stores/nps.store';
+	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import jsQR from 'jsqr';
 	import { createEventDispatcher, onDestroy, tick } from 'svelte';
@@ -48,6 +51,9 @@
 	let lastScanAttemptMs = 0;
 	let frameCounter = 0;
 	let decodeBusy = false;
+	/** Consecutive frames whose decode threw. A run of them means the scanner is stuck. */
+	let decodeFailures = 0;
+	const MAX_DECODE_FAILURES = 25; // ≈1s at the 40ms decode throttle
 
 	let prevOpen = false;
 	$: if (open !== prevOpen) {
@@ -80,8 +86,10 @@
 				if (Array.isArray(formats) && !formats.includes('qr_code')) return;
 			}
 			barcodeDetector = new Detector({ formats: ['qr_code'] });
-		} catch {
+		} catch (err) {
+			// Optional fast path only; jsQR still decodes every frame without it.
 			barcodeDetector = null;
+			reportNonFatal('check-in:barcode-detector', err);
 		}
 	}
 
@@ -200,8 +208,14 @@
 			mediaStream = stream;
 			await tick();
 
+			// Closed or switched to passcode while mounting: stopCamera already cleaned up.
+			if (token !== sessionToken) return;
 			if (!videoEl) {
-				stopCamera();
+				// P1-10 — this used to end in a silent, blank black viewfinder.
+				failScanner(
+					'Camera View Unavailable',
+					'The scanner could not attach to the camera. Tap Retry Camera, or check the guest in with their passcode.'
+				);
 				return;
 			}
 
@@ -217,6 +231,16 @@
 			// Inspect camera capabilities (continuous autofocus + torch)
 			const videoTrack = stream.getVideoTracks()[0];
 			if (videoTrack) {
+				// A camera that drops mid-session (unplugged, taken by another app,
+				// permission revoked) used to leave a frozen "Ready to scan" frame.
+				// `stop()` from our own cleanup does not fire `ended`.
+				videoTrack.addEventListener('ended', () => {
+					if (token !== sessionToken) return;
+					failScanner(
+						'Camera Disconnected',
+						'The camera stopped sending video. Tap Retry Camera, or check the guest in with their passcode.'
+					);
+				});
 				const settings = videoTrack.getSettings?.();
 				if (settings?.deviceId && !selectedDeviceId) {
 					selectedDeviceId = settings.deviceId;
@@ -224,9 +248,10 @@
 				const caps = (videoTrack.getCapabilities?.() ?? {}) as any;
 				torchSupported = Boolean(caps?.torch);
 				if (Array.isArray(caps?.focusMode) && caps.focusMode.includes('continuous')) {
+					// Autofocus is a hint; scanning works (more slowly) without it.
 					void videoTrack
 						.applyConstraints({ advanced: [{ focusMode: 'continuous' } as any] })
-						.catch(() => {});
+						.catch((err) => reportNonFatal('check-in:autofocus', err));
 				}
 			}
 
@@ -234,8 +259,10 @@
 			try {
 				const devices = await navigator.mediaDevices.enumerateDevices();
 				videoDevices = devices.filter((d) => d.kind === 'videoinput');
-			} catch {
+			} catch (err) {
+				// "Flip" falls back to toggling facingMode without the device list.
 				videoDevices = [];
+				reportNonFatal('check-in:enumerate-cameras', err);
 			}
 
 			cameraState = 'active';
@@ -262,7 +289,7 @@
 				try {
 					track.stop();
 				} catch {
-					// Ignore track stop errors
+					// stop() on an already-ended track has nothing left to release.
 				}
 			}
 			mediaStream = null;
@@ -272,7 +299,7 @@
 				videoEl.pause();
 				videoEl.srcObject = null;
 			} catch {
-				// Ignore cleanup errors
+				// Detaching a stream from a video that is being torn down; nothing to recover.
 			}
 		}
 		torchEnabled = false;
@@ -282,10 +309,19 @@
 		}
 	}
 
+	/** Release the camera and show the viewfinder's error panel (Retry Camera / passcode). */
+	function failScanner(title: string, detail: string) {
+		stopCamera();
+		cameraState = 'error';
+		cameraErrorTitle = title;
+		cameraErrorDetail = detail;
+	}
+
 	function startScanLoop(token: number) {
 		if (rafId !== null) cancelAnimationFrame(rafId);
 		lastScanAttemptMs = 0;
 		frameCounter = 0;
+		decodeFailures = 0;
 
 		const tickFrame = async (now: number) => {
 			if (
@@ -305,9 +341,22 @@
 				decodeBusy = true;
 				try {
 					const detected = await detectQrFromVideo();
+					decodeFailures = 0;
 					if (detected && token === sessionToken && phase === 'scan') {
 						decodeBusy = false;
 						void handleQrDetected(detected);
+						return;
+					}
+				} catch (err) {
+					// P1-10 — a throw here used to end the loop silently: the camera
+					// stayed on and "Ready to scan" stayed up, but no code ever read.
+					decodeFailures++;
+					reportNonFatal('check-in:qr-decode', err);
+					if (decodeFailures >= MAX_DECODE_FAILURES && token === sessionToken) {
+						failScanner(
+							'Scanner Stopped Reading Codes',
+							'The camera is on, but codes could not be read. Tap Retry Camera, or check the guest in with their passcode.'
+						);
 						return;
 					}
 				} finally {
@@ -329,22 +378,28 @@
 
 		// Fast path 1: Hardware-accelerated BarcodeDetector (<15ms per frame)
 		if (barcodeDetector) {
+			let detectorFailed = false;
 			try {
 				const codes = await barcodeDetector.detect(videoEl);
 				const val = codes?.[0]?.rawValue?.trim();
 				if (val) return val;
-			} catch {
-				// Fall through to canvas + jsQR
+			} catch (err) {
+				// Fall through to canvas + jsQR on THIS frame. Previously a failing
+				// detector also skipped jsQR on 5 frames out of 6.
+				detectorFailed = true;
+				reportNonFatal('check-in:barcode-detect', err);
 			}
 			// Run jsQR periodically even when BarcodeDetector exists so inverted
 			// (white-on-dark) QR codes still decode reliably.
-			if (frameCounter % 6 !== 0) return null;
+			if (!detectorFailed && frameCounter % 6 !== 0) return null;
 		}
 
 		// Fast path 2: Downscaled central/full canvas frame + jsQR
 		if (!canvasEl) return null;
 		const ctx = canvasEl.getContext('2d', { willReadFrequently: true });
-		if (!ctx) return null;
+		// Thrown, not `return null`: without a 2D context jsQR can never read a
+		// code, and the scan loop turns repeated throws into a visible error.
+		if (!ctx) throw new Error('Canvas 2D context unavailable');
 
 		const vw = videoEl.videoWidth;
 		const vh = videoEl.videoHeight;
@@ -370,7 +425,7 @@
 		try {
 			navigator.vibrate?.(60);
 		} catch {
-			// Haptics unavailable
+			// Haptics are a nicety; devices without them throw and the scan carries on.
 		}
 		try {
 			const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
@@ -387,9 +442,12 @@
 			gain.connect(ctx.destination);
 			osc.start();
 			osc.stop(ctx.currentTime + 0.15);
-			setTimeout(() => void ctx.close().catch(() => {}), 220);
+			setTimeout(
+				() => void ctx.close().catch((err) => reportNonFatal('check-in:chime-close', err)),
+				220
+			);
 		} catch {
-			// Audio blocked
+			// Autoplay policy can block audio; the chime is optional feedback.
 		}
 	}
 
@@ -413,8 +471,12 @@
 		try {
 			await track.applyConstraints({ advanced: [{ torch: next } as any] });
 			torchEnabled = next;
-		} catch {
+		} catch (err) {
+			// The lens advertised a torch it cannot drive: hide the dead control.
 			torchEnabled = false;
+			torchSupported = false;
+			reportNonFatal('check-in:torch', err);
+			toast.warning("The flashlight isn't available on this camera.");
 		}
 	}
 
@@ -503,6 +565,9 @@
 				await checkinByPasscode(eventId, verifiedPasscode);
 			} else if (verifiedQrToken) {
 				await checkinByQrCode(eventId, verifiedQrToken);
+			} else {
+				// Never report "Check-in Successful" without a check-in request.
+				throw new Error('This ticket needs to be scanned or entered again before check-in.');
 			}
 			phase = 'success';
 			dispatch('checkedIn');
@@ -597,19 +662,30 @@
 <svelte:document on:visibilitychange={handleVisibilityChange} />
 
 {#if open}
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+	<!--
+		`handleClose` stops the camera, so Escape and the backdrop release it the
+		same way the close button does. Focus starts on the dialog itself rather
+		than a button: a USB/Bluetooth scanner types the code plus Enter, which
+		must not land on "Close".
+	-->
 	<div
+		use:modal={{ onClose: handleClose, closeOnEscape: !checkingIn, disabled: checkingIn, initialFocus: false }}
 		class="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-xs sm:items-center sm:p-4"
 		role="dialog"
 		aria-modal="true"
-		aria-label="Check-in Attendee Scanner"
-		tabindex="-1"
-		on:click|self={handleClose}
-		on:keydown={(e) => e.key === 'Escape' && handleClose()}
+		aria-labelledby="scan-attendee-title"
 	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close scanner"
+			class="fixed inset-0 cursor-default"
+			disabled={checkingIn}
+			on:click={handleClose}
+		></button>
 		<div
-			class="animate-fadeIn flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-[#FDFCFB] shadow-2xl sm:rounded-2xl"
-			role="document"
+			class="animate-fadeIn relative z-10 flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-[#FDFCFB] shadow-2xl sm:rounded-2xl"
 		>
 			<!-- Sticky Sheet Header -->
 			<div class="relative flex items-center justify-between border-b border-gray-100 px-5 pt-4 pb-3.5 sm:px-6">
@@ -618,7 +694,7 @@
 						<Icon icon="solar:qr-code-bold-duotone" class="h-5 w-5" />
 					</div>
 					<div>
-						<h2 class="text-base font-bold text-[#17161E] sm:text-lg">Check-in Attendee</h2>
+						<h2 id="scan-attendee-title" class="text-base font-bold text-[#17161E] sm:text-lg">Check-in Attendee</h2>
 						<p class="text-xs text-gray-500">
 							{#if phase === 'scan'}
 								Scan ticket QR or enter guest passcode
@@ -634,8 +710,9 @@
 				</div>
 				<button
 					type="button"
-					aria-label="Close scanner modal"
-					class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-[#EBECED] text-gray-700 transition hover:bg-gray-200"
+					aria-label="Close scanner"
+					class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-[#EBECED] text-gray-700 transition hover:bg-gray-200 disabled:opacity-50"
+					disabled={checkingIn}
 					on:click={handleClose}
 				>
 					<Icon icon="mdi:close" class="text-lg" />

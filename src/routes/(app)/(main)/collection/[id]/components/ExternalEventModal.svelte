@@ -2,6 +2,7 @@
 	export let open: boolean = false;
 	export let collectionId: string = '';
 	import { addExternalEventToCollection, scrapeExternalEventUrl } from '$lib/services/event.services';
+	import { modal } from '$lib/actions/modal';
 	import { clickOutside } from '$lib/utils/constant';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher, onMount, tick } from 'svelte';
@@ -35,6 +36,23 @@
 	let submitting = false;
 	let submitError = '';
 	let resolving = false;
+
+	/** One close path for the backdrop, the × and Escape. */
+	function close() {
+		if (submitting) return;
+		dispatch('close');
+	}
+
+	/** Escape collapses an open date/time picker first, then closes the dialog. */
+	function handleEscape() {
+		if (openStartDatePickerModal || openStartTimeModal || openEndTimeModal) {
+			openStartDatePickerModal = false;
+			openStartTimeModal = false;
+			openEndTimeModal = false;
+			return;
+		}
+		close();
+	}
 
 	function formatDate(date: Date) {
 		return date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
@@ -164,58 +182,85 @@
 </script>
 
 {#if open}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3 backdrop-blur-sm"
-		on:click={() => dispatch('close')}>
-		<div class="flex max-h-[90vh] w-full max-w-lg flex-col rounded-md bg-[#F8F9F9] shadow-lg"
-			on:click|stopPropagation>
+	<div
+		use:modal={{
+			onClose: handleEscape,
+			closeOnEscape: !submitting,
+			disabled: submitting,
+			initialFocus: '#external-event-url'
+		}}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3 backdrop-blur-sm"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="external-event-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={submitting}
+			on:click={close}
+		></button>
+		<div class="relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col rounded-md bg-[#F8F9F9] shadow-lg">
 			<div class="flex items-center justify-between border-b border-gray-200 px-4 py-4">
 				<div class="flex items-center gap-3">
-					<button aria-label="Close" on:click={() => dispatch('close')}>
+					<button
+						type="button"
+						aria-label="Close"
+						class="-ml-3 flex min-h-[44px] min-w-[44px] items-center justify-center disabled:opacity-50"
+						disabled={submitting}
+						on:click={close}
+					>
 						<Icon icon="mdi:close" class="h-5 w-5 text-[#68696B]" />
 					</button>
-					<p class="text-base font-medium">Add External Event</p>
+					<h2 id="external-event-title" class="text-base font-medium">Add External Event</h2>
 				</div>
 			</div>
 
 			<div class="custom-scrollbar flex-1 overflow-y-auto p-4 space-y-4" style="max-height: 75vh;">
 				<!-- Source URL -->
 				<div>
-					<label class="mb-1 block text-sm font-medium text-[#666769]">External Event URL</label>
+					<label for="external-event-url" class="mb-1 block text-sm font-medium text-[#666769]">External Event URL</label>
 					<div class="flex gap-2">
-						<input type="url" bind:value={sourceUrl}
+						<input id="external-event-url" type="url" bind:value={sourceUrl}
 							placeholder="https://eventbrite.com/e/some-event"
+							aria-describedby="external-event-url-hint"
 							class="flex-1 rounded-md border px-3 py-2 text-sm placeholder-[#C8C9C9] focus:outline-none" />
-						<button on:click={handleResolveUrl} disabled={resolving || !sourceUrl.trim()}
+						<button type="button" on:click={handleResolveUrl} disabled={resolving || !sourceUrl.trim()}
 							class="rounded-md bg-[#333537] px-4 py-2 text-sm text-white disabled:opacity-50">
 							{resolving ? '...' : 'Fetch'}
 						</button>
 					</div>
-					<p class="mt-1 text-xs text-gray-400">Paste a link and we'll try to extract event details.</p>
+					<p id="external-event-url-hint" class="mt-1 text-xs text-gray-400">Paste a link and we'll try to extract event details.</p>
 					{#if resolveError}
-						<p class="mt-1 text-xs text-red-500">{resolveError}</p>
+						<p class="mt-1 text-xs text-red-500" role="alert">{resolveError}</p>
 					{/if}
 				</div>
 
 				<!-- Event Name -->
 				<div>
-					<label class="mb-1 block text-sm font-medium text-[#666769]">Event Name *</label>
-					<input type="text" bind:value={eventName} placeholder="Happy Hour Drinks"
+					<label for="external-event-name" class="mb-1 block text-sm font-medium text-[#666769]">Event Name *</label>
+					<input id="external-event-name" type="text" bind:value={eventName} placeholder="Happy Hour Drinks"
+						required
 						class="w-full rounded-md border px-3 py-2 text-sm focus:outline-none" />
 				</div>
 
 				<!-- Description -->
 				<div>
-					<label class="mb-1 block text-sm font-medium text-[#666769]">Description</label>
-					<textarea bind:value={eventDescription} rows="3" placeholder="Brief description..."
+					<label for="external-event-description" class="mb-1 block text-sm font-medium text-[#666769]">Description</label>
+					<textarea id="external-event-description" bind:value={eventDescription} rows="3" placeholder="Brief description..."
 						class="w-full resize-none rounded-md border px-3 py-2 text-sm focus:outline-none"></textarea>
 				</div>
 
 				<!-- Event Type -->
 				<div>
-					<label class="mb-1 block text-sm font-medium text-[#666769]">Event Type</label>
-					<div class="flex gap-2">
+					<p id="external-event-type-label" class="mb-1 block text-sm font-medium text-[#666769]">Event Type</p>
+					<div class="flex gap-2" role="group" aria-labelledby="external-event-type-label">
 						{#each (['PHYSICAL', 'VIRTUAL', 'HYBRID'] as const) as t}
-							<button on:click={() => (eventType = t)}
+							<button type="button" on:click={() => (eventType = t)}
+								aria-pressed={eventType === t}
 								class="rounded-md border px-3 py-1.5 text-sm transition {eventType === t ? 'border-black bg-black text-white' : 'bg-white text-gray-600'}">
 								{t.charAt(0) + t.slice(1).toLowerCase()}
 							</button>
@@ -225,24 +270,26 @@
 
 				<!-- Location -->
 				<div>
-					<label class="mb-1 block text-sm font-medium text-[#666769]">Location</label>
-					<input type="text" bind:value={eventLocation} placeholder="Venue name or meeting link"
+					<label for="external-event-location" class="mb-1 block text-sm font-medium text-[#666769]">Location</label>
+					<input id="external-event-location" type="text" bind:value={eventLocation} placeholder="Venue name or meeting link"
 						class="w-full rounded-md border px-3 py-2 text-sm focus:outline-none" />
 				</div>
 
 				<!-- Organizer -->
 				<div>
-					<label class="mb-1 block text-sm font-medium text-[#666769]">Organizer</label>
-					<input type="text" bind:value={eventOrganizer} placeholder="Organizer name"
+					<label for="external-event-organizer" class="mb-1 block text-sm font-medium text-[#666769]">Organizer</label>
+					<input id="external-event-organizer" type="text" bind:value={eventOrganizer} placeholder="Organizer name"
 						class="w-full rounded-md border px-3 py-2 text-sm focus:outline-none" />
 				</div>
 
 				<!-- Date & Time -->
 				<div>
-					<label class="mb-1 block text-sm font-medium text-[#666769]">Event Time</label>
-					<div class="flex w-full flex-col rounded-[9.75px] bg-white sm:max-w-[280px]">
+					<p id="external-event-time-label" class="mb-1 block text-sm font-medium text-[#666769]">Event Time</p>
+					<div class="flex w-full flex-col rounded-[9.75px] bg-white sm:max-w-[280px]" role="group" aria-labelledby="external-event-time-label">
 						<div class="relative w-full pt-1 pl-3" use:clickOutside={() => (openStartDatePickerModal = false)}>
-							<button on:click={() => (openStartDatePickerModal = !openStartDatePickerModal)}
+							<button type="button" on:click={() => (openStartDatePickerModal = !openStartDatePickerModal)}
+								aria-label="Start date: {formatDate(startDate)}"
+								aria-expanded={openStartDatePickerModal}
 								class="h-[32px] w-[115px] rounded-sm p-1 text-sm transition hover:bg-[#E4E5E5]">
 								{formatDate(startDate)}
 							</button>
@@ -250,14 +297,18 @@
 						</div>
 						<div class="mt-2 flex w-full pl-3">
 							<div class="relative mb-2 w-full text-sm" use:clickOutside={() => (openStartTimeModal = false)}>
-								<button on:click={() => (openStartTimeModal = !openStartTimeModal)}
-									class="w-full text-sm font-semibold"><p class="w-fit px-1">{startTime}</p></button>
+								<button type="button" on:click={() => (openStartTimeModal = !openStartTimeModal)}
+									aria-label="Start time: {startTime}"
+									aria-expanded={openStartTimeModal}
+									class="w-full text-sm font-semibold"><span class="block w-fit px-1">{startTime}</span></button>
 								<TimeModal open={openStartTimeModal} bind:selectedTime={startTime} />
 							</div>
-							<span class="mb-2 px-1 text-sm text-gray-300">—</span>
+							<span class="mb-2 px-1 text-sm text-gray-300" aria-hidden="true">—</span>
 							<div class="relative mb-2 w-full text-sm" use:clickOutside={() => (openEndTimeModal = false)}>
-								<button on:click={() => (openEndTimeModal = !openEndTimeModal)}
-									class="w-full pr-4 text-sm font-semibold"><p class="ml-auto w-fit">{endTime}</p></button>
+								<button type="button" on:click={() => (openEndTimeModal = !openEndTimeModal)}
+									aria-label="End time: {endTime}"
+									aria-expanded={openEndTimeModal}
+									class="w-full pr-4 text-sm font-semibold"><span class="ml-auto block w-fit">{endTime}</span></button>
 								<TimeModal open={openEndTimeModal} bind:selectedTime={endTime} referenceTime={startTime} />
 							</div>
 						</div>
@@ -269,10 +320,10 @@
 				</div>
 
 				{#if submitError}
-					<p class="text-sm text-red-500">{submitError}</p>
+					<p class="text-sm text-red-500" role="alert">{submitError}</p>
 				{/if}
 
-				<button on:click={handleSubmit} disabled={submitting}
+				<button type="button" on:click={handleSubmit} disabled={submitting}
 					class="w-full rounded-md bg-[#333537] py-3 text-sm text-white disabled:opacity-50">
 					{submitting ? 'Adding...' : 'Add Event to Collection'}
 				</button>

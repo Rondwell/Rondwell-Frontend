@@ -14,9 +14,12 @@
 	import { authState } from '$lib/stores/auth.store';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
 	import InsightsSkeleton from '$lib/components/analytics/InsightsSkeleton.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { getPersistedTab, persistTab } from '$lib/utils/tabPersistence';
 
 	let loading = true;
+	let loadError = false;
 	let analytics: any = null;
 	let profileId = '';
 	let aiSummary = '';
@@ -39,7 +42,9 @@
 	};
 	const donutOptions = { title: 'Event Participation', height: '330px', legend: { position: 'bottom' } };
 
-	onMount(async () => {
+	async function loadAnalytics() {
+		loading = true;
+		loadError = false;
 		profileId =
 			$authState.activeProfile?._id ||
 			(browser ? localStorage.getItem('active_profile_id') || '' : '');
@@ -48,8 +53,14 @@
 			try {
 				const profile = await getActiveProfile();
 				profileId = profile?._id || '';
-			} catch {
+			} catch (e) {
+				// Without a profile id there is nothing to query; say so rather
+				// than showing "No analytics data yet".
 				profileId = '';
+				loadError = true;
+				reportNonFatal('speaker-insights:profile', e);
+				loading = false;
+				return;
 			}
 		}
 
@@ -79,12 +90,16 @@
 				].filter((d) => d.value > 0);
 				if (statusDonut.length === 0) statusDonut = [{ group: 'No Data', value: 1 }];
 			}
-		} catch {
+		} catch (e) {
 			analytics = null;
+			loadError = true;
+			reportNonFatal('speaker-insights:overview', e);
 		} finally {
 			loading = false;
 		}
-	});
+	}
+
+	onMount(loadAnalytics);
 
 	async function loadAISummary() {
 		aiLoading = true;
@@ -145,6 +160,12 @@
 
 	{#if loading}
 		<InsightsSkeleton variant="speaker" />
+	{:else if loadError}
+		<InlineRetry
+			message="Couldn't load your speaker analytics."
+			detail="Check your connection and try again."
+			onRetry={loadAnalytics}
+		/>
 	{:else if !analytics}
 		<div class="flex h-64 flex-col items-center justify-center rounded-3xl border border-white/80 bg-white/75 p-8 text-center shadow-xs backdrop-blur-md">
 			<div class="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F3E8FF] text-[#7C3AED]">

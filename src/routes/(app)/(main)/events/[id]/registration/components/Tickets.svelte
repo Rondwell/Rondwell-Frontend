@@ -8,6 +8,8 @@
 		updateRegistrationOpen,
 		updateTicketType
 	} from '$lib/services/event.services';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { toast } from '$lib/stores/toast.store';
 	import { clickOutside } from '$lib/utils/constant';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
@@ -23,6 +25,9 @@
 
 	let tickets: any[] = [];
 	let ticketsLoading = true;
+	/** A failed fetch is shown as such, never as "No Tickets Created". */
+	let ticketsError = '';
+	let showSellingBanner = true;
 
 	// Registration status
 	$: registrationOpen = eventData?.registrationOpen ?? true;
@@ -74,16 +79,20 @@
 
 	async function fetchTickets() {
 		ticketsLoading = true;
+		ticketsError = '';
 		try {
 			tickets = await getTicketTypes(eventId);
 		} catch (e: any) {
 			console.error('Failed to fetch tickets:', e.message);
+			ticketsError = e?.message || 'Could not load your ticket types.';
 			tickets = [];
 		} finally {
 			ticketsLoading = false;
 		}
 	}
 
+	// Mutation failures used to reach only the console; the popovers stayed
+	// open with no explanation. The server's message now reaches the organizer.
 	async function handleToggleRequireApproval(ticket: any) {
 		const newVal = !ticket.requiresApproval;
 		try {
@@ -92,6 +101,7 @@
 			tickets = [...tickets];
 		} catch (e: any) {
 			console.error('Failed to toggle approval:', e.message);
+			toast.error(e?.message || 'Could not change approval for this ticket.');
 		}
 	}
 
@@ -103,6 +113,7 @@
 			menuOpen = null;
 		} catch (e: any) {
 			console.error('Failed to delete ticket:', e.message);
+			toast.error(e?.message || 'Could not delete this ticket type.');
 		}
 	}
 
@@ -114,6 +125,7 @@
 			showRegistrationStatusModal = false;
 		} catch (e: any) {
 			console.error('Failed to update registration status:', e.message);
+			toast.error(e?.message || 'Could not update registration status.');
 		}
 	}
 
@@ -127,6 +139,7 @@
 			showCapacityModal = false;
 		} catch (e: any) {
 			console.error('Failed to update capacity:', e.message);
+			toast.error(e?.message || 'Could not update the event capacity.');
 		}
 	}
 
@@ -140,7 +153,13 @@
 			showGroupRegisterModal = false;
 		} catch (e: any) {
 			console.error('Failed to update group registration:', e.message);
+			toast.error(e?.message || 'Could not update group registration.');
 		}
+	}
+
+	// Escape closes an open ticket "…" menu. Dialogs stop the key before it gets here.
+	function handleWindowKeydown(e: KeyboardEvent) {
+		if (e.key === 'Escape' && menuOpen !== null && !e.defaultPrevented) menuOpen = null;
 	}
 
 	function handleTicketCreated() {
@@ -183,12 +202,18 @@
 	}
 </script>
 
+<svelte:window on:keydown={handleWindowKeydown} />
+
 <div class="">
 	<!-- Action Buttons -->
 	<div class="mb-6 flex w-full flex-wrap gap-3">
 		<!-- Registration Status Button -->
 		<div class="relative w-full md:w-fit" use:clickOutside={() => { showRegistrationStatusModal = false; }}>
 			<button
+				type="button"
+				aria-haspopup="dialog"
+				aria-expanded={showRegistrationStatusModal}
+				aria-controls="registration-status"
 				on:click={() => (showRegistrationStatusModal = !showRegistrationStatusModal)}
 				class="flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit"
 			>
@@ -215,6 +240,10 @@
 		<!-- Event Capacity Button -->
 		<div class="relative w-full md:w-fit" use:clickOutside={() => { showCapacityModal = false; }}>
 			<button
+				type="button"
+				aria-haspopup="dialog"
+				aria-expanded={showCapacityModal}
+				aria-controls="capacity-popover"
 				on:click={() => (showCapacityModal = !showCapacityModal)}
 				class="flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium sm:min-w-70 md:w-fit"
 			>
@@ -241,6 +270,10 @@
 		<!-- Group Registration Button -->
 		<div class="relative w-full md:w-fit" use:clickOutside={() => { showGroupRegisterModal = false; }}>
 			<button
+				type="button"
+				aria-haspopup="dialog"
+				aria-expanded={showGroupRegisterModal}
+				aria-controls="group-registration-popover"
 				on:click={() => (showGroupRegisterModal = !showGroupRegisterModal)}
 				class="flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit"
 			>
@@ -271,22 +304,29 @@
 			<h2 class="text-lg font-semibold">Tickets</h2>
 			<div class="flex items-center gap-2">
 				<button
+					type="button"
+					aria-haspopup="dialog"
 					on:click={() => { editingTicket = null; showCreateTicketModal = true; }}
 					class="flex w-fit items-center gap-1 rounded-md bg-[#EBECED] px-3 py-2 text-xs font-medium text-[#616265] transition-colors hover:bg-gray-200 md:text-sm"
 				>
 					<Icon icon="mdi:plus" class="text-xl" />
 					New Ticket Type
 				</button>
-				<button aria-label="layout" class="rounded bg-[#EBECED] p-2" on:click={toggleLayout}>
+				<button
+					type="button"
+					aria-label={layout === 'grid' ? 'Show tickets as a list' : 'Show tickets as a grid'}
+					class="relative rounded bg-[#EBECED] p-2 after:absolute after:-inset-1.5"
+					on:click={toggleLayout}
+				>
 					{#if layout !== 'grid'}
-						<svg width="17" height="17" viewBox="0 0 17 17" fill="none" xmlns="http://www.w3.org/2000/svg">
+						<svg width="17" height="17" viewBox="0 0 17 17" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 							<path d="M3.4334 6.86928H4.80697C6.18054 6.86928 6.86732 6.18249 6.86732 4.80892V3.43535C6.86732 2.06178 6.18054 1.375 4.80697 1.375H3.4334C2.05983 1.375 1.37305 2.06178 1.37305 3.43535V4.80892C1.37305 6.18249 2.05983 6.86928 3.4334 6.86928Z" stroke="#626265" stroke-width="1.12383" stroke-miterlimit="10" stroke-linecap="round" stroke-linejoin="round"/>
 							<path d="M11.6746 6.86928H13.0482C14.4218 6.86928 15.1085 6.18249 15.1085 4.80892V3.43535C15.1085 2.06178 14.4218 1.375 13.0482 1.375H11.6746C10.301 1.375 9.61426 2.06178 9.61426 3.43535V4.80892C9.61426 6.18249 10.301 6.86928 11.6746 6.86928Z" stroke="#626265" stroke-width="1.12383" stroke-miterlimit="10" stroke-linecap="round" stroke-linejoin="round"/>
 							<path d="M11.6746 15.1115H13.0482C14.4218 15.1115 15.1085 14.4247 15.1085 13.0511V11.6775C15.1085 10.304 14.4218 9.61719 13.0482 9.61719H11.6746C10.301 9.61719 9.61426 10.304 9.61426 11.6775V13.0511C9.61426 14.4247 10.301 15.1115 11.6746 15.1115Z" stroke="#626265" stroke-width="1.12383" stroke-miterlimit="10" stroke-linecap="round" stroke-linejoin="round"/>
 							<path d="M3.4334 15.1115H4.80697C6.18054 15.1115 6.86732 14.4247 6.86732 13.0511V11.6775C6.86732 10.304 6.18054 9.61719 4.80697 9.61719H3.4334C2.05983 9.61719 1.37305 10.304 1.37305 11.6775V13.0511C1.37305 14.4247 2.05983 15.1115 3.4334 15.1115Z" stroke="#626265" stroke-width="1.12383" stroke-miterlimit="10" stroke-linecap="round" stroke-linejoin="round"/>
 						</svg>
 					{:else}
-						<svg width="17" height="12" viewBox="0 0 18 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+						<svg width="17" height="12" viewBox="0 0 18 12" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 							<rect x="1.5" y="10.5" width="13.5" height="1.5" fill="#626265" />
 							<rect x="1.5" width="13.5" height="1.5" fill="#626265" />
 							<rect x="7.5" y="5.25" width="9.75" height="1.5" fill="#626265" />
@@ -297,24 +337,38 @@
 			</div>
 		</div>
 
-		<!-- Start Selling Banner -->
-		<div class="mb-4 rounded-lg border p-4">
-			<div class="flex flex-col items-start justify-between gap-3 lg:flex-row lg:items-center">
-				<div class="flex flex-col items-start gap-2 lg:flex-row lg:items-center">
-					<img src="/get-ticket.svg" alt="get-ticket" />
-					<p class="text-sm text-gray-600">
-						<span class="font-medium text-black">Start Selling.</span>
-						Collect payments by creating a Stripe account. Receive payouts daily. Set up in under 5 minutes.
-					</p>
-				</div>
-				<div class="flex w-full items-center gap-2 lg:w-fit">
-					<a class="flex w-full items-center justify-center gap-1 rounded-md bg-[#EBECED] px-3 py-2 text-xs font-medium text-[#616265] transition-colors hover:bg-gray-200 md:w-fit md:text-sm">
-						Get Started
-					</a>
-					<button><Icon icon="mdi:close" class="h-4 w-4 text-gray-600" /></button>
+		<!-- Start Selling Banner. "Get Started" had no href and the close button no
+		     handler; the copy also promised a Stripe account. Payouts go to a bank
+		     account added under Settings → Payments, so that is where it links. -->
+		{#if showSellingBanner}
+			<div class="mb-4 rounded-lg border p-4">
+				<div class="flex flex-col items-start justify-between gap-3 lg:flex-row lg:items-center">
+					<div class="flex flex-col items-start gap-2 lg:flex-row lg:items-center">
+						<img src="/get-ticket.svg" alt="" />
+						<p class="text-sm text-gray-600">
+							<span class="font-medium text-black">Start Selling.</span>
+							Add a bank account to receive payouts from your paid tickets.
+						</p>
+					</div>
+					<div class="flex w-full items-center gap-2 lg:w-fit">
+						<a
+							href="/settings?tab=payments"
+							class="flex min-h-[44px] w-full items-center justify-center gap-1 rounded-md bg-[#EBECED] px-3 py-2 text-xs font-medium text-[#616265] transition-colors hover:bg-gray-200 md:w-fit md:text-sm"
+						>
+							Get Started
+						</a>
+						<button
+							type="button"
+							aria-label="Dismiss"
+							class="flex h-11 w-11 shrink-0 items-center justify-center rounded-md hover:bg-gray-100"
+							on:click={() => (showSellingBanner = false)}
+						>
+							<Icon icon="mdi:close" class="h-4 w-4 text-gray-600" />
+						</button>
+					</div>
 				</div>
 			</div>
-		</div>
+		{/if}
 
 		{#if ticketsLoading}
 			<!-- Skeleton Loader for tickets -->
@@ -340,6 +394,12 @@
 					</div>
 				{/each}
 			</div>
+		{:else if ticketsError}
+			<InlineRetry
+				message="Couldn't load your ticket types"
+				detail={ticketsError}
+				onRetry={fetchTickets}
+			/>
 		{:else if tickets.length > 0}
 			<!-- Grid View -->
 			{#if layout === 'grid'}
@@ -356,15 +416,21 @@
 									{/if}
 								</div>
 								<div class="relative" use:clickOutside={() => { if (menuOpen === ticket.id) menuOpen = null; }}>
-									<button on:click={() => toggleMenu(ticket.id)} class="rounded p-1 hover:bg-gray-100">
+									<button
+										type="button"
+										aria-label="Options for {ticket.name}"
+										aria-expanded={menuOpen === ticket.id}
+										on:click={() => toggleMenu(ticket.id)}
+										class="relative rounded p-1 hover:bg-gray-100 after:absolute after:-inset-2"
+									>
 										<Icon icon="mdi:dots-horizontal" class="h-5 w-5 text-gray-500" />
 									</button>
 									{#if menuOpen === ticket.id}
 										<div class="absolute right-0 z-50 mt-2 w-35 rounded-md border border-gray-200 bg-white p-1 shadow-md">
-											<button on:click={() => openEditTicket(ticket)} class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[#F0F0F0]">
+											<button type="button" aria-haspopup="dialog" on:click={() => openEditTicket(ticket)} class="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[#F0F0F0]">
 												<Icon icon="mdi:pencil-outline" class="h-4 w-4 text-gray-500" /> Edit
 											</button>
-											<button on:click={() => { showDeleteTicket = ticket.id; menuOpen = null; }} class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[#F0F0F0]">
+											<button type="button" aria-haspopup="dialog" on:click={() => { showDeleteTicket = ticket.id; menuOpen = null; }} class="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[#F0F0F0]">
 												<Icon icon="mdi:trash-can-outline" class="h-4 w-4" /> Delete
 											</button>
 										</div>
@@ -380,8 +446,11 @@
 									<img src="/information.svg" alt="" />
 								</div>
 								<button
-									aria-label="toggle"
-									class="relative h-6 w-10 rounded-full transition-colors duration-300"
+									type="button"
+									role="switch"
+									aria-checked={!!ticket.requiresApproval}
+									aria-label="Require approval for {ticket.name}"
+									class="relative h-6 w-10 rounded-full transition-colors duration-300 after:absolute after:-inset-2.5"
 									class:bg-gray-300={!ticket.requiresApproval}
 									class:bg-gray-800={ticket.requiresApproval}
 									on:click={() => handleToggleRequireApproval(ticket)}
@@ -416,8 +485,8 @@
 								</div>
 								<div class="flex items-center gap-1.5">
 									<div class="flex -space-x-1.5">
-										<img src="/rondwell-attendee.png" alt="Attendee" class="h-5 w-5 rounded-full border border-white object-cover" />
-										<img src="/rondwell-attendee.png" alt="Attendee" class="h-5 w-5 rounded-full border border-white object-cover" />
+										<img src="/rondwell-attendee.png" alt="" class="h-5 w-5 rounded-full border border-white object-cover" />
+										<img src="/rondwell-attendee.png" alt="" class="h-5 w-5 rounded-full border border-white object-cover" />
 									</div>
 									<span class="text-sm text-gray-500">
 										{ticket.registeredCount ?? 0} Registered
@@ -472,21 +541,21 @@
 							<div class="flex w-full items-center justify-between gap-3 pl-7 lg:w-fit lg:justify-center lg:pl-0">
 								<div class="flex items-center gap-1.5 text-sm text-[#A9AAAA]">
 									<div class="flex -space-x-1.5">
-										<img src="/rondwell-attendee.png" alt="Attendee" class="h-5 w-5 rounded-full border border-white object-cover" />
-										<img src="/rondwell-attendee.png" alt="Attendee" class="h-5 w-5 rounded-full border border-white object-cover" />
+										<img src="/rondwell-attendee.png" alt="" class="h-5 w-5 rounded-full border border-white object-cover" />
+										<img src="/rondwell-attendee.png" alt="" class="h-5 w-5 rounded-full border border-white object-cover" />
 									</div>
 									{ticket.registeredCount ?? 0} Registered
 								</div>
 								<div class="relative" use:clickOutside={() => { if (menuOpen === ticket.id) menuOpen = null; }}>
-									<button on:click={() => toggleMenu(ticket.id)} class="rounded p-1 hover:bg-gray-100">
+									<button type="button" aria-label="Options for {ticket.name}" aria-expanded={menuOpen === ticket.id} on:click={() => toggleMenu(ticket.id)} class="relative rounded p-1 hover:bg-gray-100 after:absolute after:-inset-2">
 										<Icon icon="mdi:dots-horizontal" class="h-5 w-5 text-gray-500" />
 									</button>
 									{#if menuOpen === ticket.id}
 										<div class="absolute right-0 z-50 mt-2 w-35 rounded-md border border-gray-200 bg-white p-1 shadow-md">
-											<button on:click={() => openEditTicket(ticket)} class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[#F0F0F0]">
+											<button type="button" aria-haspopup="dialog" on:click={() => openEditTicket(ticket)} class="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[#F0F0F0]">
 												<Icon icon="mdi:pencil-outline" class="h-4 w-4 text-gray-500" /> Edit
 											</button>
-											<button on:click={() => { showDeleteTicket = ticket.id; menuOpen = null; }} class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[#F0F0F0]">
+											<button type="button" aria-haspopup="dialog" on:click={() => { showDeleteTicket = ticket.id; menuOpen = null; }} class="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[#F0F0F0]">
 												<Icon icon="mdi:trash-can-outline" class="h-4 w-4" /> Delete
 											</button>
 										</div>
@@ -520,7 +589,6 @@
 	waitlistEnabled={waitlistEnabled}
 	existingTickets={tickets}
 	isMultiDay={eventData?.isMultiDay ?? false}
-	eventStartDate={eventData?.startDateTime ? new Date(eventData.startDateTime) : null}
 	eventEndDate={eventData?.endDateTime ? new Date(eventData.endDateTime) : null}
 	onSuccess={handleTicketCreated}
 />

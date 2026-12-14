@@ -3,6 +3,10 @@
 	import { fade, scale } from 'svelte/transition';
 	import Icon from '@iconify/svelte';
 	import { portal } from '$lib/utils/portal';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import {
 		createWebhook,
 		deleteWebhook,
@@ -30,6 +34,8 @@
 
 	let endpoints: WebhookEndpointItem[] = [];
 	let loading = true;
+	// Shown instead of the empty state, which a failed load would fake.
+	let loadError = '';
 	let showCreate = false;
 	let creating = false;
 	let url = '';
@@ -40,15 +46,31 @@
 	let activeDeliveriesFor: string | null = null;
 	let deliveries: any[] = [];
 
+	// Deletion is confirmed first. DELETE /developers/webhooks/:id removes the
+	// endpoint document outright: the receiving server simply stops hearing from
+	// us, and any delivery still queued or waiting on a retry dead-letters
+	// ("Endpoint missing or disabled") instead of ever arriving. One dialog for
+	// the whole list, driven by `pendingDelete` — never one per row.
+	let pendingDelete: WebhookEndpointItem | null = null;
+	let deleting = false;
+	let deleteError = '';
+
 	async function load() {
 		loading = true;
+		loadError = '';
 		try {
 			endpoints = await listWebhooks();
 		} catch (e: any) {
-			toast.error(e?.message || 'Failed to load webhooks');
+			loadError = e?.message || 'Failed to load webhooks';
+			reportNonFatal('settings-developers:webhooks', e);
 		} finally {
 			loading = false;
 		}
+	}
+
+	function closeCreate() {
+		if (creating) return;
+		showCreate = false;
 	}
 
 	onMount(load);
@@ -102,20 +124,127 @@
 			return;
 		}
 		activeDeliveriesFor = epId;
-		deliveries = await listWebhookDeliveries(epId);
+		deliveries = [];
+		try {
+			deliveries = await listWebhookDeliveries(epId);
+		} catch (e: any) {
+			reportNonFatal('settings-developers:webhook-deliveries', e);
+			toast.error(e?.message || "Couldn't load deliveries for this endpoint.");
+			activeDeliveriesFor = null;
+		}
 	}
 
 	async function handleReplay(epId: string, deliveryId: string) {
-		await replayWebhookDelivery(epId, deliveryId);
-		toast.success('Replay triggered');
-		deliveries = await listWebhookDeliveries(epId);
+		try {
+			await replayWebhookDelivery(epId, deliveryId);
+			toast.success('Replay triggered');
+		} catch (e: any) {
+			toast.error(e?.message || 'Replay failed');
+			return;
+		}
+		try {
+			deliveries = await listWebhookDeliveries(epId);
+		} catch (e) {
+			reportNonFatal('settings-developers:webhook-deliveries-refresh', e);
+		}
 	}
 
-	function copySecret(secret: string) {
-		navigator.clipboard?.writeText(secret);
-		copiedSecret = true;
-		toast.success('Signing secret copied');
-		setTimeout(() => (copiedSecret = false), 2000);
+	function requestDelete(ep: WebhookEndpointItem) {
+		pendingDelete = ep;
+		deleteError = '';
+	}
+
+	function closeDelete() {
+		if (deleting) return;
+		pendingDelete = null;
+		deleteError = '';
+	}
+
+	async function confirmDelete() {
+		const target = pendingDelete;
+		if (!target || deleting) return;
+		deleting = true;
+		deleteError = '';
+		try {
+			await deleteWebhook(target.id);
+			pendingDelete = null;
+			if (activeDeliveriesFor === target.id) {
+				activeDeliveriesFor = null;
+				deliveries = [];
+			}
+			toast.success(`Webhook endpoint deleted. Rondwell will no longer send events to ${target.url}.`);
+			await load();
+			dispatch('changed');
+		} catch (e: any) {
+			// Stay open: the endpoint is still live, and the dialog is where it is named.
+			deleteError = e?.message || 'Failed to delete webhook endpoint';
+		} finally {
+			deleting = false;
+		}
+	}
+
+	function hostOf(rawUrl: string): string {
+		try {
+			return new URL(rawUrl).host || rawUrl;
+		} catch {
+			return rawUrl;
+		}
+	}
+
+	function formatWhen(iso?: string): string {
+		if (!iso) return '';
+		const d = new Date(iso);
+		if (Number.isNaN(d.getTime())) return '';
+		return d.toLocaleDateString(undefined, {
+			day: 'numeric',
+			month: 'short',
+			year: 'numeric',
+			hour: 'numeric',
+			minute: '2-digit',
+		});
+	}
+
+	function describeDeleteImpact(ep: WebhookEndpointItem): string {
+		const parts: string[] = [];
+
+		const count = ep.events.length;
+		const preview = ep.events.slice(0, 3).join(', ');
+		parts.push(
+			`${count} subscribed event ${count === 1 ? 'type' : 'types'}` +
+				`${preview ? ` (${preview}${count > 3 ? `, +${count - 3} more` : ''})` : ''} stop reaching this URL.`,
+		);
+
+		const lastDelivery = formatWhen(ep.lastDeliveryAt);
+		if (lastDelivery) parts.push(`Last delivery attempt: ${lastDelivery}.`);
+
+		parts.push(
+			'This panel also loses the endpoint’s delivery log, so past events can no longer be replayed from here, and a re-created endpoint gets a brand-new signing secret you would have to deploy to your receiver.',
+		);
+
+		if (ep.enabled) {
+			parts.push('Pause keeps the endpoint and its current signing secret so you can switch it back on later.');
+		}
+
+		return parts.join(' ');
+	}
+
+	$: deleteTitle = pendingDelete ? `Delete the webhook to ${hostOf(pendingDelete.url)}?` : '';
+	$: deleteMessage = !pendingDelete
+		? ''
+		: `Rondwell stops sending events to ${pendingDelete.url} the moment you confirm. Deliveries that are queued or waiting on a retry are dropped — they get marked undeliverable instead of ever arriving — and your server gets no notice that the subscription is gone.`;
+	$: deleteDetail = pendingDelete ? describeDeleteImpact(pendingDelete) : '';
+
+	async function copySecret(secret: string) {
+		// The signing secret is shown once; only confirm a copy that happened.
+		try {
+			await navigator.clipboard.writeText(secret);
+			copiedSecret = true;
+			toast.success('Signing secret copied');
+			setTimeout(() => (copiedSecret = false), 2000);
+		} catch (e) {
+			reportNonFatal('settings-developers:copy-webhook-secret', e);
+			toast.error("Couldn't copy. Select the secret and copy it manually before dismissing.");
+		}
 	}
 </script>
 
@@ -172,6 +301,8 @@
 
 	{#if loading}
 		<div class="h-32 animate-pulse rounded-2xl border border-gray-200/70 bg-white"></div>
+	{:else if loadError}
+		<InlineRetry message="We couldn't load your webhook endpoints." detail={loadError} onRetry={load} />
 	{:else if endpoints.length === 0}
 		<div class="rounded-3xl border border-dashed border-gray-300 bg-white px-6 py-12 text-center">
 			<div class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/10 text-sky-600">
@@ -253,11 +384,7 @@
 							</button>
 							<button
 								type="button"
-								on:click={async () => {
-									await deleteWebhook(ep.id);
-									await load();
-									dispatch('changed');
-								}}
+								on:click={() => requestDelete(ep)}
 								class="rounded-xl border border-rose-200 bg-rose-50/60 px-3 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
 							>
 								Delete
@@ -301,23 +428,26 @@
 </div>
 
 {#if showCreate}
-	<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 	<div
 		use:portal
+		use:modal={{ onClose: closeCreate, closeOnEscape: !creating, disabled: creating, initialFocus: '#webhook-url' }}
 		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-4 backdrop-blur-sm"
 		role="dialog"
 		aria-modal="true"
-		aria-label="Add webhook endpoint"
-		tabindex="-1"
-		on:click={() => (showCreate = false)}
-		on:keydown={(e) => e.key === 'Escape' && (showCreate = false)}
+		aria-labelledby="webhooks-create-title"
 		transition:fade={{ duration: 140 }}
 	>
-		<!-- svelte-ignore a11y-click-events-have-key-events -->
-		<!-- svelte-ignore a11y-no-static-element-interactions -->
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={creating}
+			on:click={closeCreate}
+		></button>
 		<div
-			class="flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-2xl"
-			on:click|stopPropagation
+			class="relative z-10 flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-2xl"
 			transition:scale={{ duration: 160, start: 0.97 }}
 		>
 			<div class="flex items-start justify-between gap-4 border-b border-gray-100 px-6 py-5">
@@ -326,15 +456,16 @@
 						<Icon icon="solar:routing-3-bold-duotone" class="h-5 w-5" />
 					</span>
 					<div>
-						<h3 class="text-base font-bold text-[#17161E]">Add Webhook Endpoint</h3>
+						<h3 id="webhooks-create-title" class="text-base font-bold text-[#17161E]">Add Webhook Endpoint</h3>
 						<p class="text-xs text-gray-500">Subscribe to real-time Rondwell event and ticketing lifecycle events.</p>
 					</div>
 				</div>
 				<button
 					type="button"
-					on:click={() => (showCreate = false)}
-					aria-label="Close modal"
-					class="flex h-8 w-8 items-center justify-center rounded-xl text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+					on:click={closeCreate}
+					disabled={creating}
+					aria-label="Close"
+					class="flex h-9 w-9 items-center justify-center rounded-xl text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50"
 				>
 					<Icon icon="solar:close-circle-linear" class="h-5 w-5" />
 				</button>
@@ -390,7 +521,7 @@
 			</div>
 
 			<div class="flex justify-end gap-2.5 border-t border-gray-100 bg-gray-50/70 px-6 py-4">
-				<button type="button" on:click={() => (showCreate = false)} class="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-50">
+				<button type="button" on:click={closeCreate} disabled={creating} class="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50">
 					Cancel
 				</button>
 				<button
@@ -405,3 +536,17 @@
 		</div>
 	</div>
 {/if}
+
+<!-- One delete dialog for the whole list, outside the {#each} and driven by `pendingDelete`. -->
+<ConfirmModal
+	open={!!pendingDelete}
+	title={deleteTitle}
+	message={deleteMessage}
+	detail={deleteDetail}
+	confirmLabel="Delete endpoint"
+	danger
+	busy={deleting}
+	errorMessage={deleteError || null}
+	onConfirm={confirmDelete}
+	onCancel={closeDelete}
+/>

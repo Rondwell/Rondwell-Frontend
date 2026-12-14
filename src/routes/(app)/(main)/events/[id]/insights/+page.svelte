@@ -24,6 +24,14 @@
 	} from '$lib/utils/eventReport';
 	import EventReportDocument from '$lib/components/report/EventReportDocument.svelte';
 	import ReportFormatModal from '$lib/components/report/ReportFormatModal.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import {
+		FEEDBACK_RATINGS,
+		getFeedbackResponses,
+		type FeedbackResponse,
+		type FeedbackSummary
+	} from '$lib/services/eventEmailSettings.services';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	$: eventId = $page.params.id ?? '';
 
@@ -49,8 +57,10 @@
 			icon: `<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10 1.66406L12.575 6.88073L18.3333 7.72573L14.1667 11.7841L15.15 17.5174L10 14.8091L4.85 17.5174L5.83333 11.7841L1.66667 7.72573L7.425 6.88073L10 1.66406Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 		},
 		{
+			// P2-13 — named for what it shows: post-event feedback. There is no
+			// survey builder; the old label and "Coming soon" promised one.
 			id: 'surveys',
-			label: 'Surveys & Feedback',
+			label: 'Feedback',
 			icon: `<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M18.3327 8.33073V12.4974C18.3327 16.6641 16.666 18.3307 12.4993 18.3307H7.49935C3.33268 18.3307 1.66602 16.6641 1.66602 12.4974V7.4974C1.66602 3.33073 3.33268 1.66406 7.49935 1.66406H11.666" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M18.3327 8.33073H14.9993C12.4993 8.33073 11.666 7.4974 11.666 4.9974V1.66406L18.3327 8.33073Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.83398 10.8359H10.834" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.83398 14.1641H9.16732" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 		}
 	];
@@ -194,6 +204,73 @@
 	function fmtPercent(n: number | undefined): string {
 		if (!n) return '0%';
 		return n.toFixed(1) + '%';
+	}
+
+	/* ─────────────────── Feedback tab ───────────────────
+	 * P2-13 — real responses to the post-event feedback email (the tab used
+	 * to say "Coming soon"). Loaded the first time the tab is opened.
+	 */
+	const FEEDBACK_PAGE_SIZE = 10;
+	let feedbackSummary: FeedbackSummary | null = null;
+	let feedbackResponses: FeedbackResponse[] = [];
+	let feedbackPage = 0;
+	let feedbackTotalPages = 0;
+	let feedbackLoading = false;
+	let feedbackError = '';
+	let feedbackRequested = false;
+	let feedbackLoadingMore = false;
+	let feedbackMoreError = '';
+
+	$: if (activeTab === 'surveys' && eventId && !feedbackRequested) {
+		feedbackRequested = true;
+		void loadFeedback();
+	}
+
+	async function loadFeedback() {
+		feedbackLoading = true;
+		feedbackError = '';
+		try {
+			const data = await getFeedbackResponses(eventId, { page: 1, limit: FEEDBACK_PAGE_SIZE });
+			feedbackSummary = data.summary ?? null;
+			feedbackResponses = data.responses ?? [];
+			feedbackPage = data.page ?? 1;
+			feedbackTotalPages = data.totalPages ?? 1;
+		} catch (e: any) {
+			feedbackError = e?.message || 'Feedback could not be loaded.';
+			reportNonFatal('event-insights:feedback', e, { eventId });
+		} finally {
+			feedbackLoading = false;
+		}
+	}
+
+	async function loadMoreFeedback() {
+		if (feedbackLoadingMore || feedbackPage >= feedbackTotalPages) return;
+		feedbackLoadingMore = true;
+		feedbackMoreError = '';
+		try {
+			const data = await getFeedbackResponses(eventId, {
+				page: feedbackPage + 1,
+				limit: FEEDBACK_PAGE_SIZE
+			});
+			feedbackResponses = [...feedbackResponses, ...(data.responses ?? [])];
+			feedbackPage = data.page ?? feedbackPage + 1;
+			feedbackTotalPages = data.totalPages ?? feedbackTotalPages;
+		} catch (e: any) {
+			feedbackMoreError = e?.message || 'More responses could not be loaded.';
+		} finally {
+			feedbackLoadingMore = false;
+		}
+	}
+
+	function feedbackRating(rating: number) {
+		return FEEDBACK_RATINGS.find((r) => r.value === Math.round(rating)) ?? null;
+	}
+
+	function fmtFeedbackDate(iso: string): string {
+		const d = new Date(iso);
+		return Number.isNaN(d.getTime())
+			? ''
+			: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 	}
 </script>
 
@@ -559,13 +636,121 @@
 			</div>
 		</div>
 	{:else if activeTab === 'surveys'}
-		<div class="h-70 flex flex-col items-center justify-center">
-			<Icon icon="mdi:clipboard-text-outline" class="mb-3 text-6xl text-gray-300" />
-			<p class="text-lg font-medium text-[#A2ACB2]">Surveys & Feedback</p>
-			<p class="mt-1 text-center text-sm text-gray-400">
-				Create surveys and collect feedback from your event attendees. Coming soon.
-			</p>
-		</div>
+		<!-- P2-13 — post-event feedback, read from the feedback email's responses. -->
+		{#if feedbackLoading}
+			<div class="space-y-4" aria-busy="true">
+				<div class="grid gap-4 md:grid-cols-3">
+					{#each [1, 2, 3] as _}
+						<div class="h-36 animate-pulse rounded-xl bg-gray-100"></div>
+					{/each}
+				</div>
+				{#each [1, 2, 3] as _}
+					<div class="h-16 animate-pulse rounded-xl bg-gray-100"></div>
+				{/each}
+			</div>
+		{:else if feedbackError}
+			<InlineRetry message="Feedback couldn't be loaded." detail={feedbackError} onRetry={loadFeedback} />
+		{:else if !feedbackSummary || feedbackSummary.total === 0}
+			<div class="flex flex-col items-center justify-center rounded-xl bg-white px-6 py-12 text-center shadow-sm">
+				<Icon icon="mdi:message-star-outline" class="mb-3 text-6xl text-gray-300" />
+				<p class="text-lg font-medium text-[#A2ACB2]">No feedback yet</p>
+				<p class="mt-1 max-w-md text-sm text-gray-400">
+					Feedback is collected after the event, when the post-event feedback email is turned on.
+					Ratings and comments appear here as attendees respond.
+				</p>
+				<a
+					href="/events/{eventId}/registration?tab=email_blasts"
+					class="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1F2937] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-black"
+				>
+					<Icon icon="mdi:email-outline" class="h-4 w-4" />
+					Set up the feedback email
+				</a>
+			</div>
+		{:else}
+			{@const avgRating = feedbackSummary.averageRating !== null ? feedbackRating(feedbackSummary.averageRating) : null}
+			<div class="space-y-6">
+				<div class="grid gap-4 md:grid-cols-3">
+					<div class="rounded-xl bg-white p-5 shadow-sm">
+						<p class="text-xs uppercase text-gray-500">Average rating</p>
+						<p class="mt-1 text-3xl font-bold">
+							{feedbackSummary.averageRating?.toFixed(1) ?? '—'}
+							<span class="text-base font-normal text-gray-400">/ 5</span>
+						</p>
+						{#if avgRating}
+							<p class="mt-1 text-sm text-gray-500">
+								<span aria-hidden="true">{avgRating.emoji}</span>
+								{avgRating.label}
+							</p>
+						{/if}
+					</div>
+					<div class="rounded-xl bg-white p-5 shadow-sm">
+						<p class="text-xs uppercase text-gray-500">Responses</p>
+						<p class="mt-1 text-3xl font-bold">{fmt(feedbackSummary.total)}</p>
+						<p class="mt-1 text-xs text-gray-400">
+							{feedbackSummary.withComments} with a comment
+						</p>
+					</div>
+					<div class="rounded-xl bg-white p-5 shadow-sm">
+						<p class="mb-3 text-xs uppercase text-gray-500">Rating breakdown</p>
+						<ul class="space-y-1.5">
+							{#each [...FEEDBACK_RATINGS].reverse() as r (r.value)}
+								{@const count = feedbackSummary.distribution?.[r.value - 1] ?? 0}
+								{@const pct = feedbackSummary.total > 0 ? (count / feedbackSummary.total) * 100 : 0}
+								<li class="flex items-center gap-2 text-xs">
+									<span class="w-5 text-center text-base" aria-hidden="true">{r.emoji}</span>
+									<span class="sr-only">{r.label}:</span>
+									<div class="h-2 flex-1 overflow-hidden rounded-full bg-gray-100" aria-hidden="true">
+										<div
+											class="h-full rounded-full bg-gradient-to-r from-[#DB3EC6] to-[#513BE2]"
+											style="width: {pct}%"
+										></div>
+									</div>
+									<span class="w-8 text-right text-gray-500">{count}</span>
+								</li>
+							{/each}
+						</ul>
+					</div>
+				</div>
+
+				<div class="rounded-xl bg-white p-6 shadow-sm">
+					<h3 class="mb-4 text-lg font-medium">Latest responses</h3>
+					<ul class="space-y-2">
+						{#each feedbackResponses as r (r._id)}
+							{@const rating = feedbackRating(r.rating)}
+							<li class="rounded-xl border border-gray-100 bg-[#FDFDFD] p-3.5">
+								<div class="flex items-start gap-3">
+									<span class="text-2xl leading-none" aria-hidden="true">{rating?.emoji ?? '🙂'}</span>
+									<div class="min-w-0 flex-1">
+										<p class="truncate text-sm font-medium text-gray-800">
+											{r.attendeeName || r.attendeeEmail}
+										</p>
+										<p class="text-xs text-gray-500">
+											Rated {r.rating}/5{rating ? ` · ${rating.label}` : ''}
+										</p>
+										{#if r.comment}
+											<p class="mt-1 text-sm whitespace-pre-line text-[#5C5D67]">{r.comment}</p>
+										{/if}
+										<p class="mt-1 text-[11px] text-gray-400">{fmtFeedbackDate(r.submittedAt)}</p>
+									</div>
+								</div>
+							</li>
+						{/each}
+					</ul>
+					{#if feedbackMoreError}
+						<InlineRetry class="mt-3" compact message={feedbackMoreError} onRetry={loadMoreFeedback} />
+					{:else if feedbackPage < feedbackTotalPages}
+						<button
+							type="button"
+							on:click={loadMoreFeedback}
+							disabled={feedbackLoadingMore}
+							class="mt-4 min-h-[44px] w-full rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
+						>
+							{feedbackLoadingMore ? 'Loading…' : 'Show more responses'}
+						</button>
+					{/if}
+				</div>
+			</div>
+		{/if}
 	{/if}
 </div>
 

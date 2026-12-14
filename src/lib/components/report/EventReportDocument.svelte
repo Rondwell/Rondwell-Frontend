@@ -18,6 +18,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import type { EventReportSources } from '$lib/utils/eventReport';
 	import { customAnswerLabels, customAnswerValue } from '$lib/utils/eventReport';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import ReportTable from './ReportTable.svelte';
 
 	export let src: EventReportSources | null = null;
@@ -70,8 +71,9 @@
 		if (document.fonts?.ready) {
 			try {
 				await document.fonts.ready;
-			} catch {
-				/* fonts API unavailable — proceed */
+			} catch (err) {
+				// Printing with fallback fonts beats not printing; keep going.
+				reportNonFatal('event-report:fonts', err);
 			}
 		}
 

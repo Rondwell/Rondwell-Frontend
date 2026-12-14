@@ -227,18 +227,13 @@
 				{#each stageCards as { item, offset, origIdx } (item.id)}
 					{@const isFront = offset === 0}
 					{@const isRight = offset === 1}
-					<div
-						role="button"
-						tabindex="0"
+					<!-- `disableLink` makes EventCard render a plain div, so nothing interactive nests in this button. -->
+					<button
+						type="button"
 						aria-label={`Spotlight ${item.tabLabel} event card`}
+						aria-pressed={isFront}
 						on:click={() => selectEdition(origIdx)}
-						on:keydown={(e) => {
-							if (e.key === 'Enter' || e.key === ' ') {
-								e.preventDefault();
-								selectEdition(origIdx);
-							}
-						}}
-						class="deck-card absolute cursor-pointer {isFront
+						class="deck-card absolute block cursor-pointer p-0 text-left {isFront
 							? 'deck-front'
 							: isRight
 								? 'deck-right'
@@ -250,7 +245,7 @@
 							disableLink={true}
 							interactiveTilt={isFront}
 						/>
-					</div>
+					</button>
 				{/each}
 			</div>
 

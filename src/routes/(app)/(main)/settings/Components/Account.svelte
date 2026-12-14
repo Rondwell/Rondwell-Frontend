@@ -1,9 +1,14 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { modal } from '$lib/actions/modal';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getActiveProfile } from '$lib/services/profile.services';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import {
 		begin2FASetup,
 		beginPasskeyRegistration,
+		changePassword,
 		changePrimaryEmail,
 		verifyPrimaryEmailChange,
 		addAdditionalEmail,
@@ -81,8 +86,45 @@
 	let toastType: 'success' | 'error' = 'success';
 	let showDeleteModal = false;
 
+	// ── Confirmed removals (secondary email / passkey) ──────────────────────────
+	// Both used to fire on the first click. They share one dialog rendered at the
+	// bottom of the file, outside every `{#each}`, driven by `pendingRemoval`.
+	type PendingRemoval =
+		| { kind: 'email'; email: string }
+		| { kind: 'passkey'; id: string; name: string };
+
+	// `as` rather than a `: PendingRemoval | null` annotation on purpose: with a
+	// bare `= null` initialiser, control-flow analysis pins the type to `null`
+	// for every later read in this scope (every assignment lives inside a
+	// handler), and `pendingRemoval.kind` stops compiling.
+	let pendingRemoval = null as PendingRemoval | null;
+	let removalBusy = false;
+	let removalError = '';
+
+	// `hasPassword` is only trustworthy once `getMe()` has answered; until then
+	// the password row must not claim either state.
+	let accountStatus: 'loading' | 'ready' | 'error' = 'loading';
+
+	// ── Change password (PUT /profile/password/change) ──────────────────────────
+	// Only offered when the account already has a password. There is no "set a
+	// password" action: the profile setup-request route generates a link without
+	// emailing it, the link targets a /set-password page that does not exist, and
+	// sign-in never asks for a password — so the button could only pretend.
+	let showChangePassword = false;
+	let currentPasswordInput = '';
+	let newPasswordInput = '';
+	let confirmPasswordInput = '';
+	let changingPassword = false;
+	let changePasswordError = '';
+
+	// Same rule as the user service's `validateSetPassword` (8+ chars, upper,
+	// lower, digit). The change route itself does not validate, so the client
+	// holds the line here.
+	const PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/;
+
 	// Passkey state
 	let passkeys: Array<{ id: string; name: string; createdIndex: number; createdAt: string }> = [];
+	let passkeysError = false;
 	let passkeyLoading = false;
 	let passkeyRegistering = false;
 	let passkeyNameInput = '';
@@ -219,16 +261,159 @@
 		}
 	}
 
-	async function handleRemoveEmail(email: string) {
-		removingEmail = email;
+	// ── Confirmed removals ───────────────────────────────────────────────────────
+	function requestRemoveEmail(email: string) {
+		pendingRemoval = { kind: 'email', email };
+		removalError = '';
+	}
+
+	function requestRemovePasskey(pk: { id: string; name: string }) {
+		pendingRemoval = { kind: 'passkey', id: pk.id, name: pk.name };
+		removalError = '';
+	}
+
+	function closeRemoval() {
+		if (removalBusy) return;
+		pendingRemoval = null;
+		removalError = '';
+	}
+
+	async function confirmRemoval() {
+		const target = pendingRemoval;
+		if (!target || removalBusy) return;
+		removalBusy = true;
+		removalError = '';
 		try {
-			const data = await removeAdditionalEmail(email);
-			additionalEmails = data?.additionalEmails ?? additionalEmails.filter((e) => e !== email);
-			showToast('Email removed');
+			if (target.kind === 'email') {
+				removingEmail = target.email;
+				const data = await removeAdditionalEmail(target.email);
+				additionalEmails =
+					data?.additionalEmails ?? additionalEmails.filter((e) => e !== target.email);
+				pendingRemoval = null;
+				showToast(`${target.email} removed from your account`);
+			} else {
+				passkeyLoading = true;
+				await removePasskey(target.id);
+				passkeys = passkeys.filter((p) => p.id !== target.id);
+				pendingRemoval = null;
+				showToast(`Passkey "${target.name}" removed`);
+			}
 		} catch (e: any) {
-			showToast(e.message, 'error');
+			// Keep the dialog open on failure — nothing has changed, and the user
+			// still has the row in front of them to retry or back out.
+			removalError = e?.message || "We couldn't complete that. Please try again.";
 		} finally {
+			removalBusy = false;
 			removingEmail = '';
+			passkeyLoading = false;
+		}
+	}
+
+	// Copy for the shared dialog, driven by how many passkeys are registered.
+	//
+	// Deliberately does NOT offer "or your account password" as a fallback.
+	// `hasPassword` exists on the user record, but a password is not a sign-in
+	// method in this product: `src/routes/auth/+page.svelte` offers only a
+	// one-time code (email/phone), Google, and a passkey. This same component
+	// says as much further down ("You sign in with a one-time email code,
+	// Google or a passkey"). Telling someone removing their LAST passkey that
+	// a password will get them back in is exactly the wrong thing to be wrong
+	// about, so the copy names only the path that always works.
+	$: lastPasskey = pendingRemoval?.kind === 'passkey' && passkeys.length <= 1;
+	$: otherPasskeys = pendingRemoval?.kind === 'passkey' ? Math.max(passkeys.length - 1, 0) : 0;
+
+	$: removalTitle = !pendingRemoval
+		? ''
+		: pendingRemoval.kind === 'email'
+			? `Remove ${pendingRemoval.email}?`
+			: lastPasskey
+				? 'Remove your only passkey?'
+				: `Remove the passkey "${pendingRemoval.name}"?`;
+
+	$: removalMessage = !pendingRemoval
+		? ''
+		: pendingRemoval.kind === 'email'
+			? `${pendingRemoval.email} will be detached from your account. Account and event email all go to your primary address${userEmail ? ` (${userEmail})` : ''}, so what you receive does not change.`
+			: lastPasskey
+				? `"${pendingRemoval.name}" is the only passkey on your account. Removing it ends passwordless sign-in — no device will be able to sign you in with Face ID, Touch ID or a device PIN.`
+				: `"${pendingRemoval.name}" will stop signing you in. Your other ${otherPasskeys} passkey${otherPasskeys === 1 ? '' : 's'} keep working.`;
+
+	$: removalDetail = !pendingRemoval
+		? ''
+		: pendingRemoval.kind === 'email'
+			? 'You can add it back any time by verifying a code sent to it. While it is off your account, another Rondwell account is free to claim that address.'
+			: lastPasskey
+				? `You can still sign in with a one-time code sent to ${userEmail || 'your primary email'}. Register a new passkey from this page whenever you like.`
+				: 'The device that used it falls back to a one-time email code. You can register it again from this page.';
+
+	$: removalConfirmLabel =
+		pendingRemoval?.kind === 'email' ? 'Remove email' : 'Remove passkey';
+
+	// ── Change password handlers ──────────────────────────────────────────────────
+	function openChangePassword() {
+		currentPasswordInput = '';
+		newPasswordInput = '';
+		confirmPasswordInput = '';
+		changePasswordError = '';
+		showChangePassword = true;
+	}
+
+	function closeChangePassword() {
+		if (changingPassword) return;
+		showChangePassword = false;
+		currentPasswordInput = '';
+		newPasswordInput = '';
+		confirmPasswordInput = '';
+		changePasswordError = '';
+	}
+
+	function passwordProblem(): string {
+		if (!currentPasswordInput) return 'Enter your current password.';
+		if (newPasswordInput.length < 8) return 'Your new password must be at least 8 characters long.';
+		if (!PASSWORD_PATTERN.test(newPasswordInput)) {
+			return 'Your new password needs at least one uppercase letter, one lowercase letter and one number.';
+		}
+		if (newPasswordInput === currentPasswordInput) return 'Choose a new password that differs from your current one.';
+		if (newPasswordInput !== confirmPasswordInput) return "The new passwords don't match.";
+		return '';
+	}
+
+	async function handleChangePassword() {
+		if (changingPassword) return;
+		const problem = passwordProblem();
+		if (problem) {
+			changePasswordError = problem;
+			return;
+		}
+		changingPassword = true;
+		changePasswordError = '';
+		try {
+			await changePassword(currentPasswordInput, newPasswordInput);
+			changingPassword = false;
+			closeChangePassword();
+			showToast('Password changed. Your other devices have been signed out.');
+			// The server ends every other session; refresh the device list to match.
+			try {
+				sessions = (await getActiveSessions()) ?? [];
+			} catch (err) {
+				reportNonFatal('settings-account:sessions-after-password-change', err);
+			}
+		} catch (e: any) {
+			changePasswordError = e?.message || "We couldn't change your password. Please try again.";
+		} finally {
+			changingPassword = false;
+		}
+	}
+
+	async function loadPasskeys() {
+		passkeysError = false;
+		try {
+			passkeys = await listPasskeys();
+		} catch (err) {
+			// Without this the card claimed "No passkeys registered yet" on any
+			// network failure, inviting a duplicate registration.
+			passkeysError = true;
+			reportNonFatal('settings-account:passkeys', err);
 		}
 	}
 
@@ -259,7 +444,8 @@
 				secondaryStep = 'verify';
 				showAddEmailInput = true;
 			}
-			hasPassword = user.hasPassword;
+			hasPassword = Boolean(user.hasPassword);
+			accountStatus = 'ready';
 			twoFactorEnabled = user.twoFactorEnabled;
 			sessions = sess ?? [];
 			profileId = ap._id;
@@ -277,10 +463,10 @@
 				website: sl.website ?? ''
 			};
 			setActiveProfile(ap);
-			// Load passkeys
-			try { passkeys = await listPasskeys(); } catch { /* no passkeys */ }
+			await loadPasskeys();
 		} catch (e) {
 			console.error('Failed to load settings', e);
+			if (accountStatus === 'loading') accountStatus = 'error';
 			showToast('Failed to load settings data', 'error');
 		}
 	});
@@ -478,7 +664,7 @@
 					</div>
 					<button
 						type="button"
-						on:click={() => handleRemoveEmail(email)}
+						on:click={() => requestRemoveEmail(email)}
 						disabled={removingEmail === email}
 						class="self-start text-xs font-semibold text-red-600 hover:underline disabled:opacity-50 sm:self-auto"
 					>
@@ -603,7 +789,7 @@
 		<!-- Phone -->
 		<div class="mt-6 border-t border-gray-100 pt-5">
 			<label for="account-phone" class="mb-1 block text-xs font-semibold text-[#3C3B47]">Phone Number</label>
-			<p class="mb-3 text-xs text-[#6B6878]">Manage the phone number you use to sign in and receive SMS updates.</p>
+			<p class="mb-3 text-xs text-[#6B6878]">The phone number linked to your account.</p>
 			<div class="flex max-w-md flex-col gap-2.5 sm:flex-row sm:items-center">
 				<input
 					id="account-phone"
@@ -618,7 +804,10 @@
 						updatingPhone = true;
 						try {
 							await updatePhoneNumber(phoneInput);
-							showToast('Verification sent to new number');
+							// The user service saves the number straight away; its SMS
+							// verification step is not implemented, so don't claim a code was sent.
+							userPhone = phoneInput;
+							showToast('Phone number saved');
 						} catch (e: any) { showToast(e.message, 'error'); } finally { updatingPhone = false; }
 					}}
 					disabled={updatingPhone}
@@ -627,7 +816,6 @@
 					{updatingPhone ? '...' : 'Update'}
 				</button>
 			</div>
-			<p class="mt-2 text-xs text-[#6B6878]">For your security, we will send you a code to verify any change to your phone number.</p>
 		</div>
 	</section>
 
@@ -654,20 +842,27 @@
 						<div>
 							<h3 class="text-sm font-semibold text-[#17161E]">Account Password</h3>
 							<p class="mt-0.5 text-xs text-[#6B6878]">
-								Password sign-in is coming soon. For now, sign in with your email OTP{hasPassword ? '' : ' or a passkey'}.
+								{#if accountStatus === 'loading'}
+									Checking your sign-in methods…
+								{:else if accountStatus === 'error'}
+									We couldn't load your password status. Refresh the page to try again.
+								{:else if hasPassword}
+									Your account has a password. Changing it signs you out on your other devices.
+								{:else}
+									Your account doesn't use a password. You sign in with a one-time email code, Google or a passkey.
+								{/if}
 							</p>
 						</div>
 					</div>
-					<!-- Password setup is deferred — the backend send flow isn't wired on the
-					     profile route yet, so the button is disabled to avoid a no-op click. -->
-					<button
-						type="button"
-						disabled
-						title="Coming soon"
-						class="min-h-[36px] shrink-0 cursor-not-allowed rounded-xl bg-gray-200/80 px-3.5 py-1.5 text-xs font-semibold text-gray-500"
-					>
-						Coming soon
-					</button>
+					{#if accountStatus === 'ready' && hasPassword}
+						<button
+							type="button"
+							on:click={openChangePassword}
+							class="min-h-[38px] w-full shrink-0 rounded-xl border border-gray-200 bg-white px-4 py-2 text-xs font-semibold text-[#17161E] transition hover:border-gray-300 hover:bg-gray-50 sm:w-auto sm:text-sm"
+						>
+							Change password
+						</button>
+					{/if}
 				</div>
 			</div>
 
@@ -844,10 +1039,23 @@
 			<div class="min-w-0 flex-1">
 				<h2 class="text-base font-bold tracking-tight text-[#17161E] sm:text-lg">Passkeys</h2>
 				<p class="mt-0.5 text-xs text-[#6B6878] sm:text-sm">
-					{passkeys.length === 0 ? 'No passkeys registered yet. Add one to enable passwordless sign-in across devices.' : `${passkeys.length} passkey${passkeys.length > 1 ? 's' : ''} registered on your account.`}
+					{passkeysError
+						? 'Sign in faster with a passkey on this device.'
+						: passkeys.length === 0
+							? 'No passkeys registered yet. Add one to enable passwordless sign-in across devices.'
+							: `${passkeys.length} passkey${passkeys.length > 1 ? 's' : ''} registered on your account.`}
 				</p>
 			</div>
 		</div>
+
+		{#if passkeysError}
+			<InlineRetry
+				class="mb-4"
+				message="We couldn't load your passkeys."
+				detail="Your existing passkeys still work. Retry before adding a new one."
+				onRetry={loadPasskeys}
+			/>
+		{/if}
 
 		<!-- Add passkey form -->
 		<div class="flex flex-col gap-2.5 sm:flex-row sm:items-center">
@@ -931,14 +1139,7 @@
 						</div>
 						<button
 							type="button"
-							on:click={async () => {
-								passkeyLoading = true;
-								try {
-									await removePasskey(pk.id);
-									passkeys = passkeys.filter(p => p.id !== pk.id);
-									showToast('Passkey removed');
-								} catch (e: any) { showToast(e.message, 'error'); } finally { passkeyLoading = false; }
-							}}
+							on:click={() => requestRemovePasskey(pk)}
 							disabled={passkeyLoading}
 							class="self-start text-xs font-semibold text-red-600 hover:underline disabled:opacity-50 sm:self-auto"
 						>
@@ -1051,3 +1252,136 @@
 </div>
 
 <DeleteAccountModal bind:open={showDeleteModal} />
+
+<!--
+	One dialog for both destructive removals on this page (secondary email,
+	passkey). It lives outside every `{#each}` and reads the row off
+	`pendingRemoval`, so a stale row can never be acted on.
+-->
+<ConfirmModal
+	open={!!pendingRemoval}
+	title={removalTitle}
+	message={removalMessage}
+	detail={removalDetail}
+	confirmLabel={removalConfirmLabel}
+	tone={pendingRemoval?.kind === 'passkey' ? 'danger' : 'warning'}
+	busy={removalBusy}
+	errorMessage={removalError || null}
+	onConfirm={confirmRemoval}
+	onCancel={closeRemoval}
+/>
+
+<!-- Change password — only reachable when the account already has a password. -->
+{#if showChangePassword}
+	<div
+		use:modal={{
+			onClose: closeChangePassword,
+			closeOnEscape: !changingPassword,
+			disabled: changingPassword,
+			initialFocus: '#account-current-password'
+		}}
+		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-4 backdrop-blur-sm"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="account-change-password-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={changingPassword}
+			on:click={closeChangePassword}
+		></button>
+		<form
+			class="relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200/80 bg-white p-5 shadow-2xl sm:p-6"
+			novalidate
+			on:submit|preventDefault={handleChangePassword}
+		>
+			<div class="mb-1 flex items-start justify-between gap-3">
+				<h2 id="account-change-password-title" class="text-lg font-bold tracking-tight text-[#17161E]">Change password</h2>
+				<button
+					type="button"
+					aria-label="Close"
+					disabled={changingPassword}
+					on:click={closeChangePassword}
+					class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50"
+				>
+					<Icon icon="mdi:close" class="text-lg" />
+				</button>
+			</div>
+			<p class="mb-5 text-xs leading-relaxed text-[#6B6878] sm:text-sm">
+				Changing your password signs out every other device that is signed in to your account.
+			</p>
+
+			<div class="space-y-4">
+				<div>
+					<label for="account-current-password" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">Current password</label>
+					<input
+						id="account-current-password"
+						type="password"
+						autocomplete="current-password"
+						bind:value={currentPasswordInput}
+						disabled={changingPassword}
+						class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-base text-[#17161E] outline-none transition focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 disabled:opacity-60 sm:text-sm"
+					/>
+				</div>
+				<div>
+					<label for="account-new-password" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">New password</label>
+					<input
+						id="account-new-password"
+						type="password"
+						autocomplete="new-password"
+						aria-describedby="account-new-password-hint"
+						bind:value={newPasswordInput}
+						disabled={changingPassword}
+						class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-base text-[#17161E] outline-none transition focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 disabled:opacity-60 sm:text-sm"
+					/>
+					<p id="account-new-password-hint" class="mt-1.5 text-xs text-[#6B6878]">
+						At least 8 characters, including an uppercase letter, a lowercase letter and a number.
+					</p>
+				</div>
+				<div>
+					<label for="account-confirm-password" class="mb-1.5 block text-xs font-semibold text-[#3C3B47]">Confirm new password</label>
+					<input
+						id="account-confirm-password"
+						type="password"
+						autocomplete="new-password"
+						bind:value={confirmPasswordInput}
+						disabled={changingPassword}
+						class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-base text-[#17161E] outline-none transition focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15 disabled:opacity-60 sm:text-sm"
+					/>
+				</div>
+			</div>
+
+			{#if changePasswordError}
+				<p class="mt-4 flex items-start gap-1.5 rounded-xl bg-red-50 px-3 py-2.5 text-xs font-medium text-red-700" role="alert">
+					<Icon icon="mdi:alert-circle-outline" class="mt-px shrink-0 text-sm" />
+					<span>{changePasswordError}</span>
+				</p>
+			{/if}
+
+			<div class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+				<button
+					type="button"
+					disabled={changingPassword}
+					on:click={closeChangePassword}
+					class="min-h-[44px] rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-[#17161E] transition hover:bg-gray-50 disabled:opacity-50"
+				>
+					Cancel
+				</button>
+				<button
+					type="submit"
+					disabled={changingPassword}
+					class="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#17161E] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[#513BE2] disabled:opacity-50"
+				>
+					{#if changingPassword}
+						<Icon icon="mdi:loading" class="animate-spin text-base" />
+					{/if}
+					{changingPassword ? 'Changing…' : 'Change password'}
+				</button>
+			</div>
+		</form>
+	</div>
+{/if}

@@ -113,7 +113,9 @@
 							<div class="overflow-hidden rounded-2xl bg-white">
 								{#if selectedMedia}
 									{#if selectedMedia.type === 'VIDEO'}
-										<video src={selectedMedia.url} controls class="h-80 w-full object-cover" />
+										<!-- Exhibitor-uploaded video: booth media has a text `caption` but no timed caption track (WebVTT) to attach. -->
+										<!-- svelte-ignore a11y_media_has_caption -->
+										<video src={selectedMedia.url} controls class="h-80 w-full object-cover"></video>
 									{:else}
 										<img src={selectedMedia.url} alt={booth.title} class="h-80 w-full object-cover" />
 									{/if}

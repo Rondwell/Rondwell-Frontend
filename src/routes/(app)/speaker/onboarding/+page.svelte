@@ -10,6 +10,8 @@
 	import { setActiveProfile } from '$lib/stores/auth.store';
 	import { toast } from '$lib/stores/toast.store';
 	import { DEFAULT_THEME, type Color } from '$lib/utils/colors';
+	import { listNav } from '$lib/utils/portal';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { onDestroy } from 'svelte';
 	import OnboardingNavbar from '../../components/OnboardingNavbar.svelte';
 
@@ -23,7 +25,7 @@
 
 	type PortfolioFile = {
 		file: File;
-		preview?: string;
+		preview: string;
 	};
 
 	// ============================================
@@ -47,6 +49,9 @@
 	// ============================================
 	let profilePhoto: File | null = null;
 	let profilePreview = $state('');
+	let photoError = $state('');
+	let portfolioError = $state('');
+	let expertiseTrigger = $state<HTMLButtonElement | null>(null);
 	let fullName = $state('');
 	let professionalTitle = $state('');
 	let speakerDescription = $state('');
@@ -92,41 +97,119 @@
 	);
 
 	// ============================================
+	// FILE UPLOAD VALIDATION
+	// ============================================
+	// These rules mirror the server contract. Both speaker uploads go through the
+	// user service (`profile.route.ts`), whose multer config caps every file at
+	// 5 MB and only admits JPEG/PNG/WEBP/GIF; the portfolio route takes at most
+	// 10 files per request. The page used to accept PDF and MP4 up to 50 MB, so
+	// such files passed here, the profile was created, and the upload failed
+	// with an error nobody saw.
+	const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+	const MAX_PORTFOLIO_FILES = 10;
+	const ACCEPTED_IMAGE_MIME = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
+	const ACCEPTED_IMAGE_ATTR = ACCEPTED_IMAGE_MIME.join(',');
+	const ACCEPTED_IMAGE_LABEL = 'JPG, PNG, WEBP or GIF';
+
+	function formatFileSize(bytes: number) {
+		if (bytes < 1024) return `${bytes} B`;
+		if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+		return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+	}
+
+	/** Returns why the file can't be used, or null when it is fine. */
+	function describeFileProblem(file: File): string | null {
+		if (!ACCEPTED_IMAGE_MIME.includes(file.type)) {
+			return `${file.name} isn't supported. Upload a ${ACCEPTED_IMAGE_LABEL} image under 5 MB.`;
+		}
+		if (file.size > MAX_UPLOAD_BYTES) {
+			return `${file.name} is ${formatFileSize(file.size)}. Upload a ${ACCEPTED_IMAGE_LABEL} image under 5 MB.`;
+		}
+		return null;
+	}
+
+	// ============================================
 	// FILE HANDLERS
 	// ============================================
-	const MAX_FILE_SIZE = 50 * 1024 * 1024;
-	const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'video/mp4', 'application/pdf'];
+	function openPhotoPicker() {
+		document.getElementById('profileUpload')?.click();
+	}
+
+	function openPortfolioPicker() {
+		document.getElementById('portfolioInput')?.click();
+	}
 
 	function handleImageUpload(event: Event) {
-		const file = (event.target as HTMLInputElement).files?.[0];
+		const input = event.target as HTMLInputElement;
+		const file = input.files?.[0];
+		// Clear the picker so choosing the same file again still fires `change`.
+		input.value = '';
 		if (!file) return;
+
+		const problem = describeFileProblem(file);
+		if (problem) {
+			photoError = problem;
+			toast.error(problem);
+			return;
+		}
+
+		photoError = '';
 		profilePhoto = file;
 		const reader = new FileReader();
 		reader.onload = () => { profilePreview = reader.result as string; };
+		reader.onerror = () => {
+			profilePhoto = null;
+			profilePreview = '';
+			photoError = `We couldn't read ${file.name}. Please try a different image.`;
+			toast.error(photoError);
+		};
 		reader.readAsDataURL(file);
 	}
 
 	function handleFiles(files: FileList | null) {
-		if (!files) return;
-		Array.from(files).forEach((file) => {
-			if (!ALLOWED_TYPES.includes(file.type)) { alert(`${file.name} is not a supported format.`); return; }
-			if (file.size > MAX_FILE_SIZE) { alert(`${file.name} exceeds 50MB limit.`); return; }
-			const entry: PortfolioFile = { file };
-			if (file.type.startsWith('image') || file.type.startsWith('video')) {
-				entry.preview = URL.createObjectURL(file);
+		if (!files || files.length === 0) return;
+		const problems: string[] = [];
+		const accepted: PortfolioFile[] = [];
+		let overLimit = 0;
+		for (const file of Array.from(files)) {
+			const problem = describeFileProblem(file);
+			if (problem) {
+				problems.push(problem);
+				continue;
 			}
-			portfolioFiles = [...portfolioFiles, entry];
-		});
+			if (portfolioFiles.length + accepted.length >= MAX_PORTFOLIO_FILES) {
+				overLimit++;
+				continue;
+			}
+			accepted.push({ file, preview: URL.createObjectURL(file) });
+		}
+		if (overLimit > 0) {
+			problems.push(
+				`You can upload up to ${MAX_PORTFOLIO_FILES} files, so ${overLimit} ${overLimit === 1 ? 'file was' : 'files were'} not added.`
+			);
+		}
+		if (accepted.length > 0) portfolioFiles = [...portfolioFiles, ...accepted];
+
+		portfolioError = problems.join(' ');
+		if (problems.length === 1) toast.error(problems[0]);
+		else if (problems.length > 1) toast.error("Some files weren't added. The reasons are listed under the upload area.");
+	}
+
+	function handlePortfolioInput(event: Event) {
+		const input = event.target as HTMLInputElement;
+		handleFiles(input.files);
+		input.value = '';
 	}
 
 	function removeFile(index: number) {
 		const file = portfolioFiles[index];
-		if (file.preview) URL.revokeObjectURL(file.preview);
+		URL.revokeObjectURL(file.preview);
 		portfolioFiles = portfolioFiles.filter((_, i) => i !== index);
+		portfolioError = '';
 	}
 
 	onDestroy(() => {
-		portfolioFiles.forEach((f) => { if (f.preview) URL.revokeObjectURL(f.preview); });
+		portfolioFiles.forEach((f) => URL.revokeObjectURL(f.preview));
 	});
 
 	// ============================================
@@ -137,10 +220,21 @@
 			selectedExpertise = [...selectedExpertise, type];
 		}
 		isExpertiseOpen = false;
+		// The focused option just unmounted; hand focus back to the trigger.
+		expertiseTrigger?.focus();
 	}
 
 	function removeExpertise(label: string) {
 		selectedExpertise = selectedExpertise.filter((e) => e.label !== label);
+		expertiseTrigger?.focus();
+	}
+
+	// Anchored option list: Escape closes it and returns focus to its trigger.
+	function handleWindowKeydown(e: KeyboardEvent) {
+		if (e.key === 'Escape' && isExpertiseOpen) {
+			isExpertiseOpen = false;
+			expertiseTrigger?.focus();
+		}
 	}
 
 	// ============================================
@@ -207,23 +301,27 @@
 
 			const profileId = data?.profile?._id;
 
-			// Upload profile photo if provided
+			// Upload the photo and portfolio files if provided. A failure here is not
+			// fatal (the profile itself exists) but it must not be swallowed, or the
+			// speaker leaves believing files were saved that never arrived.
+			const uploadNotes: string[] = [];
 			if (profileId) {
 				if (profilePhoto) {
 					try {
 						await uploadSpeakerPhoto(profileId, profilePhoto);
 					} catch (e) {
-						console.error('Failed to upload speaker photo:', e);
+						reportNonFatal('speaker-onboarding:photo-upload', e);
+						uploadNotes.push("we couldn't upload your profile photo (add it under Settings → Profile Details)");
 					}
 				}
 
-				// Upload portfolio files if provided
 				if (portfolioFiles.length > 0) {
 					try {
 						const files = portfolioFiles.map((pf) => pf.file);
 						await uploadSpeakerPortfolio(profileId, files);
 					} catch (e) {
-						console.error('Failed to upload speaker portfolio:', e);
+						reportNonFatal('speaker-onboarding:portfolio-upload', e);
+						uploadNotes.push("we couldn't upload your portfolio images (add them to your talks on the Portfolio page)");
 					}
 				}
 			}
@@ -239,6 +337,9 @@
 			}
 
 			toast.success('Speaker profile created successfully!');
+			if (uploadNotes.length > 0) {
+				toast.warning(`Your profile was created, but ${uploadNotes.join(' and ')}.`);
+			}
 			goto('/speaker');
 		} catch (err: any) {
 			toast.error(err.message || 'Failed to complete onboarding');
@@ -247,6 +348,8 @@
 		}
 	}
 </script>
+
+<svelte:window onkeydown={handleWindowKeydown} />
 
 <div
 	class="relative flex min-h-screen flex-col overflow-auto bg-cover bg-center bg-no-repeat"
@@ -267,7 +370,7 @@
 				<div class="space-y-6 rounded-xl">
 					<div class="mb-6 text-center">
 						<div class="mx-auto h-[96px] w-[96px]">
-							<img src="/detail-icon.svg" alt="detail-icon" class="h-full w-full" />
+							<img src="/detail-icon.svg" alt="" class="h-full w-full" />
 						</div>
 						<div class="text-[24px] font-semibold text-[#171717]">Speaker Details</div>
 						<p class="mt-1 text-sm text-[#5C5C5C]">Provide essential speaker information to proceed.</p>
@@ -276,25 +379,28 @@
 
 					<!-- Profile Image Upload -->
 					<div class="grid grid-cols-1 gap-4 rounded-xl border bg-white p-4 md:grid-cols-3">
-						<div
+						<button
+							type="button"
 							class="flex h-[96px] w-[96px] cursor-pointer items-center justify-center rounded-full border border-dashed border-[#D4D4D4]"
-							onclick={() => document.getElementById('profileUpload')?.click()}
-							onkeydown={(e) => e.key === 'Enter' && document.getElementById('profileUpload')?.click()}
-							role="button"
-							tabindex="0"
+							aria-label={profilePreview ? 'Change profile photo' : 'Upload profile photo'}
+							aria-describedby={photoError ? 'speaker-photo-hint speaker-photo-error' : 'speaker-photo-hint'}
+							onclick={openPhotoPicker}
 						>
 							{#if profilePreview}
-								<img src={profilePreview} alt="Profile" class="h-full w-full rounded-full object-cover" />
+								<img src={profilePreview} alt="" class="h-full w-full rounded-full object-cover" />
 							{:else}
-								<img src="/avatar.svg" alt="upload" class="h-8 w-8 opacity-60" />
+								<img src="/avatar.svg" alt="" class="h-8 w-8 opacity-60" />
 							{/if}
-						</div>
+						</button>
 						<div class="md:col-span-2">
 							<p class="text-sm font-medium text-[#171717]">Upload Image</p>
-							<p class="text-xs text-[#5C5C5C]">Min 400×400px, PNG or JPEG</p>
-							<button type="button" class="mt-2 inline-flex items-center rounded-md border border-[#EBEBEB] bg-white px-4 py-1.5 text-sm text-[#171717] hover:bg-[#F5F6F7]" onclick={() => document.getElementById('profileUpload')?.click()}>Upload</button>
+							<p id="speaker-photo-hint" class="text-xs text-[#5C5C5C]">Min 400×400px · {ACCEPTED_IMAGE_LABEL}, up to 5 MB</p>
+							<button type="button" class="mt-2 inline-flex items-center rounded-md border border-[#EBEBEB] bg-white px-4 py-1.5 text-sm text-[#171717] hover:bg-[#F5F6F7]" aria-describedby={photoError ? 'speaker-photo-hint speaker-photo-error' : 'speaker-photo-hint'} onclick={openPhotoPicker}>Upload</button>
+							{#if photoError}
+								<p id="speaker-photo-error" role="alert" class="mt-2 text-xs font-medium text-[#D00416]">{photoError}</p>
+							{/if}
 						</div>
-						<input id="profileUpload" type="file" accept="image/png, image/jpeg" class="hidden" onchange={handleImageUpload} />
+						<input id="profileUpload" type="file" accept={ACCEPTED_IMAGE_ATTR} class="hidden" aria-label="Choose a profile photo" onchange={handleImageUpload} />
 					</div>
 
 					<!-- Name & Title -->
@@ -317,37 +423,42 @@
 							<span class="pointer-events-none absolute right-5 bottom-3 text-xs" style="color: {selectedColor.lightText}">{speakerDescription.length}/200</span>
 						</div>
 						<div class="mt-1 flex items-start gap-2 text-xs text-[#5C5C5C]">
-							<img src="/information-fill.svg" alt="info" class="mt-[2px] h-4 w-4 opacity-70" />
+							<img src="/information-fill.svg" alt="" class="mt-[2px] h-4 w-4 opacity-70" />
 							<span>You can describe yourself briefly.</span>
 						</div>
 					</div>
 
-					<!-- Expertise Dropdown -->
+					<!-- Expertise picker: the chips keep their own remove buttons, and a real
+					     trigger button (not the whole clickable box) opens the option list. -->
 					<div class="relative">
-						<label class="mb-1 block text-sm font-medium text-[#171717]" for="expertise-btn">Areas of Expertise <span class="text-[#335CFF]">*</span></label>
-						<!-- svelte-ignore a11y_click_events_have_key_events -->
-						<!-- svelte-ignore a11y_no_static_element_interactions -->
-						<div
-							id="expertise-btn"
-							class="flex min-h-[44px] w-full cursor-pointer flex-wrap items-center gap-2 rounded-lg border border-[#EBEBEB] bg-white px-3 py-2"
-							onclick={() => (isExpertiseOpen = !isExpertiseOpen)}
-						>
-							{#if selectedExpertise.length === 0}
-								<span class="text-sm text-[#A3A3A3]">Select areas of expertise</span>
-							{/if}
-							{#each selectedExpertise as item}
+						<label id="expertise-label" class="mb-1 block text-sm font-medium text-[#171717]" for="expertise-btn">Areas of Expertise <span class="text-[#335CFF]">*</span></label>
+						<div class="flex min-h-[44px] w-full flex-wrap items-center gap-2 rounded-lg border border-[#EBEBEB] bg-white px-3 py-2">
+							{#each selectedExpertise as item (item.label)}
 								<span class="flex items-center gap-1 rounded-full bg-[#F5F6F7] px-3 py-1 text-xs text-[#171717]">
-									<img src={item.icon} alt={item.label} class="h-4 w-4" />
+									<img src={item.icon} alt="" class="h-4 w-4" />
 									<span>{item.label}</span>
-									<button type="button" class="ml-1 text-[#737373] hover:text-[#171717]" onclick={(e) => { e.stopPropagation(); removeExpertise(item.label); }}>✕</button>
+									<button type="button" class="-my-1.5 -mr-2 ml-0.5 flex h-7 w-7 items-center justify-center rounded-full text-[#737373] hover:text-[#171717]" aria-label="Remove {item.label}" onclick={() => removeExpertise(item.label)}>✕</button>
 								</span>
 							{/each}
+							<button
+								bind:this={expertiseTrigger}
+								id="expertise-btn"
+								type="button"
+								class="flex min-h-[28px] min-w-[8rem] flex-1 cursor-pointer items-center text-left text-sm text-[#A3A3A3]"
+								aria-labelledby="expertise-label expertise-btn"
+								aria-expanded={isExpertiseOpen}
+								aria-controls="speaker-expertise-options"
+								onclick={() => (isExpertiseOpen = !isExpertiseOpen)}
+							>
+								{selectedExpertise.length === 0 ? 'Select areas of expertise' : 'Add another area'}
+							</button>
 						</div>
 						{#if isExpertiseOpen}
-							<div class="absolute z-20 mt-2 max-h-64 w-full overflow-auto rounded-lg border border-[#EBEBEB] bg-white shadow-md">
-								{#each expertiseOptions as option}
-									<button type="button" class="flex w-full items-center gap-2 px-4 py-2 text-sm hover:bg-[#F5F6F7] disabled:opacity-50" onclick={() => selectExpertise(option)} disabled={selectedExpertise.some((e) => e.label === option.label)}>
-										<img src={option.icon} alt={option.label} class="h-5 w-5" />
+							<!-- Real buttons (Tab / Enter / Space) with Arrow/Home/End roving via `listNav`. -->
+							<div id="speaker-expertise-options" use:listNav role="group" aria-label="Areas of expertise" class="absolute z-20 mt-2 max-h-64 w-full overflow-auto rounded-lg border border-[#EBEBEB] bg-white shadow-md">
+								{#each expertiseOptions as option (option.label)}
+									<button type="button" data-option class="flex min-h-[44px] w-full items-center gap-2 px-4 py-2 text-left text-sm hover:bg-[#F5F6F7] focus:bg-[#F5F6F7] focus:outline-none disabled:opacity-50" onclick={() => selectExpertise(option)} disabled={selectedExpertise.some((e) => e.label === option.label)}>
+										<img src={option.icon} alt="" class="h-5 w-5" />
 										<span>{option.label}</span>
 									</button>
 								{/each}
@@ -382,7 +493,7 @@
 
 					<!-- Portfolio Upload -->
 					<div class="mt-6">
-						<label class="mb-2 block text-sm font-medium text-[#171717]" for="portfolio-upload">Upload Speaking Portfolio</label>
+						<p id="speaker-portfolio-label" class="mb-2 block text-sm font-medium text-[#171717]">Upload Speaking Portfolio</p>
 						<div
 							class="relative flex min-h-[200px] w-full flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#D1D1D1] bg-white p-6 text-center transition hover:border-[#D1D1D1]"
 							class:border-[#513BE2]={isDragging}
@@ -390,35 +501,38 @@
 							ondragleave={() => (isDragging = false)}
 							ondrop={(e) => { e.preventDefault(); isDragging = false; handleFiles(e.dataTransfer?.files ?? null); }}
 							role="region"
-							aria-label="File upload drop zone"
+							aria-labelledby="speaker-portfolio-label"
 						>
-							<img src="/upload.svg" alt="upload-icon" />
-							<p class="mt-2 text-sm font-medium text-[#171717]">Choose a file or drag & drop it here</p>
-							<p class="mt-1 text-xs text-[#737373]">JPEG, PNG, PDF, MP4 • Max 50MB per file</p>
-							<label id="portfolio-upload" class="mt-4 inline-block cursor-pointer rounded-md border border-[#EBEBEB] bg-white px-4 py-2 text-sm font-medium text-[#171717] hover:bg-[#F5F5F5]">
+							<img src="/upload.svg" alt="" />
+							<p class="mt-2 text-sm font-medium text-[#171717]">Choose images or drag & drop them here</p>
+							<p id="speaker-portfolio-hint" class="mt-1 text-xs text-[#737373]">{ACCEPTED_IMAGE_LABEL} · up to 5 MB each · up to {MAX_PORTFOLIO_FILES} files</p>
+							<button
+								type="button"
+								class="mt-4 inline-block cursor-pointer rounded-md border border-[#EBEBEB] bg-white px-4 py-2 text-sm font-medium text-[#171717] hover:bg-[#F5F5F5]"
+								aria-describedby={portfolioError ? 'speaker-portfolio-hint speaker-portfolio-error' : 'speaker-portfolio-hint'}
+								onclick={openPortfolioPicker}
+							>
 								Browse File
-								<input type="file" class="hidden" multiple accept=".jpg,.jpeg,.png,.pdf,.mp4" onchange={(e) => handleFiles((e.target as HTMLInputElement).files)} />
-							</label>
+							</button>
+							<input id="portfolioInput" type="file" class="hidden" multiple accept={ACCEPTED_IMAGE_ATTR} aria-label="Choose portfolio images" onchange={handlePortfolioInput} />
 						</div>
+						{#if portfolioError}
+							<p id="speaker-portfolio-error" role="alert" class="mt-2 text-xs font-medium text-[#D00416]">{portfolioError}</p>
+						{/if}
+						<p class="mt-2 text-xs text-[#737373]">Videos and PDFs (up to 5 MB) can be added to individual talks on your Portfolio page later.</p>
 
 						{#if portfolioFiles.length > 0}
 							<div class="mt-4 space-y-3">
-								{#each portfolioFiles as item, index}
+								{#each portfolioFiles as item, index (item.preview)}
 									<div class="flex items-center justify-between rounded-lg border border-[#EBEBEB] bg-white p-3">
-										<div class="flex items-center gap-3">
-											{#if item.file.type.startsWith('image')}
-												<img src={item.preview} alt="preview" class="h-10 w-10 rounded object-cover" />
-											{:else if item.file.type.startsWith('video')}
-												<div class="flex h-10 w-10 items-center justify-center rounded bg-[#E5E7EB] text-xs">🎥</div>
-											{:else}
-												<div class="flex h-10 w-10 items-center justify-center rounded bg-[#E5E7EB] text-xs">📄</div>
-											{/if}
-											<div>
-												<p class="text-sm font-medium text-[#171717]">{item.file.name}</p>
-												<p class="text-xs text-[#737373]">{(item.file.size / (1024 * 1024)).toFixed(1)} MB</p>
+										<div class="flex min-w-0 items-center gap-3">
+											<img src={item.preview} alt="" class="h-10 w-10 shrink-0 rounded object-cover" />
+											<div class="min-w-0">
+												<p class="truncate text-sm font-medium text-[#171717]">{item.file.name}</p>
+												<p class="text-xs text-[#737373]">{formatFileSize(item.file.size)}</p>
 											</div>
 										</div>
-										<button type="button" class="text-sm text-[#737373] hover:text-[#171717]" onclick={() => removeFile(index)}>✕</button>
+										<button type="button" class="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center text-sm text-[#737373] hover:text-[#171717]" aria-label="Remove {item.file.name}" onclick={() => removeFile(index)}>✕</button>
 									</div>
 								{/each}
 							</div>
@@ -439,7 +553,7 @@
 				<div class="space-y-6">
 					<div class="text-center">
 						<div class="mx-auto h-[96px] w-[96px]">
-							<img src="/summary-icon.svg" alt="summary-icon" class="h-full w-full" />
+							<img src="/summary-icon.svg" alt="" class="h-full w-full" />
 						</div>
 						<h3 class="mb-2 text-2xl font-medium">Onboarding Summary</h3>
 						<p class="-mt-2 text-[16px] text-[#5C5C5C]">Review and complete your account setup.</p>
@@ -455,7 +569,7 @@
 									{#if selectedExpertise.length > 0}
 										{#each selectedExpertise as item}
 											<span class="flex items-center gap-2 rounded-full bg-[#F5F6F7] px-3 py-1">
-												<img src={item.icon} alt={item.label} class="h-4 w-4" />
+												<img src={item.icon} alt="" class="h-4 w-4" />
 												<span>{item.label}</span>
 											</span>
 										{/each}
@@ -489,13 +603,9 @@
 									<div class="space-y-1">
 										{#each portfolioFiles as item}
 											<div class="flex items-center gap-2 text-sm font-medium text-[#171717]">
-												{#if item.file.type.startsWith('image')}
-													<img src={item.preview} alt="preview" class="h-6 w-6 rounded object-cover" />
-												{:else}
-													<span>📄</span>
-												{/if}
+												<img src={item.preview} alt="" class="h-6 w-6 rounded object-cover" />
 												<span>{item.file.name}</span>
-												<span class="text-xs text-[#737373]">({(item.file.size / (1024 * 1024)).toFixed(1)} MB)</span>
+												<span class="text-xs text-[#737373]">({formatFileSize(item.file.size)})</span>
 											</div>
 										{/each}
 									</div>

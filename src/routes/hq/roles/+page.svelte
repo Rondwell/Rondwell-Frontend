@@ -11,6 +11,8 @@
 		updateAdminRole
 	} from '$lib/services/adminRbac.services';
 	import { hydrateAdminRbac } from '$lib/stores/adminRbac.store';
+	import { modal } from '$lib/actions/modal';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
 	import { onMount } from 'svelte';
 
 	let loading = true;
@@ -45,10 +47,11 @@
 	let resetMode: 'system_only' | 'all' = 'system_only';
 	let resetting = false;
 
-	// Delete modal
+	// Delete confirmation — one dialog for the whole grid, driven by `deletingRole`.
 	let deletingRole: any = null;
 	let reassignRoleId = '';
 	let deleting = false;
+	let deleteError: string | null = null;
 
 	const colorSwatches = ['#513BE2', '#0EA5E9', '#10B981', '#F59E0B', '#EC4899', '#8B5CF6', '#64748B', '#EF4444'];
 
@@ -144,6 +147,25 @@
 		}
 	}
 
+	// Dialog close paths (Escape, backdrop, ✕, Cancel) stay shut while a request is in flight.
+	function closeRoleModal() {
+		if (savingRole) return;
+		showRoleModal = false;
+	}
+
+	function closeResetModal() {
+		if (resetting) return;
+		showResetModal = false;
+	}
+
+	function closeDeleteModal() {
+		if (deleting) return;
+		// Clear the target too, so the next confirm can never act on a stale role.
+		deletingRole = null;
+		reassignRoleId = '';
+		deleteError = null;
+	}
+
 	async function handleDuplicate(role: any) {
 		try {
 			await duplicateAdminRole(role.id, { name: `${role.name} Copy` });
@@ -179,17 +201,47 @@
 		}
 	}
 
-	async function handleDeleteRole() {
-		if (!deletingRole) return;
+	/** Opens the confirmation. Deliberately performs no mutation. */
+	function askDeleteRole(role: any) {
+		deletingRole = role;
+		reassignRoleId = '';
+		deleteError = null;
+	}
+
+	/**
+	 * Deleting a custom role hard-deletes it. Staff holding it are transferred to
+	 * the replacement role and get their tokens bumped, i.e. signed out of HQ.
+	 */
+	function roleDeleteMessage(role: any): string {
+		if (!role) return '';
+		const held = role.staffCount || 0;
+		if (held > 0) {
+			const who = held === 1 ? '1 staff member currently holds' : `${held} staff members currently hold`;
+			return `${who} "${role.name}". They are transferred to the replacement role you pick below and signed out of HQ, so the new permissions apply from their next sign-in. The "${role.name}" role is then deleted.`;
+		}
+		const perms = role.permissions?.length || 0;
+		return `No staff currently hold "${role.name}", so nobody loses access. The role and its ${perms} selected permission${perms === 1 ? '' : 's'} are removed from the roles list.`;
+	}
+
+	async function confirmDeleteRole() {
+		const role = deletingRole;
+		if (!role || deleting) return;
+		// The API rejects this too (409); catching it here saves a pointless round trip.
+		if ((role.staffCount || 0) > 0 && !reassignRoleId) {
+			deleteError = 'Pick the role these staff members should move to before deleting.';
+			return;
+		}
 		deleting = true;
+		deleteError = null;
 		try {
-			const res = await deleteAdminRole(deletingRole.id, reassignRoleId || undefined);
-			showToast(res.message || 'Role deleted');
+			const res = await deleteAdminRole(role.id, reassignRoleId || undefined);
+			showToast(res.message || `Role "${role.name}" deleted`);
 			deletingRole = null;
 			reassignRoleId = '';
 			await loadData();
 		} catch (e: any) {
-			showToast(e?.message || 'Failed to delete role', 'error');
+			// Stay open with the reason attached so the replacement role can be changed.
+			deleteError = e?.message || 'Failed to delete role. Nothing was changed.';
 		} finally {
 			deleting = false;
 		}
@@ -295,7 +347,7 @@
 							</PermissionGate>
 							{#if !role.isSystem && !role.isSuperAdmin}
 								<PermissionGate permission="roles.delete">
-									<button on:click={() => { deletingRole = role; reassignRoleId = ''; }} class="rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50">
+									<button on:click={() => askDeleteRole(role)} class="rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50">
 										Delete
 									</button>
 								</PermissionGate>
@@ -310,11 +362,18 @@
 
 <!-- Create / Edit Role Modal -->
 {#if showRoleModal}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-		<div class="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+	<div
+		use:modal={{ onClose: closeRoleModal, closeOnEscape: !savingRole, disabled: savingRole, initialFocus: '#r-name' }}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="roles-edit-title"
+	>
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close dialog" class="fixed inset-0 cursor-default" disabled={savingRole} on:click={closeRoleModal}></button>
+		<div class="relative z-10 max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
 			<div class="mb-4 flex items-center justify-between">
-				<h2 class="text-lg font-semibold text-gray-900">{editingRole ? `Edit Role: ${editingRole.name}` : 'Create Custom Role'}</h2>
-				<button on:click={() => (showRoleModal = false)} class="text-gray-400 hover:text-gray-700">✕</button>
+				<h2 id="roles-edit-title" class="text-lg font-semibold text-gray-900">{editingRole ? `Edit Role: ${editingRole.name}` : 'Create Custom Role'}</h2>
+				<button type="button" on:click={closeRoleModal} disabled={savingRole} aria-label="Close" class="-m-2 flex min-h-[44px] min-w-[44px] items-center justify-center text-gray-400 hover:text-gray-700">✕</button>
 			</div>
 
 			<div class="space-y-4">
@@ -362,7 +421,7 @@
 						<div>
 							<h3 class="text-xs font-semibold uppercase tracking-wide text-gray-700">Permission Matrix ({roleForm.permissions.length} selected)</h3>
 						</div>
-						<input type="text" bind:value={permSearch} placeholder="Filter permissions..." class="h-8 rounded-lg border border-gray-200 px-2.5 text-xs" />
+						<input type="text" bind:value={permSearch} placeholder="Filter permissions..." aria-label="Filter permissions" class="h-8 rounded-lg border border-gray-200 px-2.5 text-xs" />
 					</div>
 
 					<div class="max-h-72 space-y-4 overflow-y-auto pr-1">
@@ -396,8 +455,8 @@
 				</div>
 
 				<div class="flex justify-end gap-2 pt-2">
-					<button on:click={() => (showRoleModal = false)} class="rounded-xl border border-gray-200 px-4 py-2 text-sm">Cancel</button>
-					<button on:click={handleSaveRole} disabled={savingRole} class="rounded-xl bg-black px-5 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-60">
+					<button type="button" on:click={closeRoleModal} disabled={savingRole} class="rounded-xl border border-gray-200 px-4 py-2 text-sm">Cancel</button>
+					<button type="button" on:click={handleSaveRole} disabled={savingRole} class="rounded-xl bg-black px-5 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-60">
 						{savingRole ? 'Saving...' : editingRole ? 'Update Role' : 'Create Role'}
 					</button>
 				</div>
@@ -408,9 +467,16 @@
 
 <!-- Reset System Roles Modal -->
 {#if showResetModal}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-		<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-			<h2 class="text-lg font-semibold text-gray-900">Reset Default Roles</h2>
+	<div
+		use:modal={{ onClose: closeResetModal, closeOnEscape: !resetting, disabled: resetting }}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="roles-reset-title"
+	>
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close dialog" class="fixed inset-0 cursor-default" disabled={resetting} on:click={closeResetModal}></button>
+		<div class="relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+			<h2 id="roles-reset-title" class="text-lg font-semibold text-gray-900">Reset Default Roles</h2>
 			<p class="mt-1 text-xs text-gray-600">Restore built-in Rondwell HQ roles to factory permissions. Super Admin access is always preserved.</p>
 			<div class="mt-4 space-y-2.5 text-xs">
 				<label class="flex cursor-pointer items-start gap-2 rounded-xl border border-gray-200 p-3">
@@ -423,8 +489,8 @@
 				</label>
 			</div>
 			<div class="mt-5 flex justify-end gap-2">
-				<button on:click={() => (showResetModal = false)} class="rounded-xl border border-gray-200 px-4 py-2 text-sm">Cancel</button>
-				<button on:click={handleResetRoles} disabled={resetting} class="rounded-xl bg-amber-600 px-5 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-60">
+				<button type="button" on:click={closeResetModal} disabled={resetting} class="rounded-xl border border-gray-200 px-4 py-2 text-sm">Cancel</button>
+				<button type="button" on:click={handleResetRoles} disabled={resetting} class="rounded-xl bg-amber-600 px-5 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-60">
 					{resetting ? 'Resetting...' : 'Confirm Reset'}
 				</button>
 			</div>
@@ -432,31 +498,39 @@
 	</div>
 {/if}
 
-<!-- Delete Custom Role Modal -->
-{#if deletingRole}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-		<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-			<h2 class="text-lg font-semibold text-red-600">Delete Custom Role</h2>
-			<p class="mt-2 text-sm text-gray-600">Delete <strong>{deletingRole.name}</strong>?</p>
-			{#if deletingRole.staffCount > 0}
-				<div class="mt-4">
-					<label for="reassign-select" class="mb-1 block text-xs font-medium text-gray-700">
-						Reassign {deletingRole.staffCount} assigned staff member(s) to:
-					</label>
-					<select id="reassign-select" bind:value={reassignRoleId} class="h-10 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm">
-						<option value="">Select replacement role...</option>
-						{#each roles.filter((r) => r.id !== deletingRole.id) as r}
-							<option value={r.id}>{r.name}</option>
-						{/each}
-					</select>
-				</div>
-			{/if}
-			<div class="mt-5 flex justify-end gap-2">
-				<button on:click={() => (deletingRole = null)} class="rounded-xl border border-gray-200 px-4 py-2 text-sm">Cancel</button>
-				<button on:click={handleDeleteRole} disabled={deleting} class="rounded-xl bg-red-600 px-5 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60">
-					{deleting ? 'Deleting...' : 'Delete Role'}
-				</button>
-			</div>
+<!--
+	One dialog for the whole grid, driven by `deletingRole` — a ConfirmModal per
+	card would mount a focus trap per role.
+-->
+<!--
+	`confirmPhrase` falls back to the id: ConfirmModal treats an empty phrase as
+	"no phrase required", so a nameless role would skip the gate entirely.
+-->
+<ConfirmModal
+	open={deletingRole !== null}
+	title={deletingRole ? `Delete the role "${deletingRole.name}"?` : 'Delete role?'}
+	message={roleDeleteMessage(deletingRole)}
+	detail="Deleting a role cannot be undone. You can create a new custom role with the same name and permissions afterwards, but it will be a new role. System roles are not affected."
+	confirmLabel={deleting ? 'Deleting...' : 'Delete role'}
+	cancelLabel="Keep role"
+	danger
+	busy={deleting}
+	errorMessage={deleteError}
+	confirmPhrase={(deletingRole?.name || '').trim() || String(deletingRole?.id ?? '')}
+	onConfirm={confirmDeleteRole}
+	onCancel={closeDeleteModal}
+>
+	{#if deletingRole && deletingRole.staffCount > 0}
+		<div>
+			<label for="reassign-select" class="mb-1 block text-xs font-medium text-gray-700">
+				Move {deletingRole.staffCount} assigned staff member{deletingRole.staffCount === 1 ? '' : 's'} to:
+			</label>
+			<select id="reassign-select" bind:value={reassignRoleId} disabled={deleting} class="h-10 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm disabled:opacity-60">
+				<option value="">Select replacement role...</option>
+				{#each roles.filter((r) => r.id !== deletingRole.id) as r}
+					<option value={r.id}>{r.name}</option>
+				{/each}
+			</select>
 		</div>
-	</div>
-{/if}
+	{/if}
+</ConfirmModal>

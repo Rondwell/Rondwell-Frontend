@@ -14,6 +14,7 @@
 	 * so the problems are visible *before* committing.
 	 */
 	import Icon from '@iconify/svelte';
+	import { modal } from '$lib/actions/modal';
 	import type { MaterializationReport } from './types';
 
 	export let open = false;
@@ -54,11 +55,26 @@
 </script>
 
 {#if open}
-	<div class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-		<div class="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+	<div
+		use:modal={{ onClose, closeOnEscape: !publishing, disabled: publishing }}
+		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="publish-panel-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={publishing}
+			on:click={onClose}
+		></button>
+		<div class="relative z-10 flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
 			<div class="flex items-start justify-between border-b px-5 py-4">
 				<div>
-					<h2 class="text-lg font-semibold text-gray-900">
+					<h2 id="publish-panel-title" class="text-lg font-semibold text-gray-900">
 						{isPublished ? 'Update the live seat map' : 'Publish the seat map'}
 					</h2>
 					<p class="mt-0.5 text-xs text-gray-500">
@@ -68,7 +84,8 @@
 				<button
 					type="button"
 					aria-label="Close"
-					class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-gray-500 hover:bg-gray-50"
+					class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-gray-500 hover:bg-gray-50 disabled:opacity-50"
+					disabled={publishing}
 					on:click={onClose}
 				>
 					<Icon icon="mdi:close" class="h-4 w-4" />
@@ -193,7 +210,12 @@
 			</div>
 
 			<div class="flex items-center justify-end gap-2 border-t px-5 py-3">
-				<button type="button" class="rounded-lg border px-3 py-2 text-sm" on:click={onClose}>
+				<button
+					type="button"
+					class="rounded-lg border px-3 py-2 text-sm disabled:opacity-50"
+					disabled={publishing}
+					on:click={onClose}
+				>
 					Cancel
 				</button>
 				<button

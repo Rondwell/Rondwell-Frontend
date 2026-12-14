@@ -27,6 +27,8 @@
 	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import Icon from '@iconify/svelte';
 	import type { Color } from '$lib/utils/colors';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import type { LayoutElement, Seat, SeatType, StageView } from './types';
 	import { deriveRenderSeats, type RenderSeat } from './render2d';
 	import SeatMapCanvas from './SeatMapCanvas.svelte';
@@ -72,8 +74,12 @@
 		buttonText: themeColor?.buttonText ?? '#ffffff',
 		toggle: themeColor?.toggle ?? '#e4e4e7'
 	};
+	/** The same palette as a full `Color`, for the shared retry state. */
+	$: retryTheme = themeColor ? ({ name: themeColor.name ?? 'seat-map', ...c } as Color) : null;
 
 	let loading = true;
+	/** Set when the map request failed — distinct from "this event has no map". */
+	let loadError = '';
 	let layoutMeta: {
 		title: string;
 		canvasWidth: number;
@@ -108,7 +114,15 @@
 
 	// ── Load ──
 
-	onMount(async () => {
+	onMount(() => {
+		countdownTimer = setInterval(tickCountdown, 1000);
+		window.addEventListener('beforeunload', onBeforeUnload);
+		void loadMap();
+	});
+
+	async function loadMap() {
+		loading = true;
+		loadError = '';
 		try {
 			const data = await getPublicSeatMap(eventId, ticketTypeId || undefined);
 			if (data.layout) {
@@ -124,15 +138,15 @@
 				view = layoutMeta.defaultView;
 			}
 			inventory = data.seats ?? [];
-		} catch {
-			/* leave layoutMeta null → empty state */
+		} catch (err) {
+			// Not "no seat map": the event may well have one. Say the load failed
+			// and let the attendee try again.
+			loadError = 'We couldn’t load the seat map.';
+			reportNonFatal('seat-map-viewer:load', err, { eventId });
 		} finally {
 			loading = false;
 		}
-
-		countdownTimer = setInterval(tickCountdown, 1000);
-		window.addEventListener('beforeunload', onBeforeUnload);
-	});
+	}
 
 	onDestroy(() => {
 		if (countdownTimer) clearInterval(countdownTimer);
@@ -315,6 +329,7 @@
 			}
 
 			let acquired: typeof held = [];
+			let holdError: SeatHoldError | null = null;
 
 			if (result.seats.length > 1) {
 				/**
@@ -350,15 +365,24 @@
 						});
 						markLocal(s.seatId, 'RESERVED');
 						expiresAt = new Date(res.expiresAt).getTime() || Date.now() + 10 * 60_000;
-					} catch {
-						// Taken between the suggestion and the hold. Reported below.
+					} catch (err) {
+						// Usually taken between the suggestion and the hold, but not
+						// always: keep the real reason for the message below.
+						holdError = err as SeatHoldError;
+						if (holdError.code === 'SEAT_SOLD') markLocal(s.seatId, 'OCCUPIED');
+						else if (holdError.code === 'SEAT_UNAVAILABLE') markLocal(s.seatId, 'RESERVED');
+						else if (holdError.code === 'SEAT_BLOCKED') markLocal(s.seatId, 'BLOCKED');
 					}
 				}
 			}
 
 			held = acquired;
 			if (acquired.length === 0) {
-				notify('Those seats were taken just now. Please try again.');
+				notify(
+					holdError
+						? seatHoldErrorCopy(holdError)
+						: 'Those seats were taken just now. Please try again.'
+				);
 				return;
 			}
 			if (acquired.length < quantity) {
@@ -426,6 +450,13 @@
 	>
 		<p class="text-sm" style="color: {c.lightText};">Loading seat map…</p>
 	</div>
+{:else if loadError}
+	<InlineRetry
+		message={loadError}
+		detail="Check your connection and try again."
+		onRetry={loadMap}
+		themeColor={retryTheme}
+	/>
 {:else if !layoutMeta}
 	<div
 		class="flex h-32 items-center justify-center rounded-xl"

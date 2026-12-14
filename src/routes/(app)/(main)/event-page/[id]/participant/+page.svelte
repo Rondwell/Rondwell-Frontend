@@ -4,6 +4,8 @@
 	import { getEventTheme } from '$lib/stores/eventTheme';
 	import type { Color } from '$lib/utils/colors';
 	import { colors } from '$lib/utils/colors';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
@@ -15,18 +17,28 @@
 	let exhibitors: any[] = [];
 	let vendors: any[] = [];
 	let loading = true;
+	/** P1-10 — a failed load must not read as "No speakers listed yet". */
+	let loadError = false;
 	let activeTab = 'speakers';
 
-	onMount(async () => {
+	async function loadParticipants() {
 		if (!eventId) return;
+		loading = true;
+		loadError = false;
 		try {
 			const data = await getPublicParticipants(eventId);
 			speakers = data.speakers;
 			exhibitors = data.exhibitors;
 			vendors = data.vendors;
-		} catch { /* empty */ }
-		finally { loading = false; }
-	});
+		} catch (err) {
+			loadError = true;
+			reportNonFatal('event-participants:load', err, { eventId });
+		} finally {
+			loading = false;
+		}
+	}
+
+	onMount(loadParticipants);
 
 	$: currentList = activeTab === 'speakers' ? speakers : activeTab === 'exhibitors' ? exhibitors : vendors;
 
@@ -76,6 +88,8 @@
 	<div class="mb-6 flex gap-2">
 		{#each tabs as tab}
 		<button
+			type="button"
+			aria-pressed={activeTab === tab.id}
 			class="rounded-lg px-4 py-2 text-sm font-medium transition-all"
 			style="background-color: {activeTab === tab.id ? themeColor.button : themeColor.cover}; color: {activeTab === tab.id ? themeColor.buttonText : themeColor.lightText}; border: 1px solid {activeTab === tab.id ? themeColor.button : themeColor.toggle};"
 			on:click={() => activeTab = tab.id}
@@ -91,6 +105,8 @@
 		<div class="h-48 rounded-2xl" style="background-color: {themeColor.cover};"></div>
 		{/each}
 	</div>
+	{:else if loadError}
+	<InlineRetry message="Participants couldn't be loaded." detail="Check your connection and try again." onRetry={loadParticipants} {themeColor} />
 	{:else if currentList.length === 0}
 	<div class="flex h-40 items-center justify-center rounded-2xl" style="background-color: {themeColor.cover};">
 		<p class="text-sm" style="color: {themeColor.lightText};">No {activeTab} listed yet.</p>

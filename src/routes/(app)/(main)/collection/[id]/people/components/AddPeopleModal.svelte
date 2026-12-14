@@ -10,11 +10,18 @@
 		validateCsvFile,
 		type CsvImportResult
 	} from '$lib/utils/csv';
+	import { modal } from '$lib/actions/modal';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher } from 'svelte';
 
 	export let collectionId: string;
 	const dispatch = createEventDispatcher();
+
+	/** One close path for the backdrop, the × buttons and Escape. */
+	function close() {
+		if (submitting) return;
+		dispatch('close');
+	}
 
 	let step: 'choose' | 'csv' | 'manual' | 'preview' = 'choose';
 	let submitting = false;
@@ -322,27 +329,36 @@
 	}
 </script>
 
-<!-- svelte-ignore a11y-click-events-have-key-events -->
-<!-- svelte-ignore a11y-no-static-element-interactions -->
 <div
+	use:modal={{ onClose: close, closeOnEscape: !submitting, disabled: submitting }}
 	class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3 backdrop-blur-sm"
-	on:click={() => dispatch('close')}
+	role="dialog"
+	aria-modal="true"
+	aria-labelledby="add-people-title"
 >
-	<div
-		class="w-full max-w-md overflow-hidden rounded-xl bg-[#FDFCFB] shadow-xl"
-		on:click|stopPropagation
-	>
+	<button
+		type="button"
+		data-modal-backdrop
+		tabindex="-1"
+		aria-label="Close dialog"
+		class="fixed inset-0 cursor-default"
+		disabled={submitting}
+		on:click={close}
+	></button>
+	<div class="relative z-10 w-full max-w-md overflow-hidden rounded-xl bg-[#FDFCFB] shadow-xl">
 		{#if step === 'choose'}
 			<!-- Step 1: Choose method -->
 			<div class="p-6">
 				<div class="mb-4 flex items-start justify-between">
 					<div>
 						<img src="/import-icon.svg" alt="" class="mb-3 h-12 w-12" />
-						<h2 class="text-lg font-semibold">Add People</h2>
+						<h2 id="add-people-title" class="text-lg font-semibold">Add People</h2>
 						<p class="mt-1 text-sm text-gray-500">Import your subscribers into your calendar.</p>
 					</div>
 					<button
-						on:click={() => dispatch('close')}
+						type="button"
+						aria-label="Close"
+						on:click={close}
 						class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EBECED]"
 					>
 						<Icon icon="mdi:close" class="text-lg text-gray-600" />
@@ -350,6 +366,7 @@
 				</div>
 				<div class="mt-5 grid grid-cols-2 gap-3">
 					<button
+						type="button"
 						on:click={() => chooseMode('csv')}
 						class="flex flex-col items-start gap-2 rounded-lg border border-gray-200 bg-white p-4 text-left transition hover:border-gray-400 hover:shadow-sm"
 					>
@@ -372,6 +389,7 @@
 						<span class="text-xs text-gray-400">Import from other services</span>
 					</button>
 					<button
+						type="button"
 						on:click={() => chooseMode('manual')}
 						class="flex flex-col items-start gap-2 rounded-lg border border-gray-200 bg-white p-4 text-left transition hover:border-gray-400 hover:shadow-sm"
 					>
@@ -393,12 +411,14 @@
 			<!-- Step 2a: CSV Import -->
 			<div class="p-6">
 				<div class="mb-4 flex items-center justify-between">
-					<button on:click={goBack}
-						><img src="/back-button.svg" alt="back" class="h-7 w-7" /></button
+					<button type="button" aria-label="Back" on:click={goBack}
+						><img src="/back-button.svg" alt="" class="h-7 w-7" /></button
 					>
-					<h2 class="text-base font-semibold">Add People</h2>
+					<h2 id="add-people-title" class="text-base font-semibold">Add People</h2>
 					<button
-						on:click={() => dispatch('close')}
+						type="button"
+						aria-label="Close"
+						on:click={close}
 						class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EBECED]"
 					>
 						<Icon icon="mdi:close" class="text-lg text-gray-600" />
@@ -406,6 +426,7 @@
 				</div>
 				<!-- The copy has always promised drag-and-drop; now it actually works. -->
 				<button
+					type="button"
 					on:click={() => fileInput?.click()}
 					on:dragover|preventDefault={() => (dragActive = true)}
 					on:dragleave={() => (dragActive = false)}
@@ -438,6 +459,7 @@
 					on:change={handleCsvUpload}
 				/>
 				<button
+					type="button"
 					on:click={downloadTemplate}
 					class="mt-3 flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700"
 				>
@@ -463,6 +485,7 @@
 				{/if}
 
 				<button
+					type="button"
 					on:click={() => {
 						if (csvPeople.length > 0) step = 'preview';
 					}}
@@ -479,12 +502,14 @@
 			<!-- Step 2b: Manual Entry -->
 			<div class="p-6">
 				<div class="mb-4 flex items-center justify-between">
-					<button on:click={goBack}
-						><img src="/back-button.svg" alt="back" class="h-7 w-7" /></button
+					<button type="button" aria-label="Back" on:click={goBack}
+						><img src="/back-button.svg" alt="" class="h-7 w-7" /></button
 					>
-					<h2 class="text-base font-semibold">Add People</h2>
+					<h2 id="add-people-title" class="text-base font-semibold">Add People</h2>
 					<button
-						on:click={() => dispatch('close')}
+						type="button"
+						aria-label="Close"
+						on:click={close}
 						class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EBECED]"
 					>
 						<Icon icon="mdi:close" class="text-lg text-gray-600" />
@@ -501,6 +526,7 @@
 								bind:value={row.email}
 								on:paste={(e) => handleManualPaste(e, i)}
 								placeholder="Email"
+								aria-label="Email {i + 1}"
 								aria-invalid={rowInvalid(row)}
 								class="flex-1 rounded-md border bg-white px-3 py-2 text-sm focus:outline-none {rowInvalid(
 									row
@@ -512,10 +538,15 @@
 								type="text"
 								bind:value={row.name}
 								placeholder="Name (Optional)"
+								aria-label="Name {i + 1} (optional)"
 								class="w-36 rounded-md border border-gray-200 bg-white px-3 py-2 text-sm focus:outline-none"
 							/>
 							{#if manualRows.length > 1}
-								<button on:click={() => removeManualRow(i)} class="text-gray-400 hover:text-red-500"
+								<button
+									type="button"
+									aria-label="Remove row {i + 1}"
+									on:click={() => removeManualRow(i)}
+									class="text-gray-400 hover:text-red-500"
 									><Icon icon="mdi:close" class="text-base" /></button
 								>
 							{/if}
@@ -532,12 +563,14 @@
 					<p class="mt-2 rounded-md bg-red-50 px-3 py-2 text-xs text-red-600">{errorMsg}</p>
 				{/if}
 				<button
+					type="button"
 					on:click={addManualRow}
 					class="mt-2 flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700"
 				>
 					<Icon icon="mdi:plus" class="text-sm" /> Add another row
 				</button>
 				<button
+					type="button"
 					on:click={() => {
 						if (previewPeople.length > 0) step = 'preview';
 					}}
@@ -554,13 +587,16 @@
 			<!-- Step 3: Preview & Submit -->
 			<div class="p-6">
 				<div class="mb-4 flex items-center justify-between">
-					<button on:click={goBack}
-						><img src="/back-button.svg" alt="back" class="h-7 w-7" /></button
+					<button type="button" aria-label="Back" disabled={submitting} on:click={goBack}
+						><img src="/back-button.svg" alt="" class="h-7 w-7" /></button
 					>
-					<h2 class="text-base font-semibold">Add People</h2>
+					<h2 id="add-people-title" class="text-base font-semibold">Add People</h2>
 					<button
-						on:click={() => dispatch('close')}
-						class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EBECED]"
+						type="button"
+						aria-label="Close"
+						disabled={submitting}
+						on:click={close}
+						class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EBECED] disabled:opacity-50"
 					>
 						<Icon icon="mdi:close" class="text-lg text-gray-600" />
 					</button>
@@ -568,6 +604,7 @@
 
 				{#if csvPeople.length > 0}
 					<button
+						type="button"
 						on:click={() => {
 							step = 'csv';
 							fileInput?.click();
@@ -604,6 +641,9 @@
 								</div>
 							</div>
 							<button
+								type="button"
+								aria-label="Remove {person.email}"
+								disabled={submitting}
 								on:click={() => removePreviewPerson(i)}
 								class="text-gray-400 hover:text-red-500"
 							>
@@ -630,6 +670,7 @@
 				{/if}
 
 				<button
+					type="button"
 					on:click={handleSubmit}
 					disabled={submitting || previewPeople.length === 0}
 					class="mt-4 w-full rounded-lg py-3 text-center text-sm font-medium text-white {submitting

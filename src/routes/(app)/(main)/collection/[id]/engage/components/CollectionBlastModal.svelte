@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/stores';
 	import { createCollectionBlast, previewCollectionBlastDraft, uploadCollectionBlastImage, type EmailQuota } from '$lib/services/event.services';
+	import { modal } from '$lib/actions/modal';
 	import { clickOutside } from '$lib/utils/constant';
 	import Icon from '@iconify/svelte';
 	import Image from '@tiptap/extension-image';
@@ -79,11 +80,37 @@
 				Image.configure({ inline: false, allowBase64: false }),
 				Link.configure({ openOnClick: false, HTMLAttributes: { class: 'text-blue-600 underline cursor-pointer' } }),
 			],
+			// Names the contenteditable after the visible "Message" caption.
+			editorProps: {
+				attributes: {
+					role: 'textbox',
+					'aria-multiline': 'true',
+					'aria-labelledby': 'collection-blast-message-label'
+				}
+			},
 			content: '',
 			onUpdate: ({ editor }) => { emailContent = editor.getHTML(); },
 		});
 	});
 	onDestroy(() => { $emailEditor?.destroy(); });
+
+	/** One close path for the backdrop, the ×, Cancel and Escape. */
+	function close() {
+		if (sending) return;
+		open = false;
+	}
+
+	/** Escape collapses an open picker or popover first, then closes the dialog. */
+	function handleEscape() {
+		if (showSourceDropdown || showLinkInput || showDatePicker || showTimePicker) {
+			showSourceDropdown = false;
+			showLinkInput = false;
+			showDatePicker = false;
+			showTimePicker = false;
+			return;
+		}
+		close();
+	}
 
 	async function triggerImageUpload() { imageInput?.click(); }
 	async function handleImageUpload(e: Event) {
@@ -156,10 +183,23 @@
 <input type="file" accept="image/*" class="hidden" bind:this={imageInput} on:change={handleImageUpload} />
 
 {#if open}
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3 backdrop-blur-sm" on:click={() => (open = false)} on:keydown={(e) => e.key === 'Escape' && (open = false)} role="dialog" aria-modal="true" tabindex="-1">
-		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-		<div class="flex h-full max-h-[90vh] w-full max-w-2xl flex-col rounded-xl bg-white shadow-xl" on:click|stopPropagation on:keydown|stopPropagation role="document">
+	<div
+		use:modal={{ onClose: handleEscape, closeOnEscape: !sending, disabled: sending }}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3 backdrop-blur-sm"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="collection-blast-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={sending}
+			on:click={close}
+		></button>
+		<div class="relative z-10 flex h-full max-h-[90vh] w-full max-w-2xl flex-col rounded-xl bg-white shadow-xl">
 			<!-- Header -->
 			<div class="flex items-center justify-between border-b border-gray-200 px-5 py-3">
 				<div class="flex items-center gap-3">
@@ -167,8 +207,10 @@
 						<Icon icon="mdi:email-newsletter" class="h-5 w-5 text-white" />
 					</div>
 					<div>
-						<h2 class="font-semibold text-gray-800">Send Newsletter</h2>
-						<p class="text-xs text-[#A5A6A6]">Email blast to your subscribers</p>
+						<h2 id="collection-blast-title" class="font-semibold text-gray-800">Send Newsletter</h2>
+						<p class="text-xs text-[#A5A6A6]">
+							{collectionName ? `Email blast to ${collectionName} subscribers` : 'Email blast to your subscribers'}
+						</p>
 					</div>
 				</div>
 				<div class="flex items-center gap-3">
@@ -195,7 +237,7 @@
 							{/if}
 						</span>
 					</span>
-					<button class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EBECED]" on:click={() => (open = false)} aria-label="Close">
+					<button type="button" class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EBECED] disabled:opacity-50" disabled={sending} on:click={close} aria-label="Close">
 						<Icon icon="mdi:close" class="text-lg text-gray-700" />
 					</button>
 				</div>
@@ -205,9 +247,17 @@
 			<div class="custom-scrollbar flex-1 overflow-y-auto px-5 py-4">
 				<!-- Source Filter -->
 				<div class="mb-4">
-					<label class="mb-1.5 block text-xs font-medium text-[#666769]">Send to</label>
+					<p id="collection-blast-audience-label" class="mb-1.5 block text-xs font-medium text-[#666769]">Send to</p>
 					<div class="relative" use:clickOutside={() => { showSourceDropdown = false; }}>
-						<button class="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-[#F8F8F9] px-3 py-2.5 text-sm" on:click={() => (showSourceDropdown = !showSourceDropdown)}>
+						<button
+							id="collection-blast-audience"
+							type="button"
+							aria-haspopup="true"
+							aria-expanded={showSourceDropdown}
+							aria-labelledby="collection-blast-audience-label collection-blast-audience"
+							class="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-[#F8F8F9] px-3 py-2.5 text-sm"
+							on:click={() => (showSourceDropdown = !showSourceDropdown)}
+						>
 							<div class="flex flex-wrap items-center gap-1.5">
 								{#each selectedSources as src}
 									{@const obj = sourceOptions.find((o) => o.value === src)}
@@ -223,7 +273,7 @@
 						{#if showSourceDropdown}
 							<div class="absolute left-0 top-full z-10 mt-1 w-full rounded-lg border border-gray-100 bg-white py-1 shadow-lg">
 								{#each sourceOptions as opt}
-									<button class="flex w-full items-center gap-2 px-3 py-2 text-sm hover:bg-gray-50" on:click={() => toggleSource(opt.value)}>
+									<button type="button" aria-pressed={selectedSources.includes(opt.value)} class="flex w-full items-center gap-2 px-3 py-2 text-sm hover:bg-gray-50" on:click={() => toggleSource(opt.value)}>
 										<span class="h-3 w-3 rounded-full" style="background-color: {opt.color}"></span>
 										<span class="flex-1 text-left text-gray-700">{opt.label}</span>
 										{#if selectedSources.includes(opt.value)}<Icon icon="mdi:check" class="text-lg text-black" />{/if}
@@ -236,41 +286,41 @@
 
 				<!-- Subject -->
 				<div class="mb-4">
-					<label class="mb-1.5 block text-xs font-medium text-[#666769]">Subject</label>
-					<input type="text" bind:value={subject} placeholder="Enter newsletter subject..." class="w-full rounded-lg border border-gray-200 bg-[#F8F8F9] px-3 py-2.5 text-sm placeholder-gray-400 focus:border-gray-400 focus:outline-none" />
+					<label for="collection-blast-subject" class="mb-1.5 block text-xs font-medium text-[#666769]">Subject</label>
+					<input id="collection-blast-subject" type="text" bind:value={subject} placeholder="Enter newsletter subject..." class="w-full rounded-lg border border-gray-200 bg-[#F8F8F9] px-3 py-2.5 text-sm placeholder-gray-400 focus:border-gray-400 focus:outline-none" />
 				</div>
 
-				<!-- Editor -->
+				<!-- Editor (the contenteditable is labelled via `editorProps` in <script>) -->
 				<div class="mb-4">
-					<label class="mb-1.5 block text-xs font-medium text-[#666769]">Message</label>
+					<p id="collection-blast-message-label" class="mb-1.5 block text-xs font-medium text-[#666769]">Message</p>
 					<div class="overflow-hidden rounded-lg border border-gray-200">
 						<div class="flex flex-wrap items-center gap-0.5 border-b border-gray-100 bg-[#F8F9FA] px-3 py-1.5">
 							{#if $emailEditor}
-								<button type="button" on:click={() => $emailEditor.chain().focus().toggleBold().run()} class="rounded px-2 py-1 text-sm font-bold hover:bg-gray-200 {$emailEditor.isActive('bold') ? 'bg-gray-800 text-white' : 'text-gray-700'}">B</button>
-								<button type="button" on:click={() => $emailEditor.chain().focus().toggleItalic().run()} class="rounded px-2 py-1 text-sm italic hover:bg-gray-200 {$emailEditor.isActive('italic') ? 'bg-gray-800 text-white' : 'text-gray-700'}">I</button>
+								<button type="button" aria-label="Bold" on:click={() => $emailEditor.chain().focus().toggleBold().run()} class="rounded px-2 py-1 text-sm font-bold hover:bg-gray-200 {$emailEditor.isActive('bold') ? 'bg-gray-800 text-white' : 'text-gray-700'}">B</button>
+								<button type="button" aria-label="Italic" on:click={() => $emailEditor.chain().focus().toggleItalic().run()} class="rounded px-2 py-1 text-sm italic hover:bg-gray-200 {$emailEditor.isActive('italic') ? 'bg-gray-800 text-white' : 'text-gray-700'}">I</button>
 								<div class="mx-1 h-4 w-px bg-gray-300"></div>
-								<button type="button" on:click={() => $emailEditor.chain().focus().toggleHeading({ level: 1 }).run()} class="rounded px-2 py-1 text-xs font-semibold hover:bg-gray-200 {$emailEditor.isActive('heading', { level: 1 }) ? 'bg-gray-800 text-white' : 'text-gray-700'}">H1</button>
-								<button type="button" on:click={() => $emailEditor.chain().focus().toggleHeading({ level: 2 }).run()} class="rounded px-2 py-1 text-xs font-semibold hover:bg-gray-200 {$emailEditor.isActive('heading', { level: 2 }) ? 'bg-gray-800 text-white' : 'text-gray-700'}">H2</button>
+								<button type="button" aria-label="Heading 1" on:click={() => $emailEditor.chain().focus().toggleHeading({ level: 1 }).run()} class="rounded px-2 py-1 text-xs font-semibold hover:bg-gray-200 {$emailEditor.isActive('heading', { level: 1 }) ? 'bg-gray-800 text-white' : 'text-gray-700'}">H1</button>
+								<button type="button" aria-label="Heading 2" on:click={() => $emailEditor.chain().focus().toggleHeading({ level: 2 }).run()} class="rounded px-2 py-1 text-xs font-semibold hover:bg-gray-200 {$emailEditor.isActive('heading', { level: 2 }) ? 'bg-gray-800 text-white' : 'text-gray-700'}">H2</button>
 								<div class="mx-1 h-4 w-px bg-gray-300"></div>
-								<button type="button" on:click={() => $emailEditor.chain().focus().toggleBulletList().run()} class="rounded px-2 py-1 hover:bg-gray-200 {$emailEditor.isActive('bulletList') ? 'bg-gray-800 text-white' : 'text-gray-700'}"><Icon icon="mdi:format-list-bulleted" class="text-base" /></button>
-								<button type="button" on:click={() => $emailEditor.chain().focus().toggleOrderedList().run()} class="rounded px-2 py-1 hover:bg-gray-200 {$emailEditor.isActive('orderedList') ? 'bg-gray-800 text-white' : 'text-gray-700'}"><Icon icon="mdi:format-list-numbered" class="text-base" /></button>
+								<button type="button" aria-label="Bullet list" on:click={() => $emailEditor.chain().focus().toggleBulletList().run()} class="rounded px-2 py-1 hover:bg-gray-200 {$emailEditor.isActive('bulletList') ? 'bg-gray-800 text-white' : 'text-gray-700'}"><Icon icon="mdi:format-list-bulleted" class="text-base" /></button>
+								<button type="button" aria-label="Numbered list" on:click={() => $emailEditor.chain().focus().toggleOrderedList().run()} class="rounded px-2 py-1 hover:bg-gray-200 {$emailEditor.isActive('orderedList') ? 'bg-gray-800 text-white' : 'text-gray-700'}"><Icon icon="mdi:format-list-numbered" class="text-base" /></button>
 								<div class="mx-1 h-4 w-px bg-gray-300"></div>
 								<div class="relative" use:clickOutside={() => { showLinkInput = false; }}>
-									<button type="button" on:click={() => { if ($emailEditor.isActive('link')) $emailEditor.chain().focus().unsetLink().run(); else showLinkInput = !showLinkInput; }} class="rounded px-2 py-1 hover:bg-gray-200 {$emailEditor.isActive('link') ? 'bg-gray-800 text-white' : 'text-gray-700'}"><Icon icon="mdi:link-variant" class="text-base" /></button>
+									<button type="button" aria-label={$emailEditor.isActive('link') ? 'Remove link' : 'Add link'} aria-expanded={showLinkInput} on:click={() => { if ($emailEditor.isActive('link')) $emailEditor.chain().focus().unsetLink().run(); else showLinkInput = !showLinkInput; }} class="rounded px-2 py-1 hover:bg-gray-200 {$emailEditor.isActive('link') ? 'bg-gray-800 text-white' : 'text-gray-700'}"><Icon icon="mdi:link-variant" class="text-base" /></button>
 									{#if showLinkInput}
 										<div class="absolute left-0 top-full z-20 mt-1 flex items-center gap-1 rounded-lg border bg-white p-2 shadow-lg">
-											<input type="url" bind:value={linkUrl} placeholder="https://..." class="w-48 rounded border px-2 py-1 text-xs focus:outline-none" on:keydown={(e) => { if (e.key === 'Enter') insertLink(); }} />
-											<button on:click={insertLink} class="rounded bg-gray-800 px-2 py-1 text-xs text-white">Add</button>
+											<input type="url" bind:value={linkUrl} placeholder="https://..." aria-label="Link URL" class="w-48 rounded border px-2 py-1 text-xs focus:outline-none" on:keydown={(e) => { if (e.key === 'Enter') insertLink(); }} />
+											<button type="button" on:click={insertLink} class="rounded bg-gray-800 px-2 py-1 text-xs text-white">Add</button>
 										</div>
 									{/if}
 								</div>
-								<button type="button" on:click={triggerImageUpload} class="rounded px-2 py-1 text-gray-700 hover:bg-gray-200"><Icon icon="mdi:image-outline" class="text-base" /></button>
+								<button type="button" aria-label="Insert image" on:click={triggerImageUpload} class="rounded px-2 py-1 text-gray-700 hover:bg-gray-200"><Icon icon="mdi:image-outline" class="text-base" /></button>
 								<div class="mx-1 h-4 w-px bg-gray-300"></div>
-								<button type="button" on:click={() => $emailEditor.chain().focus().toggleBlockquote().run()} class="rounded px-2 py-1 hover:bg-gray-200 {$emailEditor.isActive('blockquote') ? 'bg-gray-800 text-white' : 'text-gray-700'}"><Icon icon="mdi:format-quote-close" class="text-base" /></button>
-								<button type="button" on:click={() => $emailEditor.chain().focus().setHorizontalRule().run()} class="rounded px-2 py-1 text-gray-700 hover:bg-gray-200"><Icon icon="mdi:minus" class="text-base" /></button>
+								<button type="button" aria-label="Quote" on:click={() => $emailEditor.chain().focus().toggleBlockquote().run()} class="rounded px-2 py-1 hover:bg-gray-200 {$emailEditor.isActive('blockquote') ? 'bg-gray-800 text-white' : 'text-gray-700'}"><Icon icon="mdi:format-quote-close" class="text-base" /></button>
+								<button type="button" aria-label="Divider" on:click={() => $emailEditor.chain().focus().setHorizontalRule().run()} class="rounded px-2 py-1 text-gray-700 hover:bg-gray-200"><Icon icon="mdi:minus" class="text-base" /></button>
 								<div class="mx-1 h-4 w-px bg-gray-300"></div>
-								<button type="button" on:click={() => $emailEditor.chain().focus().undo().run()} class="rounded px-2 py-1 text-gray-700 hover:bg-gray-200">↩</button>
-								<button type="button" on:click={() => $emailEditor.chain().focus().redo().run()} class="rounded px-2 py-1 text-gray-700 hover:bg-gray-200">↪</button>
+								<button type="button" aria-label="Undo" on:click={() => $emailEditor.chain().focus().undo().run()} class="rounded px-2 py-1 text-gray-700 hover:bg-gray-200">↩</button>
+								<button type="button" aria-label="Redo" on:click={() => $emailEditor.chain().focus().redo().run()} class="rounded px-2 py-1 text-gray-700 hover:bg-gray-200">↪</button>
 							{/if}
 						</div>
 						<div class="max-h-[300px] min-h-[180px] overflow-y-auto p-4 text-sm text-gray-800">
@@ -282,24 +332,24 @@
 				<!-- Schedule -->
 				<div class="mb-4 rounded-lg border border-gray-100 bg-[#F8F8F9] p-3">
 					<div class="flex items-center gap-3">
-						<button on:click={() => (mode = 'send')} class="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition {mode === 'send' ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 shadow-sm'}">
+						<button type="button" aria-pressed={mode === 'send'} on:click={() => (mode = 'send')} class="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition {mode === 'send' ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 shadow-sm'}">
 							<Icon icon="mdi:send" class="text-sm" /> Send Now
 						</button>
-						<button on:click={() => (mode = 'schedule')} class="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition {mode === 'schedule' ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 shadow-sm'}">
+						<button type="button" aria-pressed={mode === 'schedule'} on:click={() => (mode = 'schedule')} class="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition {mode === 'schedule' ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 shadow-sm'}">
 							<Icon icon="mdi:clock-outline" class="text-sm" /> Schedule
 						</button>
 					</div>
 					{#if mode === 'schedule'}
 						<div class="mt-3 flex flex-wrap items-center gap-3">
 							<div class="relative">
-								<button on:click={() => (showDatePicker = !showDatePicker)} class="flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-xs text-gray-700">
+								<button type="button" aria-expanded={showDatePicker} on:click={() => (showDatePicker = !showDatePicker)} class="flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-xs text-gray-700">
 									<Icon icon="mdi:calendar" class="text-sm text-gray-400" />
 									{scheduledDate ? scheduledDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Pick date'}
 								</button>
 								<DatePickerModal bind:open={showDatePicker} bind:selectedDate={scheduledDate} minDate={new Date()} />
 							</div>
 							<div class="relative">
-								<button on:click={() => (showTimePicker = !showTimePicker)} class="flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-xs text-gray-700">
+								<button type="button" aria-expanded={showTimePicker} on:click={() => (showTimePicker = !showTimePicker)} class="flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-xs text-gray-700">
 									<Icon icon="mdi:clock-outline" class="text-sm text-gray-400" />
 									{scheduledTime || 'Pick time'}
 								</button>
@@ -317,13 +367,13 @@
 			<div class="border-t border-gray-200 px-5 py-3">
 				<div class="mb-2 flex items-center justify-between">
 					<span class="text-xs text-[#B9BABA]">Sending to <span class="font-medium text-gray-700">{selectedSourceLabels}</span></span>
-					<button on:click={handlePreview} disabled={!canPreview} class="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs text-[#626365] transition hover:bg-gray-50 disabled:opacity-40">
+					<button type="button" on:click={handlePreview} disabled={!canPreview} class="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs text-[#626365] transition hover:bg-gray-50 disabled:opacity-40">
 						{#if previewing}<Icon icon="mdi:loading" class="animate-spin text-sm" /> Sending...{:else}<Icon icon="mdi:eye-outline" class="text-sm" /> Preview{/if}
 					</button>
 				</div>
 				<div class="flex items-center gap-2">
-					<button on:click={() => (open = false)} class="flex-1 rounded-lg border bg-gray-100 py-2.5 text-sm text-[#626365]">Cancel</button>
-					<button on:click={handleSend} disabled={!canSend} class="flex flex-1 items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-medium text-white transition {canSend ? 'bg-gray-800 hover:bg-gray-700' : 'cursor-not-allowed bg-[#969798]'}">
+					<button type="button" on:click={close} disabled={sending} class="flex-1 rounded-lg border bg-gray-100 py-2.5 text-sm text-[#626365] disabled:opacity-50">Cancel</button>
+					<button type="button" on:click={handleSend} disabled={!canSend} class="flex flex-1 items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-medium text-white transition {canSend ? 'bg-gray-800 hover:bg-gray-700' : 'cursor-not-allowed bg-[#969798]'}">
 						{#if sending}<Icon icon="mdi:loading" class="animate-spin text-base" /> Sending...{:else if mode === 'schedule'}<Icon icon="mdi:clock-outline" class="text-base" /> Schedule{:else}<Icon icon="mdi:send" class="text-base" /> Send{/if}
 					</button>
 				</div>

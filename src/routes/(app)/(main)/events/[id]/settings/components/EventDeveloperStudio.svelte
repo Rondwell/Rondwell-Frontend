@@ -3,10 +3,13 @@
 	import { fade, scale } from 'svelte/transition';
 	import Icon from '@iconify/svelte';
 	import { portal } from '$lib/utils/portal';
+	import { modal } from '$lib/actions/modal';
 	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { updateEvent } from '$lib/services/event.services';
 	import { listApiKeys, type ApiKeyItem } from '$lib/services/developer.services';
 	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	export let event: any = null;
 	export let eventId: string = '';
@@ -64,17 +67,24 @@
 		redirectUrl = cfg.redirectUrl || '';
 	}
 
-	onMount(async () => {
+	/** P1-10 — a failed load used to claim "No publishable SDK key yet". */
+	let keysError = false;
+
+	async function loadPublishableKeys() {
+		keysError = false;
 		try {
 			const keys = await listApiKeys();
 			publishableKeys = (keys || []).filter((k) => k.keyType === 'PUBLISHABLE' && k.status === 'ACTIVE');
 			if (publishableKeys[0]?.keyPrefix) {
 				selectedPk = `${publishableKeys[0].keyPrefix}...`;
 			}
-		} catch {
-			/* not loaded yet */
+		} catch (e) {
+			keysError = true;
+			reportNonFatal('event-sdk:api-keys', e, { eventId });
 		}
-	});
+	}
+
+	onMount(loadPublishableKeys);
 
 	$: embedQuery = new URLSearchParams({
 		theme,
@@ -211,6 +221,12 @@
 						bind:value={selectedPk}
 						size="sm"
 						ariaLabel="Select publishable key"
+					/>
+				{:else if keysError}
+					<InlineRetry
+						message="Your API keys couldn't be loaded."
+						detail="The snippets below show a placeholder key until they load."
+						onRetry={loadPublishableKeys}
 					/>
 				{:else}
 					<div class="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-900">
@@ -456,24 +472,26 @@
 </div>
 
 {#if previewModalOpen}
-	<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 	<div
 		use:portal
+		use:modal={{ onClose: () => (previewModalOpen = false) }}
 		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-4 backdrop-blur-sm"
 		role="dialog"
 		aria-modal="true"
 		aria-label="Event Web SDK live preview"
-		tabindex="-1"
-		on:click={() => (previewModalOpen = false)}
-		on:keydown={(e) => e.key === 'Escape' && (previewModalOpen = false)}
 		transition:fade={{ duration: 140 }}
 	>
-		<!-- svelte-ignore a11y-click-events-have-key-events -->
-		<!-- svelte-ignore a11y-no-static-element-interactions -->
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close preview"
+			class="fixed inset-0 cursor-default"
+			on:click={() => (previewModalOpen = false)}
+		></button>
 		<div
-			class="relative h-[85vh] w-full max-w-2xl overflow-hidden border border-gray-100 bg-white shadow-2xl"
+			class="relative z-10 h-[85vh] w-full max-w-2xl overflow-hidden border border-gray-100 bg-white shadow-2xl"
 			style="border-radius:{borderRadius}px;"
-			on:click|stopPropagation
 			transition:scale={{ duration: 160, start: 0.97 }}
 		>
 			<button

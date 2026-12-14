@@ -35,6 +35,10 @@
 	} from '$lib/services/adminTransfer.services';
 	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import { clickOutside } from '$lib/utils/constant';
+	import { modal } from '$lib/actions/modal';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
+	import { toast } from '$lib/stores/toast.store';
 	import { page } from '$app/stores';
 	import { replaceState } from '$app/navigation';
 	import Icon from '@iconify/svelte';
@@ -93,6 +97,12 @@
 
 	// Detail drawer
 	let detail: AdminTransfer | null = null;
+
+	/** Escape / backdrop on a composer holding input or a pending code asks first. */
+	let leaveConfirmOpen = false;
+	$: composerHasInput = Boolean(
+		userId.trim() || amount || accountNumber.trim() || bankCode || reason.trim()
+	);
 
 	$: canExecuteTransfers = hasAdminPermission($adminRbac, 'finance.transfers.execute');
 
@@ -194,8 +204,30 @@
 	}
 
 	function closeComposer() {
+		leaveConfirmOpen = false;
 		showComposer = false;
 		if (step === 'done') load();
+	}
+
+	/**
+	 * Escape and backdrop clicks. The bank list collapses first; typed details
+	 * or a code that is waiting to be entered are never thrown away silently.
+	 */
+	function requestCloseComposer() {
+		if (submitting) return;
+		if (showBankList) {
+			showBankList = false;
+			return;
+		}
+		if (step === 'otp' || ((step === 'form' || step === 'review') && composerHasInput)) {
+			leaveConfirmOpen = true;
+			return;
+		}
+		closeComposer();
+	}
+
+	function closeDetail() {
+		detail = null;
 	}
 
 	async function loadSnapshot() {
@@ -328,8 +360,13 @@
 		if (!activeTransfer) return;
 		try {
 			await cancelTransfer(activeTransfer.id);
-		} catch {
-			/* closing is what matters */
+		} catch (e) {
+			// Closing still wins: nothing moves without the emailed code, and the
+			// challenge expires on its own. The operator must know it is still pending.
+			reportNonFatal('hq-transfers:cancel', e, { transferId: activeTransfer.id });
+			toast.warning(
+				'Could not cancel the pending transfer. No money has moved, and it expires if the code is not used.'
+			);
 		}
 		showComposer = false;
 		load();
@@ -509,21 +546,30 @@
 
 <!-- ─── Detail drawer ─────────────────────────────────────────────────── -->
 {#if detail}
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
+		use:modal={{ onClose: closeDetail }}
 		class="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-sm"
-		on:click={() => (detail = null)}
-		on:keydown={(e) => e.key === 'Escape' && (detail = null)}
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="transfers-detail-title"
 	>
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div
-			class="h-full w-full max-w-md overflow-y-auto bg-white p-6 shadow-xl"
-			on:click|stopPropagation
-			on:keydown|stopPropagation
-		>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close transfer detail"
+			class="fixed inset-0 cursor-default"
+			on:click={closeDetail}
+		></button>
+		<div class="relative z-10 h-full w-full max-w-md overflow-y-auto bg-white p-6 shadow-xl">
 			<div class="flex items-start justify-between">
-				<h2 class="text-lg font-semibold text-gray-900">Transfer detail</h2>
-				<button on:click={() => (detail = null)} aria-label="Close" class="text-gray-400">
+				<h2 id="transfers-detail-title" class="text-lg font-semibold text-gray-900">Transfer detail</h2>
+				<button
+					type="button"
+					on:click={closeDetail}
+					aria-label="Close"
+					class="-m-2 flex min-h-[44px] min-w-[44px] items-center justify-center text-gray-400"
+				>
 					<Icon icon="mdi:close" class="text-xl" />
 				</button>
 			</div>
@@ -603,9 +649,28 @@
 
 <!-- ─── Composer ──────────────────────────────────────────────────────── -->
 {#if showComposer}
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3 backdrop-blur-sm">
-		<div class="flex max-h-[92vh] w-full max-w-lg flex-col rounded-xl bg-white shadow-xl">
+	<div
+		use:modal={{
+			onClose: requestCloseComposer,
+			closeOnEscape: !submitting,
+			disabled: submitting,
+			initialFocus: '#tx-user'
+		}}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-3 backdrop-blur-sm"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="transfers-composer-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close transfer composer"
+			class="fixed inset-0 cursor-default"
+			disabled={submitting}
+			on:click={requestCloseComposer}
+		></button>
+		<div class="relative z-10 flex max-h-[92vh] w-full max-w-lg flex-col rounded-xl bg-white shadow-xl">
 			<!-- Header -->
 			<div class="flex items-center justify-between border-b border-gray-200 px-5 py-3">
 				<div class="flex items-center gap-3">
@@ -613,7 +678,7 @@
 						<Icon icon="mdi:bank-transfer-out" class="h-5 w-5 text-white" />
 					</div>
 					<div>
-						<h2 class="font-semibold text-gray-800">
+						<h2 id="transfers-composer-title" class="font-semibold text-gray-800">
 							{step === 'done' ? 'Transfer sent' : 'New transfer'}
 						</h2>
 						<p class="text-xs text-[#A5A6A6]">
@@ -628,8 +693,10 @@
 					</div>
 				</div>
 				<button
-					class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EBECED]"
+					type="button"
+					class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EBECED] disabled:opacity-50"
 					on:click={closeComposer}
+					disabled={submitting}
 					aria-label="Close"
 				>
 					<Icon icon="mdi:close" class="text-lg text-gray-700" />
@@ -810,6 +877,7 @@
 									{:else}
 										{#each filteredBanks.slice(0, 60) as bank (bank.code)}
 											<button
+												type="button"
 												class="w-full px-3 py-2 text-left text-sm hover:bg-gray-50"
 												on:click={() => selectBank(bank)}
 											>
@@ -986,6 +1054,8 @@
 						type="text"
 						inputmode="numeric"
 						maxlength="6"
+						autocomplete="one-time-code"
+						aria-label="6-digit authorisation code"
 						bind:value={otp}
 						placeholder="······"
 						class="mt-5 w-full rounded-lg border border-gray-200 bg-[#F8F8F9] px-3 py-3 text-center text-2xl tracking-[0.5em] focus:border-gray-400 focus:outline-none"
@@ -1118,3 +1188,17 @@
 		</div>
 	</div>
 {/if}
+
+<!-- Escape / backdrop while the composer holds input or a code is outstanding. -->
+<ConfirmModal
+	open={leaveConfirmOpen}
+	title={step === 'otp' ? 'Leave without authorising?' : 'Discard this transfer?'}
+	message={step === 'otp' && activeTransfer
+		? `The ${formatKobo(activeTransfer.amountKobo, activeTransfer.currency)} transfer to ${activeTransfer.destination.accountName} stays pending until its code expires. No money moves unless the code is entered.`
+		: 'The details you entered will be cleared. No money has moved.'}
+	confirmLabel={step === 'otp' ? 'Leave' : 'Discard'}
+	cancelLabel={step === 'otp' ? 'Stay' : 'Keep editing'}
+	tone="warning"
+	onConfirm={closeComposer}
+	onCancel={() => (leaveConfirmOpen = false)}
+/>

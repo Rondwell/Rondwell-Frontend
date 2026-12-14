@@ -104,7 +104,7 @@
   <div class="flex h-full flex-1 items-center justify-center px-4 py-15">
     <div class="mx-auto w-full max-w-[405px] rounded-[12px] bg-[#FDFCFB] px-4 py-6 md:px-6 shadow-sm">
       <div class="mb-6 space-y-3 text-left">
-        <button type="button" on:click={() => history.back()} class="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#F4F3F3]">
+        <button type="button" aria-label="Go back" on:click={() => history.back()} class="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#F4F3F3]">
           <svg width="11" height="11" viewBox="0 0 11 11" fill="none" xmlns="http://www.w3.org/2000/svg">
             <path d="M8.32471 0.252009C8.81153 0.252009 9.28374 0.441866 9.65858 0.806975C10.2671 1.40089 10.4131 2.27715 10.0334 3.03658L9.24479 4.61385C9.07927 4.94488 9.07927 5.34407 9.24479 5.67997L10.0334 7.26211C10.4131 8.02154 10.2671 8.8978 9.65858 9.49172C9.05007 10.0856 8.1738 10.2171 7.41924 9.81788L1.77708 6.84832C1.14422 6.51729 0.749907 5.86496 0.749907 5.14935C0.749907 4.43373 1.14422 3.7814 1.77708 3.45037L7.41924 0.480811C7.71133 0.325031 8.01802 0.252009 8.32471 0.252009Z" fill="#131517"/>
           </svg>

@@ -22,7 +22,10 @@
 		type FeedbackResponse,
 		type FeedbackSummary
 	} from '$lib/services/eventEmailSettings.services';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { clickOutside } from '$lib/utils/constant';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher } from 'svelte';
 
@@ -37,12 +40,18 @@
 	let loading = false;
 	let saving = false;
 	let error = '';
+	/**
+	 * A failed load is kept apart from save errors: the compose form would show
+	 * defaults, and scheduling from them would overwrite the real settings.
+	 */
+	let loadError = '';
 	let successMsg = '';
 
 	let settings: EventEmailSettings | null = null;
 	let summary: FeedbackSummary | null = null;
 	let responses: FeedbackResponse[] = [];
 	let responsesLoading = false;
+	let responsesError = '';
 
 	// Working copy
 	let scheduledDate: Date | null = null;
@@ -104,6 +113,7 @@
 	async function load() {
 		loading = true;
 		error = '';
+		loadError = '';
 		successMsg = '';
 		try {
 			const data = await getEventEmailSettings(eventId);
@@ -138,7 +148,7 @@
 
 			if ((data.feedbackSummary?.total ?? 0) > 0) loadResponses();
 		} catch (e: any) {
-			error = e?.message || 'Could not load the feedback settings';
+			loadError = e?.message || 'Could not load the feedback settings';
 		} finally {
 			loading = false;
 		}
@@ -146,15 +156,35 @@
 
 	async function loadResponses() {
 		responsesLoading = true;
+		responsesError = '';
 		try {
 			const data = await getFeedbackResponses(eventId, { limit: 50 });
 			responses = data.responses ?? [];
 			summary = data.summary;
-		} catch {
+		} catch (e: any) {
+			// The summary above still says N responses; "No responses yet" under
+			// it would contradict that, so show the failure instead.
+			reportNonFatal('post-event-feedback:responses', e, { eventId });
+			responsesError = e?.message || 'Could not load the responses.';
 			responses = [];
 		} finally {
 			responsesLoading = false;
 		}
+	}
+
+	function close() {
+		if (!saving) open = false;
+	}
+
+	/**
+	 * Escape folds an open date/time picker before it closes the dialog;
+	 * marking the event handled tells use:modal to leave the dialog open.
+	 */
+	function handleDialogKeydown(e: KeyboardEvent) {
+		if (e.key !== 'Escape' || (!showDatePicker && !showTimePicker)) return;
+		e.preventDefault();
+		showDatePicker = false;
+		showTimePicker = false;
 	}
 
 	async function save(enabled: boolean) {
@@ -204,10 +234,25 @@
 
 {#if open}
 	<div
+		use:modal={{ onClose: close, closeOnEscape: !saving, disabled: saving }}
+		on:keydown={handleDialogKeydown}
 		class="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 backdrop-blur-sm sm:items-center sm:px-3 sm:py-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="post-event-feedback-title"
+		tabindex="-1"
 	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={saving}
+			on:click={close}
+		></button>
 		<div
-			class="flex h-[100dvh] w-full flex-col bg-white shadow-xl sm:h-full sm:max-h-[94vh] sm:max-w-2xl sm:rounded-2xl"
+			class="relative z-10 flex h-[100dvh] w-full flex-col bg-white shadow-xl sm:h-full sm:max-h-[94vh] sm:max-w-2xl sm:rounded-2xl"
 		>
 			<!-- Header -->
 			<div class="flex items-center justify-between gap-2 border-b border-gray-200 px-4 py-3.5 sm:px-6">
@@ -218,15 +263,17 @@
 						<Icon icon="mdi:message-star-outline" class="h-5 w-5 text-[#D79917]" />
 					</div>
 					<div class="min-w-0">
-						<h2 class="truncate text-base font-semibold text-gray-900">Post-event feedback</h2>
+						<h2 id="post-event-feedback-title" class="truncate text-base font-semibold text-gray-900">Post-event feedback</h2>
 						<p class="truncate text-xs text-[#A5A6A6]">
 							{alreadySent ? 'Sent — collecting responses' : 'Schedule a feedback email'}
 						</p>
 					</div>
 				</div>
 				<button
-					class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EBECED]"
-					on:click={() => (open = false)}
+					type="button"
+					class="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EBECED] after:absolute after:-inset-1.5"
+					disabled={saving}
+					on:click={close}
 					aria-label="Close"
 				>
 					<Icon icon="mdi:close" class="text-lg text-gray-700" />
@@ -239,6 +286,8 @@
 					<div class="flex w-max min-w-full gap-1">
 						{#each [['compose', 'The email'], ['responses', `Responses (${summary.total})`]] as [value, label]}
 							<button
+								type="button"
+								aria-pressed={tab === value}
 								on:click={() => {
 									tab = value as typeof tab;
 									if (value === 'responses' && responses.length === 0) loadResponses();
@@ -262,6 +311,12 @@
 							<div class="h-16 animate-pulse rounded-xl bg-gray-100"></div>
 						{/each}
 					</div>
+				{:else if loadError}
+					<InlineRetry
+						message="Couldn't load your feedback settings"
+						detail={loadError}
+						onRetry={load}
+					/>
 				{:else if tab === 'responses'}
 					<!-- ── Responses ──────────────────────────────────────────── -->
 					{#if summary}
@@ -307,6 +362,12 @@
 								<div class="h-16 animate-pulse rounded-xl bg-gray-100"></div>
 							{/each}
 						</div>
+					{:else if responsesError}
+						<InlineRetry
+							message="Couldn't load the responses"
+							detail={responsesError}
+							onRetry={loadResponses}
+						/>
 					{:else if responses.length === 0}
 						<div class="rounded-xl border border-dashed border-gray-200 p-8 text-center">
 							<p class="text-sm text-gray-500">No responses yet.</p>
@@ -512,17 +573,19 @@
 					<div class="ml-auto flex items-center gap-2">
 						{#if settings?.feedback?.enabled && !alreadySent}
 							<button
+								type="button"
 								on:click={() => save(false)}
 								disabled={saving}
-								class="rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-sm text-[#626365] transition hover:bg-gray-50 disabled:opacity-40"
+								class="min-h-[44px] rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-sm text-[#626365] transition hover:bg-gray-50 disabled:opacity-40"
 							>
 								Cancel send
 							</button>
 						{/if}
 						<button
+							type="button"
 							on:click={() => save(true)}
-							disabled={alreadySent ? saving : !canSchedule}
-							class="flex items-center justify-center gap-2 rounded-lg bg-[#131517] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#2A2B30] disabled:cursor-not-allowed disabled:bg-[#969798]"
+							disabled={loading || Boolean(loadError) || (alreadySent ? saving : !canSchedule)}
+							class="flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#131517] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#2A2B30] disabled:cursor-not-allowed disabled:bg-[#969798]"
 						>
 							{#if saving}
 								<Icon icon="mdi:loading" class="animate-spin text-base" /> Saving…

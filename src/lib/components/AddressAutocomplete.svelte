@@ -1,3 +1,7 @@
+<script module lang="ts">
+	let instanceCount = 0;
+</script>
+
 <script lang="ts">
 	/**
 	 * Address Autocomplete using HERE Maps Autosuggest + Lookup APIs.
@@ -11,6 +15,7 @@
 	 */
 	import { browser } from '$app/environment';
 	import { createEventDispatcher } from 'svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	export let value = '';
 	export let placeholder = 'Search for a venue or address...';
@@ -40,8 +45,18 @@
 	let loading = false;
 	let selectedIndex = -1;
 	let debounceTimer: ReturnType<typeof setTimeout>;
+	/** Shown under the field when a lookup fails, so silence is not read as "no results". */
+	let notice = '';
+
+	// Ids for the combobox ↔ listbox wiring; unique per instance.
+	const uid = `address-ac-${++instanceCount}`;
+	const listboxId = `${uid}-listbox`;
+	const optionId = (i: number) => `${uid}-option-${i}`;
+
+	$: expanded = showSuggestions && suggestions.length > 0;
 
 	function handleInput() {
+		notice = '';
 		const query = value.trim();
 		if (!query || query.length < 2 || !API_KEY) {
 			suggestions = [];
@@ -65,7 +80,10 @@
 					);
 					lat = pos.coords.latitude;
 					lng = pos.coords.longitude;
-				} catch { /* use default */ }
+				} catch {
+					// Location denied or timed out — a user choice, not a failure.
+					// Results are biased towards Lagos instead.
+				}
 			}
 
 			const params = new URLSearchParams({
@@ -86,9 +104,11 @@
 
 			showSuggestions = suggestions.length > 0;
 			selectedIndex = -1;
-		} catch {
+		} catch (err) {
 			suggestions = [];
 			showSuggestions = false;
+			notice = 'Address suggestions are unavailable right now. You can type the full address instead.';
+			reportNonFatal('address-autocomplete:suggest', err);
 		} finally {
 			loading = false;
 		}
@@ -96,6 +116,8 @@
 
 	async function selectSuggestion(suggestion: any) {
 		showSuggestions = false;
+		selectedIndex = -1;
+		notice = '';
 
 		// If the suggestion has position directly, use it
 		if (suggestion.position) {
@@ -132,8 +154,11 @@
 					lng: place.position?.lng ?? 0,
 					formatted_address: addr,
 				});
-			} catch {
-				// Fallback: use the suggestion title
+			} catch (err) {
+				// Fallback: use the suggestion title. Coordinates stay 0/0, which
+				// callers treat as "not resolved", so say so.
+				notice = 'We couldn’t look up this place’s exact location. Check the address before saving.';
+				reportNonFatal('address-autocomplete:lookup', err);
 				value = suggestion.title ?? '';
 				dispatch('select', {
 					address: suggestion.title ?? '',
@@ -170,7 +195,16 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (!showSuggestions || suggestions.length === 0) return;
+		if (suggestions.length === 0) return;
+		if (!showSuggestions) {
+			// Reopen the last results instead of making the user retype.
+			if (e.key === 'ArrowDown') {
+				e.preventDefault();
+				showSuggestions = true;
+				selectedIndex = 0;
+			}
+			return;
+		}
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
 			selectedIndex = Math.min(selectedIndex + 1, suggestions.length - 1);
@@ -181,7 +215,10 @@
 			e.preventDefault();
 			selectSuggestion(suggestions[selectedIndex]);
 		} else if (e.key === 'Escape') {
+			// Claim the key so a surrounding dialog stays open and only the list closes.
+			e.preventDefault();
 			showSuggestions = false;
+			selectedIndex = -1;
 		}
 	}
 
@@ -202,9 +239,15 @@
 			on:blur={handleBlur}
 			on:focus={() => { if (suggestions.length > 0) showSuggestions = true; }}
 			autocomplete="off"
+			role="combobox"
+			aria-autocomplete="list"
+			aria-expanded={expanded}
+			aria-controls={listboxId}
+			aria-activedescendant={expanded && selectedIndex >= 0 ? optionId(selectedIndex) : undefined}
+			aria-busy={loading}
 		/>
 		<!-- Search icon -->
-		<svg class="absolute left-3 top-3 h-4 w-4 text-gray-400" viewBox="0 0 24 24" fill="none">
+		<svg class="absolute left-3 top-3 h-4 w-4 text-gray-400" viewBox="0 0 24 24" fill="none" aria-hidden="true">
 			<path d="M12 21C12 21 20 15 20 9.5C20 5.36 16.42 2 12 2C7.58 2 4 5.36 4 9.5C4 15 12 21 12 21Z" stroke="currentColor" stroke-width="1.5"/>
 			<circle cx="12" cy="9.5" r="2.5" stroke="currentColor" stroke-width="1.5"/>
 		</svg>
@@ -218,25 +261,36 @@
 		{/if}
 	</div>
 
-	{#if showSuggestions && suggestions.length > 0}
-	<div class="absolute z-50 mt-1 w-full overflow-hidden rounded-lg border border-gray-200 bg-white shadow-lg">
+	{#if expanded}
+	<!--
+		Focus stays in the input (aria-activedescendant); options are pointer
+		targets plus Up/Down/Enter/Escape on the input. `mousedown|preventDefault`
+		keeps the input from blurring before the pick lands.
+	-->
+	<div
+		id={listboxId}
+		role="listbox"
+		aria-label="Address suggestions"
+		class="absolute z-50 mt-1 w-full overflow-hidden rounded-lg border border-gray-200 bg-white shadow-lg"
+	>
 		{#each suggestions as suggestion, i}
-		<!-- svelte-ignore a11y-no-static-element-interactions -->
 		<div
+			id={optionId(i)}
 			class="flex cursor-pointer items-start gap-3 px-3 py-2.5 transition-colors {i === selectedIndex ? 'bg-gray-100' : 'hover:bg-gray-50'}"
 			on:mousedown|preventDefault={() => selectSuggestion(suggestion)}
 			on:mouseenter={() => selectedIndex = i}
 			role="option"
+			tabindex="-1"
 			aria-selected={i === selectedIndex}
 		>
 			<!-- Icon based on result type -->
 			{#if suggestion.resultType === 'place'}
-			<svg class="mt-0.5 h-4 w-4 flex-shrink-0 text-purple-400" viewBox="0 0 24 24" fill="none">
+			<svg class="mt-0.5 h-4 w-4 flex-shrink-0 text-purple-400" viewBox="0 0 24 24" fill="none" aria-hidden="true">
 				<path d="M12 21C12 21 20 15 20 9.5C20 5.36 16.42 2 12 2C7.58 2 4 5.36 4 9.5C4 15 12 21 12 21Z" stroke="currentColor" stroke-width="1.5"/>
 				<circle cx="12" cy="9.5" r="2.5" stroke="currentColor" stroke-width="1.5"/>
 			</svg>
 			{:else}
-			<svg class="mt-0.5 h-4 w-4 flex-shrink-0 text-gray-400" viewBox="0 0 24 24" fill="none">
+			<svg class="mt-0.5 h-4 w-4 flex-shrink-0 text-gray-400" viewBox="0 0 24 24" fill="none" aria-hidden="true">
 				<path d="M12 21C12 21 20 15 20 9.5C20 5.36 16.42 2 12 2C7.58 2 4 5.36 4 9.5C4 15 12 21 12 21Z" stroke="currentColor" stroke-width="1.5"/>
 				<circle cx="12" cy="9.5" r="2.5" stroke="currentColor" stroke-width="1.5"/>
 			</svg>
@@ -255,5 +309,9 @@
 		</div>
 		{/each}
 	</div>
+	{/if}
+
+	{#if notice}
+	<p class="mt-1 text-xs text-amber-700" role="status">{notice}</p>
 	{/if}
 </div>

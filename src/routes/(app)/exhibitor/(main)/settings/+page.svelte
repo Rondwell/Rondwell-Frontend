@@ -1,5 +1,7 @@
 <script lang="ts">
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getActiveProfile, type UserProfileData } from '$lib/services/profile.services';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import Business from './Components/business.svelte';
@@ -12,6 +14,7 @@
 	let logoUrl = '';
 	let profileData: UserProfileData | null = null;
 	let headerLoading = true;
+	let profileError = '';
 
 	const tabs = [
 		{ id: 'business', label: 'Business Details', icon: 'mdi:store-outline' },
@@ -22,18 +25,34 @@
 	// Restore the active tab from the URL so it survives a refresh.
 	activeTab = getPersistedTab(tabs.map((t) => t.id), activeTab);
 
-	onMount(async () => {
+	function selectTab(id: string) {
+		activeTab = id;
+		persistTab(id);
+	}
+
+	async function loadProfile() {
+		headerLoading = true;
+		profileError = '';
 		try {
 			const profile = await getActiveProfile();
 			profileData = profile;
 			const ed = (profile as any)?.exhibitorDetails;
 			exhibitorName = ed?.companyName || profile?.name || 'Exhibitor';
 			logoUrl = ed?.logoUrl || profile?.profilePictureUrl || '';
-		} catch {
-			// silent
+		} catch (err: any) {
+			// Payment and Notifications load their own data, so the page stays
+			// usable; the header falls back to the role name and the Business tab
+			// offers a retry instead of an empty form.
+			reportNonFatal('exhibitor-settings:profile', err);
+			profileError = err?.message || 'Please try again.';
+			exhibitorName = 'Exhibitor';
 		} finally {
 			headerLoading = false;
 		}
+	}
+
+	onMount(() => {
+		void loadProfile();
 	});
 </script>
 
@@ -48,7 +67,7 @@
 			</div>
 		{:else}
 			{#if logoUrl}
-				<img src={logoUrl} alt="logo" class="h-10 w-10 rounded-2xl object-cover ring-1 ring-black/8 shadow-xs" />
+				<img src={logoUrl} alt="" class="h-10 w-10 rounded-2xl object-cover ring-1 ring-black/8 shadow-xs" />
 			{:else}
 				<div class="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-[#0EA5E9] to-[#6366F1] text-white shadow-xs ring-1 ring-white/40">
 					<Icon icon="solar:buildings-2-bold-duotone" class="h-5 w-5" />
@@ -67,7 +86,9 @@
 			<nav class="inline-flex min-w-max items-center gap-1 rounded-full bg-white/75 p-1 ring-1 ring-black/8 backdrop-blur-md">
 				{#each tabs as tab}
 					<button
-						on:click={() => { activeTab = tab.id; persistTab(tab.id); }}
+						type="button"
+						aria-current={activeTab === tab.id ? 'true' : undefined}
+						on:click={() => selectTab(tab.id)}
 						class="inline-flex flex-shrink-0 items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold whitespace-nowrap transition-all sm:text-sm
 							{activeTab === tab.id
 							? 'bg-[#17161E] text-white shadow-xs'
@@ -83,7 +104,15 @@
 
 	<!-- Content Area -->
 	{#if activeTab === 'business'}
-		<Business profile={profileData} />
+		{#if profileError}
+			<InlineRetry
+				message="We couldn't load your business details."
+				detail={profileError}
+				onRetry={loadProfile}
+			/>
+		{:else}
+			<Business profile={profileData} />
+		{/if}
 	{:else if activeTab === 'payment'}
 		<Payment />
 	{:else if activeTab === 'notifications'}

@@ -1,12 +1,20 @@
+<script module lang="ts">
+	let instanceCount = 0;
+</script>
+
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import Icon from '@iconify/svelte';
 
 	export let open = false;
 	export let booth: any = null;
 	export let onEdit: (booth: any) => void = () => {};
 
+	const uid = `exhibitor-view-booth-${++instanceCount}`;
+
 	$: statusColor = booth?.status === 'PUBLISHED' ? 'bg-green-100 text-green-700' : booth?.status === 'DRAFT' ? 'bg-purple-100 text-purple-700' : 'bg-pink-100 text-pink-700';
 
+	function close() { open = false; }
 	function handleEdit() { open = false; onEdit(booth); }
 	function formatDate(d: string) { return d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; }
 
@@ -18,27 +26,37 @@
 </script>
 
 {#if open && booth}
-<div on:click={() => (open = false)} on:keydown={(e) => e.key === 'Escape' && (open = false)}
+<div
+	use:modal={{ onClose: close }}
 	class="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-5 lg:justify-end lg:p-0 lg:pr-10"
-	role="dialog" aria-modal="true" tabindex="-1">
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-	<div class="flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none"
-		role="document" on:click|stopPropagation on:keydown|stopPropagation>
+	role="dialog"
+	aria-modal="true"
+	aria-labelledby="{uid}-title"
+>
+	<button
+		type="button"
+		data-modal-backdrop
+		tabindex="-1"
+		aria-label="Close dialog"
+		class="fixed inset-0 cursor-default"
+		on:click={close}
+	></button>
+	<div class="relative z-10 flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none">
 
 		<!-- Header -->
 		<div class="flex items-center justify-between border-b border-gray-200 px-4 py-3 sm:px-6 sm:py-4">
 			<div class="flex items-center gap-2">
-				<button aria-label="Close" on:click={() => (open = false)}>
-					<Icon icon="mdi:chevron-double-right" class="text-lg text-gray-500" />
+				<button type="button" aria-label="Close" class="-m-2 flex min-h-[44px] min-w-[44px] items-center justify-center" on:click={close}>
+					<Icon icon="mdi:chevron-double-right" class="text-lg text-gray-500" aria-hidden="true" />
 				</button>
-				<span class="text-sm font-semibold text-gray-700">Booth Details</span>
+				<span id="{uid}-title" class="text-sm font-semibold text-gray-700">Booth Details</span>
 			</div>
 			<div class="flex items-center gap-1.5 sm:gap-2">
-				<button on:click={handleEdit} class="hidden items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-gray-700 shadow-sm hover:bg-gray-50 sm:flex">
-					<Icon icon="mdi:pencil-outline" class="h-3.5 w-3.5" /> Edit Booth
+				<button type="button" on:click={handleEdit} class="hidden items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-medium text-gray-700 shadow-sm hover:bg-gray-50 sm:flex">
+					<Icon icon="mdi:pencil-outline" class="h-3.5 w-3.5" aria-hidden="true" /> Edit Booth
 				</button>
-				<button on:click={handleEdit} class="flex items-center rounded-md bg-white p-1.5 text-gray-700 shadow-sm hover:bg-gray-50 sm:hidden" aria-label="Edit Booth">
-					<Icon icon="mdi:pencil-outline" class="h-4 w-4" />
+				<button type="button" on:click={handleEdit} class="flex items-center rounded-md bg-white p-1.5 text-gray-700 shadow-sm hover:bg-gray-50 sm:hidden" aria-label="Edit Booth">
+					<Icon icon="mdi:pencil-outline" class="h-4 w-4" aria-hidden="true" />
 				</button>
 			</div>
 		</div>
@@ -110,8 +128,8 @@
 										<p class="truncate text-[10px] text-gray-400">{res.url}</p>
 									</div>
 								</div>
-								<a href={res.url} target="_blank" rel="noopener noreferrer" class="shrink-0 rounded-md bg-gray-100 p-1.5 text-gray-500 hover:bg-gray-200">
-									<Icon icon="mdi:open-in-new" class="h-3.5 w-3.5" />
+								<a href={res.url} target="_blank" rel="noopener noreferrer" aria-label="Open {res.title || 'resource'} in a new tab" class="shrink-0 rounded-md bg-gray-100 p-1.5 text-gray-500 hover:bg-gray-200">
+									<Icon icon="mdi:open-in-new" class="h-3.5 w-3.5" aria-hidden="true" />
 								</a>
 							</div>
 						{/each}
@@ -132,9 +150,11 @@
 								<p class="text-sm font-medium text-gray-800">{row.label}</p>
 								<p class="text-[11px] leading-tight text-gray-400">{row.desc}</p>
 							</div>
-							<div class="h-[18px] w-8 shrink-0 rounded-full {row.active ? 'bg-black' : 'bg-gray-200'} relative">
+							<!-- Read-only indicator, not a control: state is announced via the sr-only text. -->
+							<div class="h-[18px] w-8 shrink-0 rounded-full {row.active ? 'bg-black' : 'bg-gray-200'} relative" aria-hidden="true">
 								<div class="absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white shadow-sm transition-all {row.active ? 'left-[15px]' : 'left-[2px]'}"></div>
 							</div>
+							<span class="sr-only">{row.active ? 'On' : 'Off'}</span>
 						</div>
 					{/each}
 
@@ -175,8 +195,8 @@
 			<span class="text-[10px] text-[#C1C2C2] sm:text-xs">
 				{#if booth.updatedAt}Last updated {formatDate(booth.updatedAt)}{/if}
 			</span>
-			<button on:click={handleEdit} class="flex items-center gap-1.5 rounded-lg bg-black px-4 py-2 text-xs font-bold text-white hover:bg-gray-800">
-				<Icon icon="mdi:pencil-outline" class="h-3.5 w-3.5" /> Edit Booth
+			<button type="button" on:click={handleEdit} class="flex min-h-[44px] items-center gap-1.5 rounded-lg bg-black px-4 py-2 text-xs font-bold text-white hover:bg-gray-800">
+				<Icon icon="mdi:pencil-outline" class="h-3.5 w-3.5" aria-hidden="true" /> Edit Booth
 			</button>
 		</div>
 	</div>

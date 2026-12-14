@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import TextEditor from '$lib/components/TextEditor.svelte';
 	import { clickOutside } from '$lib/utils/constant';
 	import Icon from '@iconify/svelte';
@@ -17,24 +18,44 @@
 		open = false;
 	}
 
+	function close() {
+		open = false;
+	}
+
 	let showDropdown = false;
 </script>
 
 {#if open}
 	<!-- Overlay -->
 	<div
+		use:modal={{ onClose: close }}
 		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-2 backdrop-blur-sm"
-		on:click={() => (open = false)}
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="email-template-title"
 	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			on:click={close}
+		></button>
 		<!-- Panel -->
 		<div
-			class="flex h-full max-h-120 w-full max-w-lg flex-col rounded-lg bg-white shadow-lg"
-			on:click|stopPropagation
+			class="relative z-10 flex h-full max-h-120 w-full max-w-lg flex-col rounded-lg bg-white shadow-lg"
 		>
 			<!-- Header -->
 			<div class="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-				<button aria-label="Close" on:click={() => (open = false)}>
+				<button
+					type="button"
+					aria-label="Close"
+					class="relative after:absolute after:-inset-3"
+					on:click={close}
+				>
 					<svg
+						aria-hidden="true"
 						width="16"
 						height="15"
 						viewBox="0 0 16 15"
@@ -79,6 +100,7 @@
 
 				<div class="flex gap-2">
 					<button
+						type="button"
 						aria-label="revert"
 						class="bg-[#F5F5F5] p-1 text-[#68696B] transition-transform duration-300"
 					>
@@ -94,6 +116,7 @@
 						</svg>
 					</button>
 					<button
+						type="button"
 						aria-label="forward"
 						class="bg-[#F5F5F5] p-1 text-[#68696B] transition-transform duration-300"
 					>
@@ -113,7 +136,7 @@
 
 			<!-- Body -->
 			<div class="custom-scrollbar flex-1 overflow-y-auto px-5 py-4">
-				<h3 class="mb-1 font-semibold text-gray-800">{title}</h3>
+				<h3 id="email-template-title" class="mb-1 font-semibold text-gray-800">{title}</h3>
 				<p class="text-xs font-medium text-gray-500">{description}</p>
 
 				<div class="mt-4">
@@ -130,6 +153,9 @@
 						>
 							<!-- + button -->
 							<button
+								type="button"
+								aria-label="Insert"
+								aria-expanded={showDropdown}
 								class="absolute top-15 left-0 mr-2 rounded-sm bg-[#939597] p-1 text-lg font-bold text-white"
 								on:click={() => (showDropdown = !showDropdown)}
 							>
@@ -157,10 +183,12 @@
 			<!-- Footer -->
 			<div class="mt-auto flex items-center justify-between border-t px-5 py-3">
 				<button
+					type="button"
 					on:click={handleSave}
 					class="flex items-center gap-2 rounded-md bg-gray-900 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-gray-800"
 				>
 					<svg
+						aria-hidden="true"
 						width="19"
 						height="18"
 						viewBox="0 0 19 18"
@@ -196,7 +224,7 @@
 					Update Email
 				</button>
 
-				<button on:click={onPreview} class="text-sm font-medium text-gray-500 hover:text-gray-700">
+				<button type="button" on:click={onPreview} class="text-sm font-medium text-gray-500 hover:text-gray-700">
 					Send a Preview
 				</button>
 			</div>

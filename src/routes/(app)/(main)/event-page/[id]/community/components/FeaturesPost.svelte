@@ -98,9 +98,10 @@
   </h2>
 
   {#if post.image}
+    <!-- Decorative: the post title above names it, and no alt text is stored. -->
     <img
       src={post.image}
-      alt="post image"
+      alt=""
       class="h-[161px] md:h-full w-full aspect-auto max-w-[700px] rounded-[16px] object-cover"
     />
   {/if}

@@ -18,6 +18,7 @@
 	} from '$lib/services/marketplace.services';
 	import { authState, isAuthenticated } from '$lib/stores/auth.store';
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 
@@ -46,6 +47,8 @@
 	let guestName = '';
 	let bookingError = '';
 	let booking = false;
+	/** Shown when a cancelled hold could not be confirmed as released. */
+	let releaseNotice = '';
 
 	function startOfDay(d: Date): Date {
 		const x = new Date(d);
@@ -99,6 +102,7 @@
 		if (!slot.available || booking) return;
 		selectedSlot = slot;
 		bookingError = '';
+		releaseNotice = '';
 	}
 
 	function shiftWeek(deltaDays: number) {
@@ -164,10 +168,15 @@
 
 	async function cancelHold() {
 		if (!activeHold) return;
+		releaseNotice = '';
 		try {
 			await releaseBookingSlot(activeHold.productId, activeHold.holdToken);
-		} catch {
-			/* ignore — server may have expired the hold already */
+		} catch (err) {
+			// Often the server already expired the hold. If not, the slot stays
+			// taken until the hold runs out, so do not pretend it was freed.
+			releaseNotice =
+				'We couldn’t confirm the slot was released. If it still shows as taken, it frees up automatically when the hold expires.';
+			reportNonFatal('booking-calendar:release', err, { productId: activeHold.productId });
 		}
 		activeHold = null;
 		selectedSlot = null;
@@ -188,6 +197,7 @@
 <div class="rounded-xl border bg-white p-4">
 	<div class="mb-4 flex items-center justify-between gap-2">
 		<button
+			type="button"
 			on:click={() => shiftWeek(-7)}
 			class="rounded-md border border-gray-200 bg-white p-2 text-gray-600 hover:bg-gray-50"
 			aria-label="Previous week"
@@ -198,6 +208,7 @@
 			{fmtDayHeader(weekStart)} — {fmtDayHeader(new Date(weekStart.getTime() + 6 * DAY_MS))}
 		</p>
 		<button
+			type="button"
 			on:click={() => shiftWeek(7)}
 			class="rounded-md border border-gray-200 bg-white p-2 text-gray-600 hover:bg-gray-50"
 			aria-label="Next week"
@@ -208,6 +219,10 @@
 
 	{#if error}
 		<p class="mb-3 rounded-md bg-red-50 p-2 text-sm text-red-600">{error}</p>
+	{/if}
+
+	{#if releaseNotice}
+		<p class="mb-3 rounded-md bg-amber-50 p-2 text-sm text-amber-800" role="status">{releaseNotice}</p>
 	{/if}
 
 	{#if loading}
@@ -230,6 +245,7 @@
 					<div class="space-y-1">
 						{#each slotsForDay(d) as s}
 							<button
+								type="button"
 								on:click={() => handleSlotClick(s)}
 								disabled={!s.available || !!activeHold}
 								class="w-full rounded-md border px-2 py-1 text-xs font-medium transition
@@ -255,6 +271,7 @@
 			<div class="flex items-center justify-between gap-2">
 				<p class="font-medium text-amber-800">{countdownLabel}</p>
 				<button
+					type="button"
 					on:click={cancelHold}
 					class="rounded-md bg-white px-3 py-1 text-xs font-medium text-amber-700 hover:bg-amber-100"
 				>
@@ -281,12 +298,16 @@
 			{#if !$isAuthenticated}
 				<input
 					type="email"
+					aria-label="Your email"
+					autocomplete="email"
 					bind:value={guestEmail}
 					placeholder="you@example.com"
 					class="mt-2 w-full rounded-md border border-gray-200 bg-white px-3 py-2 text-sm focus:outline-none"
 				/>
 				<input
 					type="text"
+					aria-label="Your name (optional)"
+					autocomplete="name"
 					bind:value={guestName}
 					placeholder="Your name (optional)"
 					class="mt-2 w-full rounded-md border border-gray-200 bg-white px-3 py-2 text-sm focus:outline-none"
@@ -295,12 +316,14 @@
 
 			<div class="mt-3 flex gap-2">
 				<button
+					type="button"
 					on:click={() => (selectedSlot = null)}
 					class="flex-1 rounded-md border border-gray-200 bg-white py-2 text-xs font-medium text-gray-600 hover:bg-gray-50"
 				>
 					Pick another time
 				</button>
 				<button
+					type="button"
 					on:click={reserveAndBook}
 					disabled={booking}
 					class="flex-1 rounded-md bg-gray-900 py-2 text-xs font-medium text-white hover:bg-gray-800 disabled:opacity-50"

@@ -20,6 +20,8 @@ import {
 	wallClockDateInZone
 } from '$lib/utils/eventTime';
 import { formatMoney } from '$lib/utils/money';
+import InlineRetry from '$lib/components/InlineRetry.svelte';
+import { reportNonFatal } from '$lib/utils/reportNonFatal';
 import Icon from '@iconify/svelte';
 import { onDestroy, onMount } from 'svelte';
 import InviteGuestsModal from './components/InviteGuestsModal.svelte';
@@ -74,6 +76,16 @@ let attendeesLoading = true;
 let fetchedAttendees: any[] = [];
 let earningsTotal = 0;
 let earningsLoading = true;
+/**
+ * P1-10 — per-tile failure flags. A failed rollup used to render as a real
+ * zero ("N0", "0 photos"), which reads as data. Each flag swaps its tile's
+ * figures for "Unavailable — Retry"; the rest of the Overview is untouched.
+ */
+let earningsError = false;
+let registryError = false;
+let budgetError = false;
+let promoterError = false;
+let memoriesError = false;
 
 // ── Celebration-layer Overview tiles ──────────────────────────────────
 // Each tile is additive and degrades to hidden when its feature is off, so
@@ -158,6 +170,7 @@ onDestroy(() => {
 
 async function fetchEarnings(eid: string) {
 	earningsLoading = true;
+	earningsError = false;
 	try {
 		// Show NET earnings (after platform fee) — what actually lands in the
 		// wallet — not gross ticket sales. The sales summary returns integer
@@ -182,8 +195,10 @@ async function fetchEarnings(eid: string) {
 		const wishlist = summary?.contributions?.bySource?.find((s: any) => s.source === 'WISHLIST');
 		registryRaisedKobo = wishlist?.net ?? 0;
 		registryCurrency = summary?.currency ?? 'NGN';
-	} catch {
-		earningsTotal = 0;
+	} catch (e) {
+		// Drives the Earnings AND Contributions tiles; "N0" would read as real.
+		earningsError = true;
+		reportNonFatal('event-overview:earnings', e, { eventId: eid });
 	} finally {
 		earningsLoading = false;
 	}
@@ -192,58 +207,92 @@ async function fetchEarnings(eid: string) {
 /**
  * Feature rollups for the Overview tiles.
  *
- * Every one is best-effort and independently caught: a Overview page that
- * 500s because the budget service hiccuped would be a far worse bug than a
- * tile that reads zero.
+ * Every one is best-effort and independently caught: an Overview page that
+ * 500s because the budget service hiccuped would be a far worse bug. A
+ * failure marks only its own tile "Unavailable" with a retry.
+ *
+ * Note: these service helpers mostly turn HTTP/network failures into empty
+ * values themselves, so the catches below see import failures and throws;
+ * where a sentinel is unambiguous (a registry the event points at but that
+ * did not load, a missing payout summary) it is treated as a failure too.
  */
-async function fetchFeatureRollups(eid: string) {
-	if (giftRegistryOn) {
-		import('$lib/services/wishlist.services')
-			.then(({ getEventWishlist }) => getEventWishlist(eid))
-			.then((w) => {
-				if (!w) return;
-				registryItemCount = w.totals?.itemCount ?? 0;
-				registryRaisedKobo = w.totals?.raisedAmountKobo ?? registryRaisedKobo;
-				registryCurrency = w.currency ?? registryCurrency;
-			})
-			.catch(() => {});
-	}
-	if (budgetOn) {
-		import('$lib/services/budget.services')
-			.then(({ getEventBudget }) => getEventBudget(eid))
-			.then((b) => {
-				if (!b?.budget) return;
-				budgetPaidKobo = b.budget.totals?.paidKobo ?? 0;
-				budgetEstimatedKobo = b.budget.totals?.estimatedKobo ?? 0;
-				budgetCurrency = b.budget.currency ?? 'NGN';
-			})
-			.catch(() => {});
-	}
-	if (promoterOn) {
-		import('$lib/services/promoter.services')
-			.then(({ getPromoters }) => getPromoters(eid, { status: 'PENDING' }))
-			.then((p) => {
-				promoterPendingCount = p?.pagination?.total ?? p?.data?.length ?? 0;
-			})
-			.catch(() => {});
-		import('$lib/services/promoter.services')
-			.then(({ getPromoterPayoutSummary }) => getPromoterPayoutSummary(eid))
-			.then((s) => {
-				promoterOwedKobo = s?.eligibleKobo ?? 0;
-				promoterCurrency = s?.currency ?? 'NGN';
-			})
-			.catch(() => {});
-	}
-	if (memoriesOn) {
-		import('$lib/services/memories.services')
-			.then(({ getMemoriesStats }) => getMemoriesStats(eid))
-			.then((s) => {
-				memoriesPhotoCount = s?.photoCount ?? 0;
-				memoriesPendingCount = s?.pendingCount ?? 0;
-				memoriesContributorCount = s?.contributorCount ?? 0;
-			})
-			.catch(() => {});
-	}
+function fetchFeatureRollups(eid: string) {
+	if (giftRegistryOn) void loadRegistryRollup(eid);
+	if (budgetOn) void loadBudgetRollup(eid);
+	if (promoterOn) void loadPromoterRollup(eid);
+	if (memoriesOn) void loadMemoriesRollup(eid);
+}
+
+function loadRegistryRollup(eid: string) {
+	registryError = false;
+	return import('$lib/services/wishlist.services')
+		.then(({ getEventWishlist }) => getEventWishlist(eid))
+		.then((w) => {
+			if (!w) {
+				// No registry created yet is a real empty state; a registry the
+				// event points at that did not come back is a failed load.
+				if (rawEvent?.giftRegistry?.wishlistId) throw new Error('Gift registry did not load');
+				return;
+			}
+			registryItemCount = w.totals?.itemCount ?? 0;
+			registryRaisedKobo = w.totals?.raisedAmountKobo ?? registryRaisedKobo;
+			registryCurrency = w.currency ?? registryCurrency;
+		})
+		.catch((e) => {
+			registryError = true;
+			reportNonFatal('event-overview:gift-registry', e, { eventId: eid });
+		});
+}
+
+function loadBudgetRollup(eid: string) {
+	budgetError = false;
+	return import('$lib/services/budget.services')
+		.then(({ getEventBudget }) => getEventBudget(eid))
+		.then((b) => {
+			if (!b?.budget) return;
+			budgetPaidKobo = b.budget.totals?.paidKobo ?? 0;
+			budgetEstimatedKobo = b.budget.totals?.estimatedKobo ?? 0;
+			budgetCurrency = b.budget.currency ?? 'NGN';
+		})
+		.catch((e) => {
+			budgetError = true;
+			reportNonFatal('event-overview:budget', e, { eventId: eid });
+		});
+}
+
+function loadPromoterRollup(eid: string) {
+	promoterError = false;
+	return import('$lib/services/promoter.services')
+		.then(({ getPromoters, getPromoterPayoutSummary }) =>
+			Promise.all([getPromoters(eid, { status: 'PENDING' }), getPromoterPayoutSummary(eid)])
+		)
+		.then(([p, s]) => {
+			// With promoter mode on, the summary always exists; `null` is the
+			// helper's way of reporting a failed request.
+			if (!s) throw new Error('Promoter payout summary did not load');
+			promoterPendingCount = p?.pagination?.total ?? p?.data?.length ?? 0;
+			promoterOwedKobo = s.eligibleKobo ?? 0;
+			promoterCurrency = s.currency ?? 'NGN';
+		})
+		.catch((e) => {
+			promoterError = true;
+			reportNonFatal('event-overview:promoters', e, { eventId: eid });
+		});
+}
+
+function loadMemoriesRollup(eid: string) {
+	memoriesError = false;
+	return import('$lib/services/memories.services')
+		.then(({ getMemoriesStats }) => getMemoriesStats(eid))
+		.then((s) => {
+			memoriesPhotoCount = s?.photoCount ?? 0;
+			memoriesPendingCount = s?.pendingCount ?? 0;
+			memoriesContributorCount = s?.contributorCount ?? 0;
+		})
+		.catch((e) => {
+			memoriesError = true;
+			reportNonFatal('event-overview:memories', e, { eventId: eid });
+		});
 }
 
 async function fetchAttendees(eid: string) {
@@ -626,6 +675,26 @@ async function handleVisibilityChange(newVisibility: string) {
 					Send a Blast
 				</button>
 
+				<!--
+					P1-10 — a tile whose figures failed to load renders as a plain
+					container (link + retry chip) rather than the navigation
+					button, because a retry button cannot live inside a button.
+				-->
+				{#if earningsError}
+					<div class="flex w-full flex-wrap items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit">
+						<a href="/events/{eventId}/earnings" class="flex items-center gap-2">
+							<svg width="44" height="44" viewBox="0 0 47 47" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+								<rect width="46.713" height="46.713" rx="8.99063" fill="#F2E4F8"/>
+								<path opacity="0.4" d="M33.0463 24.247C33.4891 24.247 33.8411 23.8837 33.8411 23.4295V22.4304C33.8411 17.9683 32.4786 16.6172 28.0279 16.6172H20.875V19.3762C21.3178 19.3762 21.6811 19.7395 21.6811 20.1823V23.2251C21.6811 23.6679 21.3178 24.0313 20.875 24.0313V26.8811C21.3178 26.8811 21.6811 27.2444 21.6811 27.6872V30.73C21.6811 31.1728 21.3178 31.5362 20.875 31.5362V34.2724H28.0279C32.4786 34.2724 33.8411 32.91 33.8411 28.4593C33.8411 28.0165 33.4891 27.6531 33.0463 27.6531C32.0926 27.6531 31.3319 26.8924 31.3319 25.9501C31.3319 25.0077 32.0926 24.247 33.0463 24.247Z" fill="#AB46DD"/>
+								<path opacity="0.4" d="M26.5848 16.9033H19.5078L21.789 14.6221C23.6497 12.7614 24.584 12.7614 26.4447 14.6221L26.9118 15.0892C26.4213 15.5797 26.3046 16.3038 26.5848 16.9033Z" stroke="#AB46DD" stroke-width="1.12383" stroke-linecap="round" stroke-linejoin="round"/>
+								<path d="M20.0706 20.2803V23.3232C20.0706 23.766 20.4339 24.1293 20.8767 24.1293V26.9791C20.4339 26.9791 20.0706 27.3424 20.0706 27.7852V30.8281C20.0706 31.2709 20.4339 31.6342 20.8767 31.6342V34.3705H17.9929C13.5422 34.3705 12.1797 33.008 12.1797 28.5573V28.0691C12.1797 27.6149 12.5317 27.2629 12.9745 27.2629C13.9282 27.2629 14.6889 26.4909 14.6889 25.5485C14.6889 24.6061 13.9282 23.8341 12.9745 23.8341C12.5317 23.8341 12.1797 23.4821 12.1797 23.028V22.5397C12.1797 18.0777 13.5422 16.7266 17.9929 16.7266H20.8654V19.4856C20.4339 19.4856 20.0706 19.8489 20.0706 20.2803Z" fill="#AB46DD"/>
+							</svg>
+							Earnings
+						</a>
+						<span class="text-[#838485]">|</span>
+						<InlineRetry compact message="Unavailable" onRetry={() => fetchEarnings(eventId)} />
+					</div>
+				{:else}
 				<button
 					on:click={() => goto(`/events/${eventId}/earnings`)}
 					class="flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit"
@@ -643,13 +712,25 @@ async function handleVisibilityChange(newVisibility: string) {
 						<span class="font-semibold">N{earningsTotal.toLocaleString()}</span>
 					{/if}
 				</button>
+				{/if}
 
 				<!--
 					Celebration-layer tiles. Each is hidden when its feature is off,
 					so an organizer who never turned any of them on sees exactly the
 					page they saw before.
 				-->
-				{#if contributionsOn}
+				{#if contributionsOn && earningsError}
+					<div class="flex w-full flex-wrap items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit">
+						<a href="/events/{eventId}/registration?tab=contributions" class="flex items-center gap-2">
+							<div class="flex h-[44px] w-[44px] items-center justify-center rounded-sm bg-[#E3F4E1] text-xl" aria-hidden="true">
+								🎁
+							</div>
+							Contributions
+						</a>
+						<span class="text-[#838485]">|</span>
+						<InlineRetry compact message="Unavailable" onRetry={() => fetchEarnings(eventId)} />
+					</div>
+				{:else if contributionsOn}
 					<button
 						on:click={() => goto(`/events/${eventId}/registration?tab=contributions`)}
 						class="flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit"
@@ -667,7 +748,18 @@ async function handleVisibilityChange(newVisibility: string) {
 					</button>
 				{/if}
 
-				{#if giftRegistryOn}
+				{#if giftRegistryOn && registryError}
+					<div class="flex w-full flex-wrap items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit">
+						<a href="/events/{eventId}/gifts" class="flex items-center gap-2">
+							<div class="flex h-[44px] w-[44px] items-center justify-center rounded-sm bg-[#F2E4F8] text-xl" aria-hidden="true">
+								🎀
+							</div>
+							Gift Registry
+						</a>
+						<span class="text-[#838485]">|</span>
+						<InlineRetry compact message="Unavailable" onRetry={() => loadRegistryRollup(eventId)} />
+					</div>
+				{:else if giftRegistryOn}
 					<button
 						on:click={() => goto(`/events/${eventId}/gifts`)}
 						class="flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit"
@@ -681,7 +773,18 @@ async function handleVisibilityChange(newVisibility: string) {
 					</button>
 				{/if}
 
-				{#if budgetOn}
+				{#if budgetOn && budgetError}
+					<div class="flex w-full flex-wrap items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit">
+						<a href="/events/{eventId}/planning?tab=budget" class="flex items-center gap-2">
+							<div class="flex h-[44px] w-[44px] items-center justify-center rounded-sm bg-[#E2F4F4] text-xl" aria-hidden="true">
+								💰
+							</div>
+							Budget
+						</a>
+						<span class="text-[#838485]">|</span>
+						<InlineRetry compact message="Unavailable" onRetry={() => loadBudgetRollup(eventId)} />
+					</div>
+				{:else if budgetOn}
 					<button
 						on:click={() => goto(`/events/${eventId}/planning?tab=budget`)}
 						class="flex w-full flex-col gap-1 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit"
@@ -703,7 +806,18 @@ async function handleVisibilityChange(newVisibility: string) {
 					</button>
 				{/if}
 
-				{#if promoterOn}
+				{#if promoterOn && promoterError}
+					<div class="flex w-full flex-wrap items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit">
+						<a href="/events/{eventId}/planning?tab=promoters" class="flex items-center gap-2">
+							<div class="flex h-[44px] w-[44px] items-center justify-center rounded-sm bg-[#FFF0E0] text-xl" aria-hidden="true">
+								📣
+							</div>
+							Promoters
+						</a>
+						<span class="text-[#838485]">|</span>
+						<InlineRetry compact message="Unavailable" onRetry={() => loadPromoterRollup(eventId)} />
+					</div>
+				{:else if promoterOn}
 					<button
 						on:click={() => goto(`/events/${eventId}/planning?tab=promoters`)}
 						class="flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit"
@@ -722,7 +836,18 @@ async function handleVisibilityChange(newVisibility: string) {
 					</button>
 				{/if}
 
-				{#if memoriesOn}
+				{#if memoriesOn && memoriesError}
+					<div class="flex w-full flex-wrap items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit">
+						<a href="/events/{eventId}/planning?tab=media" class="flex items-center gap-2">
+							<div class="flex h-[44px] w-[44px] items-center justify-center rounded-sm bg-[#E8F0FE] text-xl" aria-hidden="true">
+								📸
+							</div>
+							Memories
+						</a>
+						<span class="text-[#838485]">|</span>
+						<InlineRetry compact message="Unavailable" onRetry={() => loadMemoriesRollup(eventId)} />
+					</div>
+				{:else if memoriesOn}
 					<button
 						on:click={() => goto(`/events/${eventId}/planning?tab=media`)}
 						class="flex w-full items-center gap-2 rounded-[12.75px] bg-[#FDFDFD] p-2 text-sm font-medium shadow-sm sm:min-w-70 md:w-fit"
@@ -1007,7 +1132,13 @@ async function handleVisibilityChange(newVisibility: string) {
 							{/if}
 						</div>
 
-						{#if memoriesPhotoCount === 0 && memoriesPendingCount === 0}
+						{#if memoriesError}
+							<!-- Not "No guest photos yet": the count is unknown, not zero. -->
+							<InlineRetry
+								message="Guest photo counts couldn't be loaded."
+								onRetry={() => loadMemoriesRollup(eventId)}
+							/>
+						{:else if memoriesPhotoCount === 0 && memoriesPendingCount === 0}
 							<div class="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg bg-[#F4F4F4]/40 p-6">
 								<div class="flex h-14 w-14 items-center justify-center rounded-full bg-[#EBECED]">
 									<Icon icon="mdi:image-multiple-outline" class="text-2xl text-[#B9BABA]" />

@@ -64,7 +64,21 @@
 	onDestroy(() => {
 		unsubAuth();
 	});
+
+	let menuToggleEl: HTMLButtonElement | null = null;
+
+	/**
+	 * The mobile panel is an anchored disclosure, not a modal: Escape closes it
+	 * and hands focus back to the toggle (no focus trap or scroll lock).
+	 */
+	function handleWindowKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || !isOpen) return;
+		isOpen = false;
+		menuToggleEl?.focus();
+	}
 </script>
+
+<svelte:window on:keydown={handleWindowKeydown} />
 
 <header
 	use:clickOutside={() => (isOpen = false)}
@@ -122,6 +136,9 @@
 				<div class="relative" use:clickOutside={() => (showProfileMenu = false)}>
 					<button
 						type="button"
+						aria-haspopup="menu"
+						aria-expanded={showProfileMenu}
+						aria-label="Open account menu"
 						on:click={() => (showProfileMenu = !showProfileMenu)}
 						class="flex h-9 items-center gap-2 rounded-full border border-black/10 bg-white py-1 pr-3 pl-1.5 text-xs font-semibold text-[#17161E] shadow-xs transition hover:bg-[#FAF9FC]"
 					>
@@ -149,8 +166,10 @@
 
 			<button
 				type="button"
+				bind:this={menuToggleEl}
 				aria-label={isOpen ? 'Close navigation menu' : 'Open navigation menu'}
 				aria-expanded={isOpen}
+				aria-controls="discover-mobile-nav"
 				on:click={() => (isOpen = !isOpen)}
 				class="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 text-[#17161E] shadow-[0_4px_14px_rgba(17,15,28,0.07)] ring-1 ring-black/6 backdrop-blur-xl transition hover:bg-white active:scale-95 md:hidden"
 			>
@@ -161,13 +180,18 @@
 
 	<!-- Mobile Dropdown Navigation (Floating Overlay) -->
 	{#if isOpen}
-		<!-- svelte-ignore a11y-click-events-have-key-events -->
-		<!-- svelte-ignore a11y-no-static-element-interactions -->
-		<div
-			class="fixed inset-0 top-[61px] z-40 bg-black/20 backdrop-blur-[2px] md:hidden"
+		<!-- Click-outside target: a real button, kept out of the tab order. -->
+		<button
+			type="button"
+			tabindex="-1"
+			aria-label="Close navigation menu"
+			class="fixed inset-0 top-[61px] z-40 cursor-default bg-black/20 backdrop-blur-[2px] md:hidden"
 			on:click={() => (isOpen = false)}
-		></div>
-		<div class="absolute top-full right-3 left-3 z-50 mt-2 max-h-[calc(100dvh-76px)] overflow-y-auto rounded-[26px] border border-white/85 bg-white/96 p-3.5 shadow-[0_24px_60px_-12px_rgba(18,15,36,0.26),0_0_0_1px_rgba(18,15,36,0.06)] backdrop-blur-2xl md:hidden">
+		></button>
+		<div
+			id="discover-mobile-nav"
+			class="absolute top-full right-3 left-3 z-50 mt-2 max-h-[calc(100dvh-76px)] overflow-y-auto rounded-[26px] border border-white/85 bg-white/96 p-3.5 shadow-[0_24px_60px_-12px_rgba(18,15,36,0.26),0_0_0_1px_rgba(18,15,36,0.06)] backdrop-blur-2xl md:hidden"
+		>
 			<div class="mb-2 flex items-center justify-between px-2">
 				<span class="text-[11px] font-bold tracking-[0.14em] text-[#7A7787] uppercase">Explore Rondwell</span>
 			</div>

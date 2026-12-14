@@ -29,10 +29,19 @@
 
 	onMount(load);
 
+	// P2-15 — `$page.params.id` is optional in the type; never request `/undefined`.
+	const MISSING_ID = 'Missing dispute id in URL.';
+
 	async function load() {
+		const disputeId = id;
+		if (!disputeId) {
+			error = MISSING_ID;
+			loading = false;
+			return;
+		}
 		loading = true;
 		try {
-			dispute = await getDispute(id);
+			dispute = await getDispute(disputeId);
 		} catch (e) {
 			error = financialErrorMessage(e);
 		} finally {
@@ -46,6 +55,11 @@
 	}
 
 	async function handleSubmit() {
+		const disputeId = id;
+		if (!disputeId) {
+			error = MISSING_ID;
+			return;
+		}
 		if (!files.length) {
 			error = 'Pick at least one file to upload.';
 			return;
@@ -54,7 +68,7 @@
 		error = '';
 		success = '';
 		try {
-			const result = await submitEvidence(id, files, note.trim() || undefined, evidenceType);
+			const result = await submitEvidence(disputeId, files, note.trim() || undefined, evidenceType);
 			success = `Uploaded ${result.uploaded} file${result.uploaded === 1 ? '' : 's'}. We'll forward to the gateway.`;
 			files = [];
 			note = '';

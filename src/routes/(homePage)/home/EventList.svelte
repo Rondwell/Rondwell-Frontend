@@ -2,7 +2,9 @@
 	import { onMount } from 'svelte';
 	import Icon from '@iconify/svelte';
 	import EventCard from '$lib/components/EventCard.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { discoverEvents } from '$lib/services/event.services';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	interface NormalizedHomeEvent {
 		id: string;
@@ -82,17 +84,26 @@
 		};
 	}
 
-	onMount(async () => {
+	// A failed fetch must not read as "No public events matched this filter".
+	let loadError = false;
+
+	async function loadEvents() {
+		loading = true;
+		loadError = false;
 		try {
 			const res = await discoverEvents({ page: 1, limit: 9, sort: 'upcoming' });
 			const raw = Array.isArray(res?.events) ? res.events : [];
 			events = raw.map(normalizeHomeEvent);
-		} catch {
+		} catch (e) {
 			events = [];
+			loadError = true;
+			reportNonFatal('home:event-list', e);
 		} finally {
 			loading = false;
 		}
-	});
+	}
+
+	onMount(loadEvents);
 
 	$: filteredEvents = events.filter((ev) => {
 		if (selectedFilter === 'all') return true;
@@ -162,6 +173,8 @@
 				</div>
 			{/each}
 		</div>
+	{:else if loadError}
+		<InlineRetry class="mt-8" message="We couldn't load upcoming events." onRetry={loadEvents} />
 	{:else if filteredEvents.length === 0}
 		<div class="mt-8 flex flex-col items-center justify-center rounded-3xl border border-dashed border-black/15 bg-[#FAF9FC] px-6 py-14 text-center">
 			<Icon icon="solar:calendar-search-bold-duotone" class="h-10 w-10 text-[#AB46DD]" />

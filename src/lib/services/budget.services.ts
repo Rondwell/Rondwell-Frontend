@@ -91,14 +91,24 @@ function api(eventId: string) {
 export async function getEventBudget(
 	eventId: string
 ): Promise<{ budget: EventBudget | null; lineItems: BudgetLineItem[] }> {
-	try {
-		const res = await authFetch(api(eventId));
-		if (!res.ok) return { budget: null, lineItems: [] };
-		const data = await res.json();
-		return { budget: data.budget ?? null, lineItems: data.lineItems ?? [] };
-	} catch {
-		return { budget: null, lineItems: [] };
-	}
+	/*
+	 * Throws on failure rather than returning an empty budget.
+	 *
+	 * P1-10: this used to swallow every error into `{ budget: null }`, which is
+	 * indistinguishable from "this event has no budget yet". Both callers —
+	 * the Overview rollup tile and the planning Budget panel — then rendered a
+	 * confident 0 while the service was down. Both already wrap this in
+	 * try/catch with an error state, so letting the failure through is what
+	 * makes their "Unavailable — Retry" UI actually reachable.
+	 *
+	 * A 404 is still a real empty state, not an error: an event with no budget
+	 * row yet legitimately has nothing to return.
+	 */
+	const res = await authFetch(api(eventId));
+	if (res.status === 404) return { budget: null, lineItems: [] };
+	if (!res.ok) await throwApiError(res, 'Could not load the budget');
+	const data = await res.json();
+	return { budget: data.budget ?? null, lineItems: data.lineItems ?? [] };
 }
 
 export async function createBudget(

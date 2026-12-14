@@ -509,29 +509,152 @@ export async function getMyWalletTransactions(opts?: {
  *   GET  /api/v1/payment/admin/wallet/:walletId/audit
  *   POST /api/v1/payment/admin/wallet/:walletId/audit/verify?fromGenesis=true
  *
- * Each entry carries `{ previousHash, entryHash, ... }`. The verify call
- * walks the chain from genesis and reports tampering at the entry level.
- * Super-admin only.
+ * Verified response contract (`api/controllers/walletAudit.controller.ts`):
+ *
+ *   data: {
+ *     walletId, tz,
+ *     verifier: {                      // null when no checkpoint row exists
+ *       lastVerifiedAt, lastVerifiedHash, lastVerifiedEntryId,
+ *       chainTampered: boolean, lastError
+ *     } | null,
+ *     entries: WalletEntry[],          // NOT `items`
+ *     nextCursor: string | null        // non-null exactly when another page exists
+ *   }
+ *
+ * P0-4 — this mapper used to read `d.items` and `d.chainStatus`, neither of
+ * which the controller has ever emitted: the admin audit table therefore
+ * rendered empty ("No audit entries for this filter") on every wallet and the
+ * chain-integrity badge was permanently "unknown". Chain status is *derived*
+ * from the verifier checkpoint — there is no `chainStatus` field to read:
+ *
+ *   verifier == null              -> UNKNOWN   (hourly sweep has never run here)
+ *   verifier.chainTampered = true -> TAMPERED
+ *   otherwise                     -> VERIFIED
+ */
+
+/** Direction of a ledger leg — the sign lives here, `amountKobo` is positive. */
+export type WalletEntryDirection = 'CREDIT' | 'DEBIT';
+
+/** C-11 — which wallet pool a leg moved (mirrors payment-service `WalletBucket`). */
+export type WalletBucket =
+	| 'BALANCE'
+	| 'RESERVED'
+	| 'DISPUTED'
+	| 'PAYOUT_RESERVE'
+	| 'UNRECOVERED';
+
+/**
+ * One `WalletEntry` row as returned by the audit endpoint. Field names mirror
+ * `services/payment/src/models/walletEntry.ts` exactly — do not invent aliases
+ * here, the ledger is the audit evidence.
  */
 export interface WalletAuditEntry {
+	/** Mongo `_id`, stringified (the endpoint returns lean docs). */
 	id: string;
 	walletId: string;
-	type: string;
+	userId?: string;
+	/**
+	 * `CREDIT` / `DEBIT`. `null` only when a row omits it — never guessed,
+	 * because labelling a debit as a credit in an audit viewer is worse than
+	 * showing "—".
+	 */
+	direction: WalletEntryDirection | null;
+	/** `TRANS_TYPE` — the intent behind the leg (TICKET_PURCHASE, REFUND, …). */
+	reason: string;
+	/** Always a non-negative integer in minor units. */
 	amountKobo: number;
 	currency: string;
 	balanceAfterKobo: number;
-	previousHash: string;
-	entryHash: string;
+	/** C-11 — pool this leg moved. Absent on pre-C-11 rows (all BALANCE). */
+	bucket?: WalletBucket;
+	bucketAfterKobo?: number;
+	reserveAfterKobo?: number;
+	/** C-11 — per-wallet monotonic sequence. Absent on pre-C-11 rows. */
+	seq?: number;
+	transactionId?: string;
+	transferGroupId?: string;
+	/** `select: false` on the model; the audit endpoint opts both in. */
+	previousHash?: string;
+	entryHash?: string;
+	chainVersion?: number;
+	metadata?: Record<string, any>;
 	createdAt: string;
-	createdBy?: string;
-	context?: Record<string, any>;
+}
+
+/** The most recent `HashChainCheckpoint` sweep for this wallet. */
+export interface WalletAuditVerifier {
+	lastVerifiedAt: string | null;
+	lastVerifiedHash: string | null;
+	lastVerifiedEntryId: string | null;
+	chainTampered: boolean;
+	lastError: {
+		entryId?: string;
+		expectedHash?: string;
+		storedHash?: string | null;
+		observedAt?: string;
+	} | null;
 }
 
 export interface WalletAuditPage {
+	walletId: string;
+	/** The zone the server bucketed `from`/`to` day-keys in. */
+	tz: string;
+	entries: WalletAuditEntry[];
+	/** @deprecated alias of `entries`, kept so older call sites keep compiling. */
 	items: WalletAuditEntry[];
 	nextCursor: string | null;
+	/** Derived — the backend signals "another page exists" via `nextCursor`. */
+	hasMore: boolean;
+	verifier: WalletAuditVerifier | null;
+	/** Derived from `verifier`; the endpoint has no `chainStatus` field. */
 	chainStatus: 'VERIFIED' | 'TAMPERED' | 'UNKNOWN';
-	checkpoint?: { entryId: string; verifiedAt: string } | null;
+}
+
+function normaliseAuditDirection(raw: any): WalletEntryDirection | null {
+	return raw === 'CREDIT' || raw === 'DEBIT' ? raw : null;
+}
+
+function normaliseAuditEntry(raw: any): WalletAuditEntry {
+	const e = raw ?? {};
+	return {
+		id: String(e._id ?? e.id ?? ''),
+		walletId: String(e.walletId ?? ''),
+		userId: e.userId ? String(e.userId) : undefined,
+		direction: normaliseAuditDirection(e.direction),
+		reason: typeof e.reason === 'string' ? e.reason : '',
+		amountKobo: Number(e.amountKobo ?? 0),
+		currency: e.currency ?? 'NGN',
+		balanceAfterKobo: Number(e.balanceAfterKobo ?? 0),
+		bucket: e.bucket ?? undefined,
+		bucketAfterKobo: e.bucketAfterKobo == null ? undefined : Number(e.bucketAfterKobo),
+		reserveAfterKobo: e.reserveAfterKobo == null ? undefined : Number(e.reserveAfterKobo),
+		seq: e.seq == null ? undefined : Number(e.seq),
+		transactionId: e.transactionId ? String(e.transactionId) : undefined,
+		transferGroupId: e.transferGroupId ? String(e.transferGroupId) : undefined,
+		previousHash: e.previousHash ?? undefined,
+		entryHash: e.entryHash ?? undefined,
+		chainVersion: e.chainVersion == null ? undefined : Number(e.chainVersion),
+		metadata: e.metadata ?? undefined,
+		createdAt: e.createdAt ? String(e.createdAt) : '',
+	};
+}
+
+function normaliseAuditVerifier(raw: any): WalletAuditVerifier | null {
+	if (!raw || typeof raw !== 'object') return null;
+	return {
+		lastVerifiedAt: raw.lastVerifiedAt ? String(raw.lastVerifiedAt) : null,
+		lastVerifiedHash: raw.lastVerifiedHash ? String(raw.lastVerifiedHash) : null,
+		lastVerifiedEntryId: raw.lastVerifiedEntryId ? String(raw.lastVerifiedEntryId) : null,
+		chainTampered: raw.chainTampered === true,
+		lastError: raw.lastError
+			? {
+					entryId: raw.lastError.entryId ? String(raw.lastError.entryId) : undefined,
+					expectedHash: raw.lastError.expectedHash ?? undefined,
+					storedHash: raw.lastError.storedHash ?? null,
+					observedAt: raw.lastError.observedAt ? String(raw.lastError.observedAt) : undefined,
+				}
+			: null,
+	};
 }
 
 export async function getWalletAudit(
@@ -541,7 +664,8 @@ export async function getWalletAudit(
 	const params = new URLSearchParams();
 	if (opts?.from) params.set('from', opts.from);
 	if (opts?.to) params.set('to', opts.to);
-	params.set('tz', opts?.tz ?? getBrowserTz());
+	const tz = opts?.tz ?? getBrowserTz();
+	params.set('tz', tz);
 	if (opts?.cursor) params.set('cursor', opts.cursor);
 	if (opts?.limit) params.set('limit', String(opts.limit));
 	const res = await adminFetch(
@@ -550,18 +674,52 @@ export async function getWalletAudit(
 	if (!res.ok) await throwApiError(res, 'Failed to fetch audit log');
 	const data = await res.json();
 	const d = data?.data ?? data ?? {};
+
+	// `entries` is the live contract; `items` is tolerated so a rollback of the
+	// controller (or a cached older response) still renders rows.
+	const rawEntries: any[] = Array.isArray(d.entries)
+		? d.entries
+		: Array.isArray(d.items)
+			? d.items
+			: [];
+	const entries = rawEntries.map(normaliseAuditEntry);
+	const verifier = normaliseAuditVerifier(d.verifier);
+	const nextCursor = d.nextCursor ?? null;
+
 	return {
-		items: Array.isArray(d.items) ? d.items : [],
-		nextCursor: d.nextCursor ?? null,
-		chainStatus: d.chainStatus ?? 'UNKNOWN',
-		checkpoint: d.checkpoint ?? null,
+		walletId: String(d.walletId ?? walletId),
+		tz: String(d.tz ?? tz),
+		entries,
+		items: entries,
+		nextCursor,
+		hasMore: Boolean(nextCursor),
+		verifier,
+		chainStatus: verifier === null ? 'UNKNOWN' : verifier.chainTampered ? 'TAMPERED' : 'VERIFIED',
 	};
+}
+
+/**
+ * Result of a forced re-verification sweep.
+ *
+ * Mirrors `HashChainVerifier.verifyWalletChain`'s `VerifyResult`
+ * (`{ walletId, entriesChecked, advancedTo, tampered, breakAt? }`). The old
+ * mapper read `d.status` / `d.tamperedAt` — neither exists — so a **tampered
+ * chain was reported to the admin as VERIFIED**. `breakAt` is the `_id` of the
+ * first entry whose stored hash did not match, not a timestamp.
+ */
+export interface WalletChainVerifyResult {
+	status: 'VERIFIED' | 'TAMPERED';
+	/** `_id` of the first diverging entry; `null` when the chain is clean. */
+	breakAtEntryId: string | null;
+	entriesChecked: number;
+	/** Chain anchor (last known-good `entryHash`) the sweep advanced to. */
+	advancedTo: string | null;
 }
 
 export async function verifyWalletAuditChain(
 	walletId: string,
 	fromGenesis = true
-): Promise<{ status: 'VERIFIED' | 'TAMPERED'; tamperedAt?: string | null; entriesChecked: number }> {
+): Promise<WalletChainVerifyResult> {
 	const url = `${BASE_URL}/api/v1/payment/admin/wallet/${walletId}/audit/verify?fromGenesis=${fromGenesis}`;
 	const res = await adminFetch(url, {
 		method: 'POST',
@@ -570,11 +728,29 @@ export async function verifyWalletAuditChain(
 	});
 	if (!res.ok) await throwApiError(res, 'Failed to verify audit chain');
 	const data = await res.json();
-	const d = data?.data ?? data ?? {};
+	const d = data?.data ?? {};
+
+	// A tampered chain still returns HTTP 200 — the envelope carries
+	// `status: false` + `message: "CHAIN TAMPERED"`. Never default this to
+	// VERIFIED: a silent all-clear on an unreadable payload is the one failure
+	// mode an integrity check must not have.
+	const tampered =
+		typeof d.tampered === 'boolean'
+			? d.tampered
+			: data?.status === false
+				? true
+				: data?.status === true
+					? false
+					: null;
+	if (tampered === null) {
+		throw new Error('Verifier returned an unrecognised response — chain status unknown.');
+	}
+
 	return {
-		status: d.status ?? 'VERIFIED',
-		tamperedAt: d.tamperedAt ?? null,
+		status: tampered ? 'TAMPERED' : 'VERIFIED',
+		breakAtEntryId: d.breakAt ? String(d.breakAt) : null,
 		entriesChecked: Number(d.entriesChecked ?? 0),
+		advancedTo: d.advancedTo ? String(d.advancedTo) : null,
 	};
 }
 

@@ -10,6 +10,7 @@
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher } from 'svelte';
 	import { fade, scale } from 'svelte/transition';
+	import { modal } from '$lib/actions/modal';
 
 	export let open = false;
 	export let busy = false;
@@ -33,39 +34,44 @@
 		if (busy) return;
 		dispatch('close');
 	}
-
-	function onKeydown(e: KeyboardEvent) {
-		if (!open) return;
-		if (e.key === 'Escape') close();
-	}
 </script>
 
-<svelte:window on:keydown={onKeydown} />
-
 {#if open}
-	<!-- svelte-ignore a11y-click-events-have-key-events -->
-	<!-- svelte-ignore a11y-no-static-element-interactions -->
+	<!--
+		`lockScroll: !busy`: the scroll lock pins <body> with `position: fixed`,
+		which the print stylesheet does not undo, so the PDF would print shifted
+		and clipped. The lock is released while the report is being produced.
+	-->
 	<div
+		use:modal={{ onClose: close, closeOnEscape: !busy, disabled: busy, lockScroll: !busy }}
 		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 backdrop-blur-sm"
-		on:click={close}
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="report-format-title"
 		transition:fade={{ duration: 140 }}
 	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={busy}
+			on:click={close}
+		></button>
 		<div
-			class="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
-			role="dialog"
-			aria-modal="true"
-			aria-label="Choose report format"
-			on:click|stopPropagation
+			class="relative z-10 w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
 			transition:scale={{ duration: 160, start: 0.97 }}
 		>
 			<div class="flex items-start justify-between border-b border-gray-100 px-6 py-5">
 				<div>
-					<h2 class="text-lg font-semibold text-gray-900">Download Event Report</h2>
+					<h2 id="report-format-title" class="text-lg font-semibold text-gray-900">Download Event Report</h2>
 					<p class="mt-0.5 text-sm text-gray-500">
 						Everything about this event — attendees, seating, finance and more.
 					</p>
 				</div>
 				<button
+					type="button"
 					on:click={close}
 					disabled={busy}
 					aria-label="Close"
@@ -152,6 +158,7 @@
 				<p class="min-h-[1rem] text-xs text-gray-500">{busy ? busyStep : ''}</p>
 				<div class="flex gap-2">
 					<button
+						type="button"
 						on:click={close}
 						disabled={busy}
 						class="rounded-lg px-4 py-2 text-sm font-medium text-gray-600 transition hover:bg-gray-100 disabled:opacity-50"
@@ -159,6 +166,7 @@
 						Cancel
 					</button>
 					<button
+						type="button"
 						on:click={confirm}
 						disabled={busy}
 						class="flex items-center gap-2 rounded-lg bg-[#1F2937] px-5 py-2 text-sm font-medium text-white transition hover:bg-black disabled:cursor-not-allowed disabled:opacity-60"

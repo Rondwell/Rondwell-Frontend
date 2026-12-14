@@ -1,10 +1,13 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import Icon from '@iconify/svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import ProfileSwitchOverlay from '$lib/components/ProfileSwitchOverlay.svelte';
 	import { getActiveProfile, getAllProfiles, switchProfile, type UserProfileData } from '$lib/services/profile.services';
 	import { getWalletBalance } from '$lib/services/wallet.services';
 	import { authState, logout, isAuthenticated, setActiveProfile } from '$lib/stores/auth.store';
+	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { onMount } from 'svelte';
 
 	export let showMenu = false;
@@ -29,8 +32,12 @@
 	let allProfiles: UserProfileData[] = [];
 	let showAll = false;
 	let loading = false;
+	// On failure every role would otherwise render as "Setup" and send people
+	// who already have that profile back through onboarding.
+	let profilesError = false;
 	let showWalletBalance = true;
 	let walletBalance = 0;
+	let walletError = false;
 	let switching = false;
 	let switchingRole = '';
 	let switchingColor = '#513BE2';
@@ -68,13 +75,15 @@
 	// Get display name for the active profile header
 	$: activeDisplayName = getProfileDisplayName(activeRole, activeProfile);
 
-	$: formattedBalance = showWalletBalance
-		? `N${walletBalance.toLocaleString()}`
-		: '••••••';
+	$: formattedBalance = !showWalletBalance
+		? '••••••'
+		: walletError
+			? '—'
+			: `N${walletBalance.toLocaleString()}`;
 
-	onMount(async () => {
-		if (!token) return;
+	async function loadProfiles() {
 		loading = true;
+		profilesError = false;
 		try {
 			const [active, all] = await Promise.all([
 				getActiveProfile(),
@@ -83,10 +92,16 @@
 			setActiveProfile(active);
 			allProfiles = all;
 		} catch (e) {
-			console.error('Failed to load profiles', e);
+			profilesError = true;
+			reportNonFatal('profile-menu:profiles', e);
 		} finally {
 			loading = false;
 		}
+	}
+
+	onMount(async () => {
+		if (!token) return;
+		await loadProfiles();
 		try {
 			const wallet = await getWalletBalance();
 			const agg = wallet?.aggregatedBalance;
@@ -94,13 +109,21 @@
 			// is now the net wallet balance (major units); fall back to converting
 			// the raw kobo balance if the aggregate is unavailable.
 			walletBalance = agg?.totalEarnings ?? ((Number(wallet?.balance?.NGN ?? 0)) / 100);
+			walletError = false;
 		} catch (e) {
-			console.error('Failed to load wallet balance', e);
+			// Shown as "—", not N0, so a failed read never looks like an empty wallet.
+			walletError = true;
+			reportNonFatal('profile-menu:wallet-balance', e);
 		}
 	});
 
 	function onClose() {
 		showMenu = false;
+	}
+
+	/** Anchored menu: Escape closes it (it is not a modal, so no focus trap). */
+	function handleWindowKeydown(event: KeyboardEvent) {
+		if (showMenu && event.key === 'Escape') onClose();
 	}
 
 	async function handleProfileClick(role: string, profile: UserProfileData | null) {
@@ -137,7 +160,8 @@
 				}
 				setActiveProfile(targetProfile);
 			} catch (e) {
-				console.error('Failed to switch profile', e);
+				reportNonFatal('profile-menu:switch', e, { role });
+				toast.error(`Couldn't switch to your ${switchingRole} profile. Please try again.`);
 				switching = false;
 				return;
 			}
@@ -173,17 +197,19 @@
 	}
 </script>
 
+<svelte:window on:keydown={handleWindowKeydown} />
+
 <ProfileSwitchOverlay visible={switching} roleName={switchingRole} roleColor={switchingColor} />
 
 {#if showMenu}
-	<div
-		class="fixed inset-0 z-40 bg-black/15 backdrop-blur-[2px]"
-		on:click={onClose}
-		on:keydown={(e) => e.key === 'Escape' && onClose()}
-		role="button"
+	<!-- Click-outside target: a real button, kept out of the tab order. -->
+	<button
+		type="button"
 		tabindex="-1"
 		aria-label="Close profile menu"
-	></div>
+		class="fixed inset-0 z-40 cursor-default bg-black/15 backdrop-blur-[2px]"
+		on:click={onClose}
+	></button>
 
 	<div
 		class:triangle={className.includes('left-30')}
@@ -213,17 +239,17 @@
 				<p class="px-2 pt-0.5 pb-1.5 text-[10px] font-bold tracking-[0.12em] text-[#7A7787] uppercase">Switch Profile</p>
 				{#if loading}
 					<div class="py-4 text-center text-xs text-[#6B6878]">Loading profiles...</div>
+				{:else if profilesError}
+					<InlineRetry class="mx-1 mb-1" compact message="Couldn't load your profiles." onRetry={loadProfiles} />
 				{:else}
 					<div class="space-y-1">
 						{#each displayedProfiles as { role, profile }}
 							{@const status = getStatusTag(role, profile)}
 							{@const cfg = ROLE_CONFIG[role]}
-							<div
-								class="flex cursor-pointer items-center gap-3 rounded-xl p-2.5 transition-all hover:bg-white hover:shadow-2xs active:scale-[0.99]"
+							<button
+								type="button"
+								class="flex w-full cursor-pointer items-center gap-3 rounded-xl p-2.5 text-left transition-all hover:bg-white hover:shadow-2xs active:scale-[0.99]"
 								on:click={() => handleProfileClick(role, profile)}
-								on:keydown={(e) => e.key === 'Enter' && handleProfileClick(role, profile)}
-								role="button"
-								tabindex="0"
 							>
 								<img
 									src={profile?.profilePictureUrl ?? '/you-rondwell.png'}
@@ -256,7 +282,7 @@
 										<div class="mt-0.5 text-[11px] text-[#7A7787]">Click to {status === 'setup' ? 'set up' : 'complete'} profile</div>
 									{/if}
 								</div>
-							</div>
+							</button>
 						{/each}
 					</div>
 				{/if}
@@ -288,13 +314,14 @@
 					<Icon icon="solar:alt-arrow-right-linear" class="ml-auto h-4 w-4 text-[#8E8B99] transition-transform group-hover:translate-x-0.5" />
 				</a>
 
-				<div
-					class="group flex cursor-pointer items-center gap-3 rounded-2xl px-2.5 py-2 text-[#17161E] transition-all hover:bg-black/[0.04] active:scale-[0.99]"
-					on:click={() => { goto('/settings?tab=wallet'); onClose(); }}
-					on:keydown={(e) => e.key === 'Enter' && (goto('/settings?tab=wallet'), onClose())}
-					role="button"
-					tabindex="0"
-				>
+				<!-- A link to the wallet plus a sibling visibility toggle: two real controls,
+				     not a clickable row with a button nested inside it. -->
+				<div class="group flex items-center gap-1 rounded-2xl pr-2 text-[#17161E] transition-all hover:bg-black/[0.04]">
+					<a
+						href="/settings?tab=wallet"
+						on:click={onClose}
+						class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-2xl py-2 pl-2.5 text-[#17161E] no-underline active:scale-[0.99]"
+					>
 					<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E3F4E1] ring-1 ring-black/5">
 						<svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
 							<path d="M9.75 6.9375H5.25" stroke="#15803D" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -302,15 +329,18 @@
 							<path d="M13.5075 8.0625C13.2675 8.3025 13.1275 8.6475 13.1625 9.015C13.215 9.6375 13.785 10.1025 14.4075 10.1025H15.93V11.25C15.93 13.5 14.43 15 12.18 15H5.25C3 15 1.5 13.5 1.5 11.25V6.75C1.5 4.7025 2.7525 3.27 4.6425 3.045C4.8375 3.015 5.04 3 5.25 3H12.18C12.375 3 12.5625 3.0075 12.7425 3.0375C14.655 3.2475 15.93 4.68 15.93 6.75V7.72H14.3325C14.0125 7.72 13.72 7.845 13.5075 8.0625Z" stroke="#15803D" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 						</svg>
 					</div>
-					<div class="flex flex-1 items-center justify-between gap-2">
-						<div class="flex items-center gap-2">
+						<div class="flex min-w-0 items-center gap-2">
 							<span class="font-medium">Wallet</span>
-							<span class="rounded-full bg-[#16A34A]/10 px-2.5 py-0.5 text-xs font-bold text-[#15803D]">{formattedBalance}</span>
+							<span
+								class="rounded-full bg-[#16A34A]/10 px-2.5 py-0.5 text-xs font-bold text-[#15803D]"
+								title={walletError && showWalletBalance ? 'Balance unavailable right now' : undefined}
+							>{formattedBalance}</span>
 						</div>
+					</a>
 						<button
 							type="button"
-							on:click|stopPropagation={toggleWalletVisibility}
-							class="rounded-lg p-1 text-[#6B6878] transition-colors hover:bg-black/5 hover:text-[#17161E]"
+							on:click={toggleWalletVisibility}
+							class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#6B6878] transition-colors hover:bg-black/5 hover:text-[#17161E]"
 							aria-label={showWalletBalance ? 'Hide wallet balance' : 'Show wallet balance'}
 						>
 							{#if showWalletBalance}
@@ -319,7 +349,6 @@
 								<svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M10.9425 7.0575L7.0575 10.9425C6.585 10.47 6.3 9.8325 6.3 9.105C6.3 7.6425 7.4925 6.45 8.955 6.45C9.6825 6.45 10.32 6.735 10.9425 7.0575Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.3575 4.3275C12.0375 3.3375 10.5375 2.7975 9 2.7975C6.3525 2.7975 3.885 4.3575 2.1675 7.0575C1.4925 8.115 1.4925 9.8925 2.1675 10.95C2.76 11.8725 3.4425 12.675 4.185 13.32" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.3 14.6475C7.1475 15.0375 8.0625 15.2475 9 15.2475C11.6475 15.2475 14.115 13.6875 15.8325 10.9875C16.5075 9.93 16.5075 8.1525 15.8325 7.095C15.585 6.7125 15.315 6.3525 15.0375 6.015" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.6325 9.525C11.4375 10.575 10.575 11.4375 9.525 11.6325" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.0575 10.9425L1.5 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 1.5L10.9425 7.0575" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
 							{/if}
 						</button>
-					</div>
 				</div>
 
 				<!--

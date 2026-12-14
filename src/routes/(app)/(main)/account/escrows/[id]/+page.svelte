@@ -20,8 +20,15 @@
 	let error = '';
 
 	onMount(async () => {
+		// P2-15 — `$page.params.id` is optional in the type; never request `/undefined`.
+		const id = escrowId;
+		if (!id) {
+			error = 'Missing escrow id in URL.';
+			loading = false;
+			return;
+		}
 		try {
-			escrow = await getEscrow(escrowId);
+			escrow = await getEscrow(id);
 		} catch (e: any) {
 			error = financialErrorMessage(e);
 		} finally {

@@ -4,9 +4,9 @@
  * Admin endpoints for the compliance dashboard:
  *   - GET  /api/v1/payment/aml/admin/reviews/pending
  *   - GET  /api/v1/payment/aml/admin/alerts/open
- *   - POST /api/v1/payment/aml/admin/:reviewId/approve
- *   - POST /api/v1/payment/aml/admin/:reviewId/reject
- *   - POST /api/v1/payment/aml/admin/:alertId/clear
+ *   - POST /api/v1/payment/aml/admin/reviews/:reviewId/approve
+ *   - POST /api/v1/payment/aml/admin/reviews/:reviewId/reject
+ *   - POST /api/v1/payment/aml/admin/alerts/:alertId/clear
  *   - GET  /api/v1/payment/aml/admin/ctr-str/:month   (CSV download)
  */
 
@@ -69,7 +69,7 @@ export async function listOpenAlerts(opts: { cursor?: string; limit?: number } =
 }
 
 export async function approveAmlReview(reviewId: string, note?: string): Promise<AmlReview> {
-	const res = await adminFetch(`${BASE_URL}/api/v1/payment/aml/admin/${reviewId}/approve`, {
+	const res = await adminFetch(`${BASE_URL}/api/v1/payment/aml/admin/reviews/${reviewId}/approve`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ note }),
@@ -80,7 +80,7 @@ export async function approveAmlReview(reviewId: string, note?: string): Promise
 }
 
 export async function rejectAmlReview(reviewId: string, reason: string): Promise<AmlReview> {
-	const res = await adminFetch(`${BASE_URL}/api/v1/payment/aml/admin/${reviewId}/reject`, {
+	const res = await adminFetch(`${BASE_URL}/api/v1/payment/aml/admin/reviews/${reviewId}/reject`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ reason }),
@@ -91,7 +91,7 @@ export async function rejectAmlReview(reviewId: string, reason: string): Promise
 }
 
 export async function clearAlert(alertId: string, note?: string): Promise<AmlAlert> {
-	const res = await adminFetch(`${BASE_URL}/api/v1/payment/aml/admin/${alertId}/clear`, {
+	const res = await adminFetch(`${BASE_URL}/api/v1/payment/aml/admin/alerts/${alertId}/clear`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ note }),

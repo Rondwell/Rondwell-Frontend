@@ -12,6 +12,7 @@
 	import { isAuthenticated } from '$lib/stores/auth.store';
 	import { discoverFilters, setSearch } from '$lib/stores/discover.store';
 	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onDestroy, onMount } from 'svelte';
 
@@ -38,7 +39,13 @@
 	$: searchQuery = $discoverFilters.search.trim();
 
 	async function loadTrending() {
-		trendingHashtags = await getTrendingHashtags().catch(() => []);
+		try {
+			trendingHashtags = await getTrendingHashtags();
+		} catch (e) {
+			// Optional discovery chips: the strip stays hidden; the community list is unaffected.
+			trendingHashtags = [];
+			reportNonFatal('discover-communities:trending-hashtags', e);
+		}
 	}
 
 	async function loadCommunities(search: string, category: string, hashtag: string, pageNumber: number) {

@@ -1,5 +1,8 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import { createProduct, deleteVendorMedia, updateProduct, uploadVendorMedia } from '$lib/services/vendor.services';
+	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onDestroy } from 'svelte';
 
@@ -94,6 +97,16 @@
 
 	function toggle(s: Section) { openSection = openSection === s ? null : s; }
 	function closeModal() { show = false; editProduct = null; resetForm(); }
+	function requestClose() { if (!submitting) closeModal(); }
+
+	// The category picker is a popover inside the dialog: Escape should fold it,
+	// not discard the whole form. Capture phase runs before `use:modal`'s
+	// handler, which skips events that were already claimed with preventDefault.
+	function handleEscapeCapture(e: KeyboardEvent) {
+		if (e.key !== 'Escape' || !show || !showCategoryDropdown) return;
+		e.preventDefault();
+		showCategoryDropdown = false;
+	}
 
 	function resetForm() {
 		productName = ''; selectedCategories = []; categorySearch = '';
@@ -135,21 +148,25 @@
 		if (!productName.trim()) { error = 'Product name is required.'; openSection = 'basic'; return; }
 		submitting = true;
 		try {
-			// 1. Upload new media files
+			// 1. Upload new media files. A failed file doesn't block the save, but
+			// the vendor is told which ones are missing (see the toast below).
 			const newMedia: { url: string; type: 'IMAGE' | 'VIDEO' }[] = [];
+			const failedUploads: string[] = [];
 			for (const f of files) {
 				try {
 					const url = await uploadVendorMedia(f.file);
 					newMedia.push({ url, type: f.file.type.startsWith('video') ? 'VIDEO' : 'IMAGE' });
 				} catch (uploadErr: any) {
-					console.error('Upload failed for', f.file.name, uploadErr);
+					failedUploads.push(f.file.name);
+					reportNonFatal('vendor-product-modal:upload', uploadErr, { file: f.file.name });
 				}
 			}
 
-			// 2. In edit mode, delete removed media from S3
+			// 2. In edit mode, delete removed media from S3. Best-effort: the
+			// product stops referencing the file either way.
 			if (isEditMode) {
 				for (const url of removedMediaUrls) {
-					try { await deleteVendorMedia(url); } catch (e) { console.error('Failed to delete media:', e); }
+					try { await deleteVendorMedia(url); } catch (e) { reportNonFatal('vendor-product-modal:delete-media', e); }
 				}
 			}
 
@@ -187,6 +204,10 @@
 			}
 			closeModal();
 			onSuccess();
+			if (failedUploads.length > 0) {
+				const which = failedUploads.length === 1 ? `"${failedUploads[0]}"` : `${failedUploads.length} files`;
+				toast.warning(`Product saved, but ${which} couldn't be uploaded. Edit the product to add ${failedUploads.length === 1 ? 'it' : 'them'} again.`);
+			}
 		} catch (e: any) {
 			error = e.message || `Failed to ${isEditMode ? 'update' : 'create'} product. Please try again.`;
 		} finally {
@@ -195,31 +216,36 @@
 	}
 </script>
 
+<svelte:window on:keydown|capture={handleEscapeCapture} />
+
 {#if show}
 <div
+	use:modal={{ onClose: requestClose, closeOnEscape: !submitting, disabled: submitting }}
 	class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-	on:click|self={closeModal}
-	on:keydown={(e) => e.key === 'Escape' && closeModal()}
 	role="dialog"
 	aria-modal="true"
-	tabindex="-1"
+	aria-labelledby="add-product-modal-title"
 >
-	<div
-		class="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-[#FDFCFB]"
-		on:click|stopPropagation
-		on:keydown|stopPropagation
-		role="document"
-	>
+	<button
+		type="button"
+		data-modal-backdrop
+		tabindex="-1"
+		aria-label="Close dialog"
+		class="fixed inset-0 cursor-default"
+		disabled={submitting}
+		on:click={requestClose}
+	></button>
+	<div class="relative z-10 flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-[#FDFCFB]">
 		<!-- ═══ HEADER ═══ -->
 		<div class="relative border-b border-[#EBEBEB] px-6 pb-5 pt-6">
-			<button on:click={closeModal} class="absolute right-4 top-4 rounded-full bg-[#EBECED] p-2 hover:bg-gray-200" aria-label="Close modal">
-				<Icon icon="heroicons:x-mark" class="h-4 w-4 text-[#5C5C5C]" />
+			<button type="button" on:click={requestClose} disabled={submitting} class="absolute right-4 top-4 rounded-full bg-[#EBECED] p-2 hover:bg-gray-200 disabled:opacity-50" aria-label="Close">
+				<Icon icon="heroicons:x-mark" class="h-4 w-4 text-[#5C5C5C]" aria-hidden="true" />
 			</button>
 			<div class="flex flex-col items-center text-center">
 				<div class="mb-3 flex h-[72px] w-[72px] items-center justify-center rounded-full bg-[#F0F0F0]">
 					<img src="/NDB.svg" alt="" class="h-[72px] w-[72px] rounded-full" />
 				</div>
-				<h2 class="text-xl font-semibold text-[#171717]">{isEditMode ? 'Edit Product/Service' : 'Add Product/Service'}</h2>
+				<h2 id="add-product-modal-title" class="text-xl font-semibold text-[#171717]">{isEditMode ? 'Edit Product/Service' : 'Add Product/Service'}</h2>
 				<p class="text-sm text-[#5C5C5C]">{isEditMode ? 'Update the details of your product/service.' : 'Provide details of product/service to proceed.'}</p>
 			</div>
 		</div>
@@ -227,7 +253,7 @@
 		<!-- ═══ SCROLLABLE BODY ═══ -->
 		<div class="custom-scrollbar flex-1 overflow-y-auto px-4 py-5 sm:px-6">
 			{#if error}
-				<div class="mb-4 rounded-lg bg-red-50 px-4 py-2.5 text-sm text-red-600">{error}</div>
+				<div role="alert" class="mb-4 rounded-lg bg-red-50 px-4 py-2.5 text-sm text-red-600">{error}</div>
 			{/if}
 
 			<!-- Upload Area -->
@@ -264,7 +290,7 @@
 										<p class="text-[10px] text-gray-400"><span class="text-green-600">✓ Uploaded</span></p>
 									</div>
 								</div>
-								<button on:click={() => removeExistingMedia(idx)} class="shrink-0 p-1 text-gray-400 hover:text-red-500" aria-label="Remove file">
+								<button type="button" on:click={() => removeExistingMedia(idx)} class="shrink-0 p-1 text-gray-400 hover:text-red-500" aria-label="Remove existing file {idx + 1}">
 									<Icon icon="mdi:trash-can-outline" class="h-4 w-4" />
 								</button>
 							</div>
@@ -288,7 +314,7 @@
 										<p class="text-[10px] text-gray-400">{(item.file.size / 1024).toFixed(0)} KB · <span class="text-green-600">✓ Completed</span></p>
 									</div>
 								</div>
-								<button on:click={() => removeFile(idx)} class="shrink-0 p-1 text-gray-400 hover:text-red-500" aria-label="Remove file">
+								<button type="button" on:click={() => removeFile(idx)} class="shrink-0 p-1 text-gray-400 hover:text-red-500" aria-label="Remove {item.file.name}">
 									<Icon icon="mdi:trash-can-outline" class="h-4 w-4" />
 								</button>
 							</div>
@@ -301,20 +327,20 @@
 			<div class="space-y-3">
 				<!-- ── Basic Information ── -->
 				<div>
-					<button on:click={() => toggle('basic')} class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
-						<span class="flex items-center gap-2"><Icon icon="mdi:help-circle-outline" class="h-4 w-4 text-gray-400" /> Basic Information</span>
-						<Icon icon={openSection === 'basic' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" />
+					<button type="button" on:click={() => toggle('basic')} aria-expanded={openSection === 'basic'} aria-controls="add-product-section-basic" class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
+						<span class="flex items-center gap-2"><Icon icon="mdi:help-circle-outline" class="h-4 w-4 text-gray-400" aria-hidden="true" /> Basic Information</span>
+						<Icon icon={openSection === 'basic' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" aria-hidden="true" />
 					</button>
 					{#if openSection === 'basic'}
-						<div class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
+						<div id="add-product-section-basic" class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
 							<div>
 								<label for="prod-name" class="mb-1 flex items-center gap-1 text-sm font-medium">Product name <Icon icon="mdi:information-outline" class="h-3.5 w-3.5 text-gray-400" /></label>
 								<input id="prod-name" bind:value={productName} placeholder="e.g Premium Wedding Photography Package..." class="w-full rounded-lg border border-[#EBEBEB] bg-white px-3 py-2.5 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-300" />
 							</div>
 							<div>
 								<div class="mb-1 flex items-center justify-between">
-									<label class="text-sm font-medium">Category <span class="text-[#335CFF]">*</span></label>
-									<button type="button" on:click|stopPropagation={() => (showCustomCategoryInput = !showCustomCategoryInput)} class="text-xs font-medium text-[#335CFF]">+ Add New Category</button>
+									<span id="add-product-category-label" class="text-sm font-medium">Category <span class="text-[#335CFF]">*</span></span>
+									<button type="button" on:click|stopPropagation={() => (showCustomCategoryInput = !showCustomCategoryInput)} aria-expanded={showCustomCategoryInput} class="text-xs font-medium text-[#335CFF]">+ Add New Category</button>
 								</div>
 								{#if selectedCategories.length > 0}
 									<div class="mb-2 flex flex-wrap gap-1.5">
@@ -327,20 +353,27 @@
 									</div>
 								{/if}
 								<div class="relative">
-									<button type="button" class="flex w-full items-center justify-between rounded-lg border border-[#EBEBEB] bg-white px-3 py-2.5 text-left text-sm" on:click|stopPropagation={() => (showCategoryDropdown = !showCategoryDropdown)}>
-										<span class="text-gray-400">{selectedCategories.length === 0 ? 'Select relevant categories' : `${selectedCategories.length} selected`}</span>
-										<Icon icon="mdi:chevron-down" class="h-4 w-4 text-gray-400 transition-transform {showCategoryDropdown ? 'rotate-180' : ''}" />
+									<button
+										type="button"
+										class="flex w-full items-center justify-between rounded-lg border border-[#EBEBEB] bg-white px-3 py-2.5 text-left text-sm"
+										aria-labelledby="add-product-category-label add-product-category-value"
+										aria-expanded={showCategoryDropdown}
+										aria-controls="add-product-category-options"
+										on:click|stopPropagation={() => (showCategoryDropdown = !showCategoryDropdown)}
+									>
+										<span id="add-product-category-value" class="text-gray-400">{selectedCategories.length === 0 ? 'Select relevant categories' : `${selectedCategories.length} selected`}</span>
+										<Icon icon="mdi:chevron-down" class="h-4 w-4 text-gray-400 transition-transform {showCategoryDropdown ? 'rotate-180' : ''}" aria-hidden="true" />
 									</button>
 									{#if showCategoryDropdown}
-										<button class="fixed inset-0 z-10 cursor-default" on:click={() => (showCategoryDropdown = false)} aria-label="Close dropdown"></button>
-										<div class="absolute left-0 z-20 mt-1 w-full rounded-lg border border-[#EBEBEB] bg-white shadow-lg">
+										<button type="button" tabindex="-1" class="fixed inset-0 z-10 cursor-default" on:click={() => (showCategoryDropdown = false)} aria-label="Close category list"></button>
+										<div id="add-product-category-options" class="absolute left-0 z-20 mt-1 w-full rounded-lg border border-[#EBEBEB] bg-white shadow-lg">
 											<div class="border-b px-3 py-2">
-												<input bind:value={categorySearch} placeholder="Search categories..." class="w-full text-sm placeholder:text-gray-400 focus:outline-none" on:click|stopPropagation={() => {}} />
+												<input bind:value={categorySearch} placeholder="Search categories..." aria-label="Search categories" class="w-full text-sm placeholder:text-gray-400 focus:outline-none" on:click|stopPropagation={() => {}} />
 											</div>
 											<div class="max-h-48 overflow-auto">
 												{#each filteredCategories as cat}
 													<button type="button" on:click|stopPropagation={() => addCategory(cat)} class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[#F5F6F7]">
-														<span class="flex h-4 w-4 items-center justify-center rounded border border-gray-300 text-[10px]">
+														<span class="flex h-4 w-4 items-center justify-center rounded border border-gray-300 text-[10px]" aria-hidden="true">
 															{#if selectedCategories.includes(cat)}<Icon icon="mdi:check" class="h-3 w-3 text-[#7C3AED]" />{/if}
 														</span>
 														{cat}
@@ -355,7 +388,7 @@
 								</div>
 								{#if showCustomCategoryInput}
 									<div class="mt-2 flex items-center gap-2">
-										<input bind:value={customCategoryInput} placeholder="Type custom category..." on:keydown={(e) => e.key === 'Enter' && addCustomCategory()} class="flex-1 rounded-lg border border-[#EBEBEB] bg-white px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-300" />
+										<input bind:value={customCategoryInput} placeholder="Type custom category..." aria-label="New category name" on:keydown={(e) => e.key === 'Enter' && addCustomCategory()} class="flex-1 rounded-lg border border-[#EBEBEB] bg-white px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-300" />
 										<button type="button" on:click={addCustomCategory} class="rounded-lg bg-black px-3 py-2 text-xs font-medium text-white hover:bg-gray-800">Add</button>
 									</div>
 								{/if}
@@ -374,12 +407,12 @@
 
 				<!-- ── Pricing ── -->
 				<div>
-					<button on:click={() => toggle('pricing')} class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
-						<span class="flex items-center gap-2"><Icon icon="mdi:currency-usd" class="h-4 w-4 text-gray-400" /> Pricing</span>
-						<Icon icon={openSection === 'pricing' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" />
+					<button type="button" on:click={() => toggle('pricing')} aria-expanded={openSection === 'pricing'} aria-controls="add-product-section-pricing" class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
+						<span class="flex items-center gap-2"><Icon icon="mdi:currency-usd" class="h-4 w-4 text-gray-400" aria-hidden="true" /> Pricing</span>
+						<Icon icon={openSection === 'pricing' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" aria-hidden="true" />
 					</button>
 					{#if openSection === 'pricing'}
-						<div class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
+						<div id="add-product-section-pricing" class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
 							<!-- Custom Quote Toggle -->
 							<label class="flex items-center gap-3 cursor-pointer">
 								<input id="custom-quote" type="checkbox" bind:checked={isCustomQuote} class="h-4 w-4 rounded border-gray-300 text-black focus:ring-black" />
@@ -389,8 +422,8 @@
 							{#if !isCustomQuote}
 								<!-- Currency -->
 								<div>
-									<label class="mb-1 block text-sm font-medium">Currency</label>
-									<select bind:value={priceCurrency} class="w-full rounded-lg border border-[#EBEBEB] bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-gray-300">
+									<label for="prod-currency" class="mb-1 block text-sm font-medium">Currency</label>
+									<select id="prod-currency" bind:value={priceCurrency} class="w-full rounded-lg border border-[#EBEBEB] bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-gray-300">
 										<option value="NGN">NGN (₦)</option>
 										<option value="USD">USD ($)</option>
 										<option value="GBP">GBP (£)</option>
@@ -420,12 +453,12 @@
 
 				<!-- ── Additional Details ── -->
 				<div>
-					<button on:click={() => toggle('additional')} class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
-						<span class="flex items-center gap-2"><Icon icon="mdi:cog-outline" class="h-4 w-4 text-gray-400" /> Additional Details</span>
-						<Icon icon={openSection === 'additional' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" />
+					<button type="button" on:click={() => toggle('additional')} aria-expanded={openSection === 'additional'} aria-controls="add-product-section-additional" class="flex w-full items-center justify-between rounded-lg bg-[#F0F0F0] px-4 py-3 text-sm font-medium text-[#171717] transition hover:bg-gray-200">
+						<span class="flex items-center gap-2"><Icon icon="mdi:cog-outline" class="h-4 w-4 text-gray-400" aria-hidden="true" /> Additional Details</span>
+						<Icon icon={openSection === 'additional' ? 'mdi:minus' : 'mdi:plus'} class="h-4 w-4 text-[#5C5C5C]" aria-hidden="true" />
 					</button>
 					{#if openSection === 'additional'}
-						<div class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
+						<div id="add-product-section-additional" class="mt-2 space-y-4 rounded-lg border border-gray-200 bg-white p-4">
 							<!-- Delivery / Logistics -->
 							<div>
 								<label for="delivery" class="mb-1 block text-sm font-medium">Delivery / Logistics <span class="text-gray-400">(Optional)</span></label>
@@ -448,10 +481,11 @@
 		<!-- ═══ FOOTER ═══ -->
 		<div class="border-t border-[#EBEBEB] px-6 py-4">
 			<div class="flex items-center justify-end gap-3">
-				<button on:click={closeModal} class="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-medium text-[#5C5C5C] hover:bg-gray-50">
+				<button type="button" on:click={requestClose} disabled={submitting} class="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-medium text-[#5C5C5C] hover:bg-gray-50 disabled:opacity-50">
 					Cancel
 				</button>
 				<button
+					type="button"
 					on:click={handleSubmit}
 					disabled={submitting}
 					class="flex items-center gap-2 rounded-lg bg-black px-6 py-2.5 text-sm font-bold text-white transition hover:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed"

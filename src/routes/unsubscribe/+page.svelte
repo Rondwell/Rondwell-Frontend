@@ -30,6 +30,8 @@
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ token, list }),
 			});
+			// A non-JSON body (e.g. a proxy error page) still carries a status code;
+			// the default copy below covers the missing message.
 			const data = await res.json().catch(() => ({}));
 			if (!res.ok) {
 				status = 'error';

@@ -17,6 +17,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import Icon from '@iconify/svelte';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
 	import MediaViewer from '$lib/components/MediaViewer.svelte';
 	import { colors } from '$lib/utils/colors';
 	import { invalidateEventCache } from '$lib/stores/eventCache.store';
@@ -50,6 +51,11 @@
 
 	let viewerOpen = false;
 	let viewerIndex = 0;
+
+	// Delete confirmation — one dialog for the whole grid.
+	let pendingDelete: Memory | null = null;
+	let deleting = false;
+	let deleteError = '';
 
 	$: queue = queueTab === 'pending' ? pending : reported;
 	$: viewerItems = queue.map((m) => ({ url: m.url, type: m.type, title: m.title }));
@@ -105,14 +111,33 @@
 		}
 	}
 
-	async function remove(memory: Memory) {
-		if (!confirm('Delete this photo permanently? The guest will not be told.')) return;
+	function askDelete(memory: Memory) {
+		pendingDelete = memory;
+		deleteError = '';
+	}
+
+	function cancelDelete() {
+		if (deleting) return;
+		pendingDelete = null;
+		deleteError = '';
+	}
+
+	async function confirmDelete() {
+		const memory = pendingDelete;
+		if (!memory || deleting) return;
+		deleting = true;
+		deleteError = '';
+		error = '';
 		try {
 			await deleteMemory(eventId, memory.id);
+			pendingDelete = null;
 			notice = 'Photo deleted';
 			await load();
 		} catch (e: any) {
-			error = e?.message ?? 'Could not delete the photo';
+			// Kept in the dialog so the reason is read before anything else changes.
+			deleteError = e?.message ?? 'Could not delete the photo';
+		} finally {
+			deleting = false;
 		}
 	}
 
@@ -152,10 +177,11 @@
 	}
 </script>
 
-<div class="mt-10 border-t border-[#EBECED] pt-8">
+<!-- `event-memories` is the target of the upload dialog's "Go to Memories" link. -->
+<div id="event-memories" class="mt-10 border-t border-[#EBECED] pt-8">
 	<div class="mb-5 flex flex-wrap items-start justify-between gap-3">
 		<div>
-			<h2 class="flex items-center gap-2 text-xl font-semibold text-[#131517]">
+			<h2 id="event-memories-title" tabindex="-1" class="flex items-center gap-2 text-xl font-semibold text-[#131517]">
 				📸 Memories
 				{#if stats.pendingCount > 0}
 					<span class="rounded-full bg-[#FFF4E5] px-2 py-0.5 text-xs font-medium text-[#B26A00]">
@@ -168,6 +194,7 @@
 			</p>
 		</div>
 		<button
+			type="button"
 			on:click={() => (showSettings = !showSettings)}
 			class="flex items-center gap-1.5 rounded-lg border border-[#EBECED] px-3 py-2 text-sm font-medium text-[#5D646F] transition-colors hover:bg-[#F7F7F8]"
 		>
@@ -180,7 +207,7 @@
 		<div class="mb-4 flex items-center gap-2 rounded-lg bg-[#E3F4E1] px-4 py-3 text-sm text-[#2E7D22]">
 			<Icon icon="mdi:check-circle-outline" class="h-4 w-4 flex-shrink-0" />
 			<span>{notice}</span>
-			<button class="ml-auto opacity-70 hover:opacity-100" on:click={() => (notice = '')} aria-label="Dismiss">
+			<button type="button" class="ml-auto opacity-70 hover:opacity-100" on:click={() => (notice = '')} aria-label="Dismiss">
 				<Icon icon="mdi:close" class="h-4 w-4" />
 			</button>
 		</div>
@@ -189,7 +216,7 @@
 		<div class="mb-4 flex items-start gap-2 rounded-lg bg-[#FDECEC] px-4 py-3 text-sm text-[#D92D20]">
 			<Icon icon="mdi:alert-circle-outline" class="mt-0.5 h-4 w-4 flex-shrink-0" />
 			<span>{error}</span>
-			<button class="ml-auto opacity-70 hover:opacity-100" on:click={() => (error = '')} aria-label="Dismiss">
+			<button type="button" class="ml-auto opacity-70 hover:opacity-100" on:click={() => (error = '')} aria-label="Dismiss">
 				<Icon icon="mdi:close" class="h-4 w-4" />
 			</button>
 		</div>
@@ -317,6 +344,7 @@
 
 		<div class="mb-4 flex flex-wrap items-center gap-2">
 			<button
+				type="button"
 				on:click={() => {
 					queueTab = 'pending';
 					selected = new Set();
@@ -328,6 +356,7 @@
 				Awaiting review ({pending.length})
 			</button>
 			<button
+				type="button"
 				on:click={() => {
 					queueTab = 'reported';
 					selected = new Set();
@@ -343,12 +372,14 @@
 				<div class="ml-auto flex items-center gap-2">
 					<span class="text-xs text-[#83808D]">{selected.size} selected</span>
 					<button
+						type="button"
 						on:click={() => bulk('APPROVE')}
 						class="rounded-lg bg-[#3CBD2C] px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
 					>
 						Approve
 					</button>
 					<button
+						type="button"
 						on:click={() => bulk('HIDE')}
 						class="rounded-lg border border-[#EBECED] px-3 py-1.5 text-xs font-medium text-[#5D646F] hover:bg-[#F7F7F8]"
 					>
@@ -379,6 +410,7 @@
 				{#each queue as memory, i (memory.id)}
 					<div class="group relative overflow-hidden rounded-xl border border-[#EBECED] bg-white">
 						<button
+							type="button"
 							class="block aspect-square w-full overflow-hidden bg-[#F0EFF1]"
 							on:click={() => {
 								viewerIndex = i;
@@ -429,19 +461,22 @@
 							</div>
 							<div class="flex gap-1">
 								<button
+									type="button"
 									on:click={() => act(memory, 'approve')}
 									class="flex-1 rounded-md bg-[#E3F4E1] px-2 py-1 text-[11px] font-medium text-[#2E7D22] hover:bg-[#D4EDD0]"
 								>
 									Approve
 								</button>
 								<button
+									type="button"
 									on:click={() => act(memory, 'hide')}
 									class="flex-1 rounded-md bg-[#EBECED] px-2 py-1 text-[11px] font-medium text-[#5D646F] hover:bg-[#E4E3E6]"
 								>
 									Hide
 								</button>
 								<button
-									on:click={() => remove(memory)}
+									type="button"
+									on:click={() => askDelete(memory)}
 									class="rounded-md bg-[#FDECEC] px-2 py-1 text-[11px] font-medium text-[#D92D20] hover:bg-[#FBDCDC]"
 									aria-label="Delete permanently"
 								>
@@ -462,4 +497,24 @@
 	items={viewerItems}
 	theme={colors[0]}
 	on:close={() => (viewerOpen = false)}
+/>
+
+<!--
+	The server hard-deletes the photo record and notifies no one, so the copy
+	says both and points to Hide, which keeps the record.
+-->
+<ConfirmModal
+	open={pendingDelete !== null}
+	title={pendingDelete?.type === 'VIDEO' ? 'Delete this video?' : 'Delete this photo?'}
+	message={`It is removed from your event's Memories for good${
+		pendingDelete?.uploaderName ? `, and ${pendingDelete.uploaderName} is not told` : ' and the guest is not told'
+	}.`}
+	detail="This cannot be undone. Hide keeps it off the page without deleting it."
+	confirmLabel={deleting ? 'Deleting…' : 'Delete'}
+	cancelLabel="Keep it"
+	danger
+	busy={deleting}
+	errorMessage={deleteError || null}
+	onConfirm={confirmDelete}
+	onCancel={cancelDelete}
 />

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { ConfirmModal, LinkEventCollectionModal } from '$lib/components/community';
 	import {
 		listCommunityLinks,
@@ -7,6 +8,7 @@
 		type StandaloneCommunity
 	} from '$lib/services/community.services';
 	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { getContext, onMount } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -21,6 +23,8 @@
 
 	let links: CommunityLink[] = [];
 	let loading = true;
+	/** Set when the list failed — never shown as "nothing linked yet". */
+	let loadFailed = false;
 	let showLinkModal = false;
 	let unlinkTarget: CommunityLink | null = null;
 
@@ -31,8 +35,13 @@
 	async function loadLinks() {
 		if (!community?._id) return;
 		loading = true;
+		loadFailed = false;
 		try {
 			links = await listCommunityLinks(community._id);
+		} catch (e) {
+			reportNonFatal('community-linked:list', e, { communityId: community._id });
+			links = [];
+			loadFailed = true;
 		} finally {
 			loading = false;
 		}
@@ -91,6 +100,8 @@
 					<div class="h-44 animate-pulse rounded-2xl bg-white/80"></div>
 				{/each}
 			</div>
+		{:else if loadFailed}
+			<InlineRetry message="Linked events and collections couldn't be loaded." onRetry={loadLinks} />
 		{:else if links.length === 0}
 			<div class="rounded-2xl border border-black/8 bg-white p-8 text-center shadow-sm sm:rounded-3xl sm:p-12">
 				<div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#513BE2]/10 text-[#513BE2]">

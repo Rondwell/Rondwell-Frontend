@@ -1,9 +1,12 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { cloneEvent, getMyCollections } from '$lib/services/event.services';
 	import { toast } from '$lib/stores/toast.store';
 	import { clickOutside } from '$lib/utils/constant';
 	import { cleanErrorMessage } from '$lib/utils/errorMessage';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import DatePickerModal from '../../../../../create-event/components/DatePickerModal.svelte';
 	import TimeModal from '../../../../../create-event/components/TimeModal.svelte';
@@ -37,8 +40,34 @@
 		} catch { return timeZone; }
 	})();
 
+	/** P1-10 — a failed load used to leave an empty picker with no explanation. */
+	let collectionsError = false;
+
 	async function loadCollections() {
-		try { collections = await getMyCollections(); if (collections.length > 0 && !selectedCollectionId) selectedCollectionId = collections[0]._id || collections[0].id; } catch { collections = []; }
+		collectionsError = false;
+		try { collections = await getMyCollections(); if (collections.length > 0 && !selectedCollectionId) selectedCollectionId = collections[0]._id || collections[0].id; }
+		catch (e) {
+			collections = [];
+			collectionsError = true;
+			reportNonFatal('clone-event:collections', e, { eventId });
+		}
+	}
+
+	function close() {
+		if (saving) return;
+		open = false;
+	}
+
+	/** Escape collapses an open picker first, then closes the dialog. */
+	function handleEscape() {
+		if (showCollectionDropdown || showVisibilityDropdown || openDatePicker || openTimePicker) {
+			showCollectionDropdown = false;
+			showVisibilityDropdown = false;
+			openDatePicker = false;
+			openTimePicker = false;
+			return;
+		}
+		close();
 	}
 
 	/**
@@ -111,26 +140,46 @@
 </script>
 
 {#if open}
-	<div on:click={() => (open = false)} on:keydown={(e) => e.key === 'Escape' && (open = false)}
-		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-3" role="dialog" aria-modal="true" tabindex="-1">
-		<div class="custom-scrollbar max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-xl bg-white p-5 shadow-xl" role="document" on:click|stopPropagation on:keydown|stopPropagation>
+	<div
+		use:modal={{ onClose: handleEscape, closeOnEscape: !saving, disabled: saving }}
+		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-3"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="clone-event-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={saving}
+			on:click={close}
+		></button>
+		<div class="custom-scrollbar relative z-10 max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
 			<!-- Header -->
 			<div class="mb-1 flex items-start justify-between">
 				<img src="/clone event.svg" alt="" class="h-12 w-12" />
-				<button on:click={() => (open = false)} class="flex h-7 w-7 items-center justify-center rounded-full bg-[#EBECED]">
+				<button type="button" aria-label="Close" disabled={saving} on:click={close} class="flex h-7 w-7 items-center justify-center rounded-full bg-[#EBECED] disabled:opacity-50">
 					<Icon icon="mdi:close" class="text-base text-gray-600" />
 				</button>
 			</div>
-			<h2 class="text-lg font-semibold text-gray-900">Clone Event</h2>
+			<h2 id="clone-event-title" class="text-lg font-semibold text-gray-900">Clone Event</h2>
 			<p class="text-sm text-gray-400">{eventTitle}</p>
 			<p class="mt-1 text-xs text-gray-500">Everything except the attendee list and event Marketing will be copied over.</p>
 
 			<!-- Collection -->
 			<div class="mt-4">
-				<label class="mb-1 block text-xs font-medium text-gray-600">Calendar</label>
+				<p id="clone-event-collection-label" class="mb-1 block text-xs font-medium text-gray-600">Calendar</p>
 				<div class="flex items-center gap-2">
+					{#if collectionsError}
+						<InlineRetry class="flex-1" compact message="Collections couldn't be loaded." onRetry={loadCollections} />
+					{:else}
 					<div class="relative flex-1" use:clickOutside={() => (showCollectionDropdown = false)}>
-						<button on:click={() => (showCollectionDropdown = !showCollectionDropdown)}
+						<button type="button" on:click={() => (showCollectionDropdown = !showCollectionDropdown)}
+							aria-labelledby="clone-event-collection-label"
+							aria-haspopup="listbox"
+							aria-expanded={showCollectionDropdown}
 							class="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700">
 							<span class="flex items-center gap-2">
 								<img src="/tech-icon.svg" alt="" class="h-4 w-4" />
@@ -141,7 +190,7 @@
 						{#if showCollectionDropdown}
 							<div class="absolute left-0 z-10 mt-1 w-full rounded-lg border bg-white shadow-lg">
 								{#each collections as col}
-									<button on:click={() => { selectedCollectionId = col._id || col.id; showCollectionDropdown = false; }}
+									<button type="button" on:click={() => { selectedCollectionId = col._id || col.id; showCollectionDropdown = false; }}
 										class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-50">
 										<img src="/tech-icon.svg" alt="" class="h-4 w-4" />
 										{col.name}
@@ -150,15 +199,19 @@
 							</div>
 						{/if}
 					</div>
+					{/if}
 					<!-- Visibility toggle -->
 					<div class="relative" use:clickOutside={() => (showVisibilityDropdown = false)}>
-						<button on:click={() => (showVisibilityDropdown = !showVisibilityDropdown)}
+						<button type="button" on:click={() => (showVisibilityDropdown = !showVisibilityDropdown)}
+							aria-label="Visibility: {visibility === 'PUBLIC' ? 'Public' : 'Private'}"
+							aria-haspopup="true"
+							aria-expanded={showVisibilityDropdown}
 							class="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50">
 							<Icon icon={visibility === 'PUBLIC' ? 'mdi:earth' : 'mdi:lock-outline'} class="text-lg" />
 						</button>
 						{#if showVisibilityDropdown}
 							<div class="absolute right-0 z-10 mt-1 w-56 rounded-lg border bg-white p-2 shadow-lg">
-								<button on:click={() => { visibility = 'PUBLIC'; showVisibilityDropdown = false; }}
+								<button type="button" on:click={() => { visibility = 'PUBLIC'; showVisibilityDropdown = false; }}
 									class="flex w-full items-start gap-2 rounded-md p-2 text-left hover:bg-gray-50 {visibility === 'PUBLIC' ? 'bg-gray-50' : ''}">
 									<Icon icon="mdi:earth" class="mt-0.5 text-base text-gray-500" />
 									<div>
@@ -167,7 +220,7 @@
 									</div>
 									{#if visibility === 'PUBLIC'}<Icon icon="mdi:check" class="ml-auto text-base" />{/if}
 								</button>
-								<button on:click={() => { visibility = 'PRIVATE'; showVisibilityDropdown = false; }}
+								<button type="button" on:click={() => { visibility = 'PRIVATE'; showVisibilityDropdown = false; }}
 									class="flex w-full items-start gap-2 rounded-md p-2 text-left hover:bg-gray-50 {visibility === 'PRIVATE' ? 'bg-gray-50' : ''}">
 									<Icon icon="mdi:lock-outline" class="mt-0.5 text-base text-gray-500" />
 									<div>
@@ -184,17 +237,17 @@
 
 			<!-- Date & Time -->
 			<div class="mt-4">
-				<label class="mb-1 block text-xs font-medium text-gray-600">New Time</label>
-				<div class="flex items-center gap-2">
+				<p id="clone-event-time-label" class="mb-1 block text-xs font-medium text-gray-600">New Time</p>
+				<div class="flex items-center gap-2" role="group" aria-labelledby="clone-event-time-label">
 					<div class="relative" use:clickOutside={() => (openDatePicker = false)}>
-						<button on:click={() => (openDatePicker = !openDatePicker)}
+						<button type="button" on:click={() => (openDatePicker = !openDatePicker)}
 							class="rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700">
 							{formatDate(startDate)}
 						</button>
 						<DatePickerModal open={openDatePicker} bind:selectedDate={startDate} />
 					</div>
 					<div class="relative" use:clickOutside={() => (openTimePicker = false)}>
-						<button on:click={() => (openTimePicker = !openTimePicker)}
+						<button type="button" on:click={() => (openTimePicker = !openTimePicker)}
 							class="rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700">
 							{startTime}
 						</button>
@@ -209,7 +262,7 @@
 				<span>{timeZone.split('/').pop()?.replace(/_/g, ' ')}</span>
 			</div>
 
-			<button on:click={handleClone} disabled={saving}
+			<button type="button" on:click={handleClone} disabled={saving}
 				class="mt-4 w-full rounded-lg bg-gray-900 py-3 text-sm font-medium text-white transition hover:bg-gray-800 disabled:opacity-50">
 				{saving ? 'Cloning...' : 'Clone Event'}
 			</button>

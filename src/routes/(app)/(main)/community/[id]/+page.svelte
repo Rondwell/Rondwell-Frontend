@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { CommunityAccessGateModal, CommunityWorkspace, ConfirmModal } from '$lib/components/community';
 	import {
 		followStandaloneCommunity,
@@ -16,6 +17,7 @@
 	} from '$lib/services/community.services';
 	import { toast } from '$lib/stores/toast.store';
 	import { resolveTheme } from '$lib/utils/colors';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { getContext } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -28,6 +30,7 @@
 			viewerFollowing: boolean;
 			requiresPayment: boolean;
 			activatingMembership: boolean;
+			settlementPending: boolean;
 			reload: () => Promise<void>;
 		}>
 	>('standaloneCommunity');
@@ -37,25 +40,56 @@
 	let links: CommunityLink[] = [];
 	let tiers: CommunityTier[] = [];
 	let tiersLoaded = false;
+	// A failed request is shown as such, never as "nothing linked" / "no plan yet".
+	let linksFailed = false;
+	let tiersFailed = false;
 	let loadedMetaFor = '';
 	let showPayModal = false;
+
+	function loadLinks(communityId: string) {
+		return listCommunityLinks(communityId)
+			.then((res) => {
+				links = res;
+				linksFailed = false;
+			})
+			.catch((e) => {
+				reportNonFatal('community-studio:links', e, { communityId });
+				links = [];
+				linksFailed = true;
+			});
+	}
+
+	function loadTiers(communityId: string) {
+		return listCommunityTiers(communityId)
+			.then((res) => {
+				tiers = res ?? [];
+				tiersFailed = false;
+			})
+			.catch((e) => {
+				reportNonFatal('community-studio:tiers', e, { communityId });
+				tiers = [];
+				tiersFailed = true;
+			})
+			.finally(() => {
+				tiersLoaded = true;
+			});
+	}
+
+	function retryLinks() {
+		if (community) return loadLinks(community._id);
+	}
+
+	function retryTiers() {
+		if (community) return loadTiers(community._id);
+	}
 
 	$: community = $communityStore.community;
 	$: if (community?._id && community._id !== loadedMetaFor) {
 		loadedMetaFor = community._id;
 		tiersLoaded = false;
-		listCommunityLinks(community._id).then((res) => (links = res)).catch(() => {});
+		void loadLinks(community._id);
 		if (community.visibility === 'PAID') {
-			listCommunityTiers(community._id)
-				.then((res) => {
-					tiers = res ?? [];
-				})
-				.catch(() => {
-					tiers = [];
-				})
-				.finally(() => {
-					tiersLoaded = true;
-				});
+			void loadTiers(community._id);
 		} else {
 			tiersLoaded = true;
 		}
@@ -66,6 +100,7 @@
 	$: viewerFollowing = $communityStore.viewerFollowing;
 	$: requiresPayment = $communityStore.requiresPayment;
 	$: activatingMembership = $communityStore.activatingMembership;
+	$: settlementPending = $communityStore.settlementPending;
 	$: memberStatus = viewerMembership?.status ?? community?.viewerMemberStatus ?? null;
 	$: isStaff = viewerRole === 'OWNER' || viewerRole === 'ADMIN' || viewerRole === 'MODERATOR';
 	$: isMember = isStaff || (!requiresPayment && (memberStatus === 'ACTIVE' || viewerRole !== 'NONE'));
@@ -135,7 +170,9 @@
 {#if community}
 	<div class="mx-auto w-full min-w-0 max-w-6xl space-y-5 pb-8">
 		<!-- Owner Setup Incomplete Alert for Paid Community with 0 active NGN tiers -->
-		{#if isStaff && community.visibility === 'PAID' && tiersLoaded && activeTiers.length === 0}
+		{#if isStaff && community.visibility === 'PAID' && tiersLoaded && tiersFailed}
+			<InlineRetry message="Couldn't check this community's membership plans." onRetry={retryTiers} />
+		{:else if isStaff && community.visibility === 'PAID' && tiersLoaded && activeTiers.length === 0}
 			<div class="flex flex-col justify-between gap-3 rounded-2xl border border-amber-300/75 bg-gradient-to-r from-amber-50 to-orange-50/70 p-4 shadow-2xs sm:flex-row sm:items-center">
 				<div class="flex min-w-0 items-start gap-3">
 					<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-400/25 text-amber-800">
@@ -317,23 +354,25 @@
 		</div>
 
 		<!-- Linked Events & Collections Strip -->
-		{#if links.length > 0 || isStaff}
+		{#if links.length > 0 || isStaff || linksFailed}
 			<div class="rounded-2xl border border-black/[0.07] bg-white p-4 shadow-xs sm:rounded-3xl sm:p-5">
 				<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
 					<h2 class="text-sm font-bold text-[#17161E]">
-						Linked Events &amp; Collections ({links.length})
+						Linked Events &amp; Collections{linksFailed ? '' : ` (${links.length})`}
 					</h2>
 					{#if isStaff}
 						<a
 							href={`/community/${community._id}/linked`}
 							class="inline-flex min-h-[32px] items-center gap-1 text-xs font-semibold text-[#513BE2] hover:underline"
 						>
-							{links.length === 0 ? '+ Connect Events' : 'Manage Links'}
+							{links.length === 0 && !linksFailed ? '+ Connect Events' : 'Manage Links'}
 							<Icon icon="mdi:arrow-right" width="14" />
 						</a>
 					{/if}
 				</div>
-				{#if links.length > 0}
+				{#if linksFailed}
+					<InlineRetry message="Linked events and collections couldn't be loaded." onRetry={retryLinks} />
+				{:else if links.length > 0}
 					<div class="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 sm:grid sm:grid-cols-2 sm:overflow-visible lg:grid-cols-3">
 						{#each links.slice(0, 6) as link (link._id)}
 							{@const href = link.targetType === 'EVENT' ? `/event-page/${link.targetId}` : `/c/${link.slug || link.targetId}`}
@@ -377,6 +416,14 @@
 				</p>
 			</div>
 		{:else if requiresPayment && !isStaff}
+			{#if settlementPending}
+				<InlineRetry
+					message="Payment received — confirming your membership."
+					detail="Spaces unlock as soon as the payment is confirmed."
+					retryLabel="Check again"
+					onRetry={() => $communityStore.reload()}
+				/>
+			{/if}
 			<div class="rounded-2xl border border-amber-300/60 bg-gradient-to-br from-amber-50 to-white p-6 text-center shadow-sm sm:rounded-3xl sm:p-8">
 				<div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-400/20 text-amber-700">
 					<Icon icon="mdi:crown-outline" width="26" />

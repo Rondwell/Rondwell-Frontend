@@ -1,4 +1,4 @@
-<!-- src/lib/components/Sidebar.svelte -->
+<!-- src/routes/(app)/components/OnboardingNavbar.svelte -->
 <script>
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
@@ -6,25 +6,133 @@
 	import { activeSubItem, showSubMenu, subMenuItems } from '$lib/stores/uiStore.js';
 	import { clickOutside } from '$lib/utils/constant';
 	import { onMount } from 'svelte';
+	import NotificationMenu from './NotificationMenu.svelte';
 	import ProfileMenu from './ProfileMenu.svelte';
 
-	import { authState } from '$lib/stores/auth.store';
+	import { authState, isAuthenticated } from '$lib/stores/auth.store';
+	import { startUnreadPolling, stopUnreadPolling, unreadCount } from '$lib/stores/notifications.store';
 
 	export let background_color = '';
 	export let show = true;
 	export let selectedColor = { lightText: '#909EA3' }; // Add default color
 
 	let showMenu = false;
+	let showNotifications = false;
 	let activeItem = '';
 
 	$: activeProfile = $authState.activeProfile;
 	$: avatarUrl = activeProfile?.profilePictureUrl || '/you-rondwell.png';
+	$: notificationsLabel =
+		$unreadCount > 0 ? `Notifications (${$unreadCount} unread)` : 'Notifications';
+
+	/** Shared chrome for the icon-only header controls: 44px touch target + visible focus ring. */
+	const iconButtonClass =
+		'relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full transition hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-[#513BE2]/50 focus-visible:ring-offset-2 focus-visible:outline-none active:scale-95';
 
 	function goHome() {
 		goto('/overview');
 		showSubMenu.set(false);
 		subMenuItems.set([]);
 		activeSubItem.set('');
+	}
+
+	function toggleProfileMenu() {
+		showNotifications = false;
+		showMenu = !showMenu;
+	}
+
+	function toggleNotifications() {
+		showMenu = false;
+		showNotifications = !showNotifications;
+	}
+
+	/**
+	 * Both dropdowns rendered here (ProfileMenu / NotificationMenu) close on
+	 * outside click via `use:clickOutside`, but neither listens for Escape at
+	 * the document level — so the key handling lives here.
+	 * @param {KeyboardEvent} event
+	 */
+	function handleWindowKeydown(event) {
+		if (event.key !== 'Escape') return;
+		if (!showMenu && !showNotifications) return;
+		showMenu = false;
+		showNotifications = false;
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Clock — the user's real timezone, not a hardcoded "GMT+1"           */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Empty until `onMount` fills it in. `Intl` resolves to the *server's* zone
+	 * during SSR, so rendering a time on the server would both be wrong and
+	 * mismatch on hydration; the markup shows a neutral placeholder instead.
+	 */
+	let clockLabel = '';
+
+	/** @type {ReturnType<typeof setTimeout> | null} */
+	let clockTimer = null;
+
+	/** @returns {string} e.g. "4:35 PM GMT+1", formatted for the user's own locale and zone. */
+	function computeClockLabel() {
+		const now = new Date();
+		const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+		let time;
+		try {
+			time = new Intl.DateTimeFormat(undefined, {
+				timeZone: zone,
+				hour: 'numeric',
+				minute: '2-digit'
+			}).format(now);
+		} catch {
+			time = now.toLocaleTimeString();
+		}
+
+		let offset = '';
+		try {
+			// `shortOffset` yields "GMT+1" / "GMT-5:30" for the resolved zone.
+			const parts = new Intl.DateTimeFormat('en-US', {
+				timeZone: zone,
+				timeZoneName: 'shortOffset'
+			}).formatToParts(now);
+			offset = parts.find((part) => part.type === 'timeZoneName')?.value ?? '';
+		} catch {
+			offset = '';
+		}
+
+		if (!offset) {
+			// Older engines without `shortOffset`: build the label from the raw offset.
+			const minutes = -now.getTimezoneOffset();
+			const sign = minutes < 0 ? '-' : '+';
+			const abs = Math.abs(minutes);
+			const hours = Math.floor(abs / 60);
+			const rest = abs % 60;
+			offset = rest === 0 ? `GMT${sign}${hours}` : `GMT${sign}${hours}:${String(rest).padStart(2, '0')}`;
+		}
+
+		return `${time} ${offset}`.trim();
+	}
+
+	function scheduleClockTick() {
+		// Re-align on each minute boundary so the displayed minute never drifts.
+		const msToNextMinute = 60000 - (Date.now() % 60000);
+		clockTimer = setTimeout(() => {
+			clockLabel = computeClockLabel();
+			scheduleClockTick();
+		}, msToNextMinute + 50);
+	}
+
+	function startClock() {
+		clockLabel = computeClockLabel();
+		scheduleClockTick();
+	}
+
+	function stopClock() {
+		if (clockTimer) {
+			clearTimeout(clockTimer);
+			clockTimer = null;
+		}
 	}
 
 	// Menu items
@@ -97,8 +205,23 @@
 	onMount(() => {
 		checkScreenSize();
 		window.addEventListener('resize', checkScreenSize);
-		return () => window.removeEventListener('resize', checkScreenSize);
+		startClock();
+		if ($isAuthenticated) startUnreadPolling();
+		return () => {
+			window.removeEventListener('resize', checkScreenSize);
+			stopClock();
+			stopUnreadPolling();
+		};
 	});
+
+	// Keep the unread badge in step with sign-in / sign-out, same as Sidebar.
+	$: if (browser) {
+		if ($isAuthenticated) {
+			startUnreadPolling();
+		} else {
+			stopUnreadPolling();
+		}
+	}
 
 	$: if ($page && $page.url) {
 		let path = String($page.url.pathname);
@@ -130,32 +253,67 @@
 	}
 </script>
 
+<svelte:window onkeydown={handleWindowKeydown} />
+
 {#if isMobile}
 	<!-- ================= MOBILE HEADER ================= -->
 	<div class="z-50">
 		<div class="items-center justify-between px-4 py-3 md:hidden {show ? 'flex' : 'hidden'}">
 			<div use:clickOutside={() => (showMenu = false)}>
-				<button onclick={() => (showMenu = !showMenu)}>
-					<img src={avatarUrl} alt="Profile" class="h-9 w-9 rounded-full object-cover" />
+				<button
+					type="button"
+					class={iconButtonClass}
+					aria-label="Open account menu"
+					aria-haspopup="menu"
+					aria-expanded={showMenu}
+					onclick={toggleProfileMenu}
+				>
+					<img src={avatarUrl} alt="" class="h-9 w-9 rounded-full object-cover" />
 				</button>
-				<ProfileMenu bind:showMenu className="absolute top-15 left-5 md:hidden" />
+				<ProfileMenu bind:showMenu className="fixed top-14 left-4 md:hidden" />
 			</div>
 
-			<button onclick={goHome}>
-				<img src="/logo.svg" alt="Rondwell Logo" class="h-8 w-auto" />
+			<button
+				type="button"
+				class="flex min-h-[44px] items-center justify-center rounded-xl px-2 transition hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-[#513BE2]/50 focus-visible:ring-offset-2 focus-visible:outline-none"
+				aria-label="Rondwell home"
+				onclick={goHome}
+			>
+				<img src="/logo.svg" alt="" class="h-8 w-auto" />
 			</button>
 
-			<img src="/notification.svg" alt="Notifications" />
+			<div class="relative" use:clickOutside={() => (showNotifications = false)}>
+				<button
+					type="button"
+					class={iconButtonClass}
+					aria-label={notificationsLabel}
+					aria-haspopup="menu"
+					aria-expanded={showNotifications}
+					onclick={toggleNotifications}
+				>
+					<img src="/notification.svg" alt="" class="h-6 w-6" />
+					{#if $unreadCount > 0}
+						<span
+							class="absolute top-1.5 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DB3EC6] px-1 text-[10px] leading-none font-semibold text-white"
+						>
+							{$unreadCount > 99 ? '99+' : $unreadCount}
+						</span>
+					{/if}
+				</button>
+				<NotificationMenu bind:showMenu={showNotifications} className="absolute top-12 right-0 z-50" />
+			</div>
 		</div>
 
 		<!-- ================= MOBILE BOTTOM NAV ================= -->
 		<nav
 			class="fixed right-0 bottom-0 left-0 z-50 flex h-[106px] items-end justify-around border-t py-2 md:hidden bg-[#F5F6F7]"
+			style={background_color ? `background-color: ${background_color};` : ''}
 		>
 			<div class="flex h-full w-full items-end justify-around">
 				{#each mobileMenuItems as item}
 					<button
-						class="flex h-full flex-col items-center justify-center text-gray-500"
+						type="button"
+						class="flex h-full min-h-[44px] flex-col items-center justify-center text-gray-500 focus-visible:ring-2 focus-visible:ring-[#513BE2]/50 focus-visible:outline-none"
 						aria-label={item.label}
 						onclick={() => goto(item.nav)}
 					>
@@ -201,48 +359,84 @@
 
 			<div class="flex gap-5">
 				<button
-					class="flex items-center gap-1 text-[#909EA3] transition-colors hover:text-[#513BE2]"
+					type="button"
+					class="flex min-h-[44px] items-center gap-1 rounded-xl px-2 text-[#909EA3] transition-colors hover:text-[#513BE2] focus-visible:ring-2 focus-visible:ring-[#513BE2]/50 focus-visible:outline-none"
 					onclick={() => goto('/events')}
 				>
-					<img class="h-[17px] w-[18px]" src="/Discovery.svg" alt="discover" />
+					<img class="h-[17px] w-[18px]" src="/Discovery.svg" alt="" />
 					<span class="text-[16px]">Discover Events</span>
 				</button>
 
 				<button
-					class="flex items-center gap-1 text-[#909EA3] transition-colors hover:text-[#513BE2]"
+					type="button"
+					class="flex min-h-[44px] items-center gap-1 rounded-xl px-2 text-[#909EA3] transition-colors hover:text-[#513BE2] focus-visible:ring-2 focus-visible:ring-[#513BE2]/50 focus-visible:outline-none"
 					onclick={() => goto('/pricing')}
 				>
-					<img class="h-[17px] w-[18px]" src="/Verified-explore.svg" alt="explore" />
+					<img class="h-[17px] w-[18px]" src="/Verified-explore.svg" alt="" />
 					<span class="text-[16px]">Pricing</span>
 				</button>
 			</div>
 		</div>
 
 		<div class="flex w-[350px] items-center justify-end gap-10">
-			<div class="text-sm" style="color: {selectedColor.lightText}">
-				{new Date().toLocaleTimeString('en-US', {
-					hour: 'numeric',
-					minute: '2-digit',
-					hour12: true
-				})} GMT+1
+			<!--
+				Rendered empty on the server on purpose: `Intl` would resolve to the
+				server's timezone during SSR, so the clock is computed in `onMount`.
+			-->
+			<div class="text-sm tabular-nums whitespace-nowrap" style="color: {selectedColor.lightText}">
+				{#if clockLabel}
+					{clockLabel}
+				{:else}
+					<span class="inline-block h-4 w-[92px] rounded bg-current opacity-10" aria-hidden="true"
+					></span>
+				{/if}
 			</div>
 
-			<div class="flex items-center gap-5">
-				<img src="/search-favorite.svg" class="h-[18px] w-[18px]" alt="search" />
-				<img src="/notification-favorite.svg" class="h-[18px] w-[18px]" alt="notification" />
+			<div class="flex items-center gap-2">
+				<a
+					href="/discover"
+					class="{iconButtonClass} text-[#909EA3] no-underline"
+					aria-label="Search events"
+				>
+					<img src="/search-favorite.svg" class="h-[18px] w-[18px]" alt="" />
+				</a>
+
+				<div class="relative" use:clickOutside={() => (showNotifications = false)}>
+					<button
+						type="button"
+						class={iconButtonClass}
+						aria-label={notificationsLabel}
+						aria-haspopup="menu"
+						aria-expanded={showNotifications}
+						onclick={toggleNotifications}
+					>
+						<img src="/notification-favorite.svg" class="h-[18px] w-[18px]" alt="" />
+						{#if $unreadCount > 0}
+							<span
+								class="absolute top-1.5 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DB3EC6] px-1 text-[10px] leading-none font-semibold text-white"
+							>
+								{$unreadCount > 99 ? '99+' : $unreadCount}
+							</span>
+						{/if}
+					</button>
+					<NotificationMenu
+						bind:showMenu={showNotifications}
+						className="absolute top-12 right-0 z-50"
+					/>
+				</div>
 
 				<div use:clickOutside={() => (showMenu = false)} class="relative">
-					<!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
-					<img
-						src={avatarUrl}
-						alt="profile"
-						class="h-[27px] w-[27px] cursor-pointer rounded-full object-cover"
-						onclick={() => (showMenu = !showMenu)}
-						onkeydown={(e) => e.key === 'Enter' && (showMenu = !showMenu)}
-						role="button"
-						tabindex="0"
-					/>
-					<ProfileMenu bind:showMenu className="absolute right-0 top-10" />
+					<button
+						type="button"
+						class={iconButtonClass}
+						aria-label="Open account menu"
+						aria-haspopup="menu"
+						aria-expanded={showMenu}
+						onclick={toggleProfileMenu}
+					>
+						<img src={avatarUrl} alt="" class="h-[27px] w-[27px] rounded-full object-cover" />
+					</button>
+					<ProfileMenu bind:showMenu className="absolute right-0 top-12" />
 				</div>
 			</div>
 		</div>
@@ -258,7 +452,7 @@
 		position: relative;
 		display: flex;
 		align-items: center;
-		justify-center: center;
+		justify-content: center;
 		width: 48px;
 		height: 48px;
 		border-radius: 12px;

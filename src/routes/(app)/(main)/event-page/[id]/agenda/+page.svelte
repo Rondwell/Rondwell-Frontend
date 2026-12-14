@@ -4,6 +4,8 @@
 	import { getEventTheme } from '$lib/stores/eventTheme';
 	import type { Color } from '$lib/utils/colors';
 	import { colors } from '$lib/utils/colors';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { onMount } from 'svelte';
 
 	$: eventId = $page.params.id ?? '';
@@ -13,19 +15,29 @@
 	let dates: any[] = [];
 	let rooms: any[] = [];
 	let loading = true;
+	/** P1-10 — a failed load must not read as "No agenda published yet". */
+	let loadError = false;
 
 	let expandedDates: Record<string, boolean> = {};
 
-	onMount(async () => {
+	async function loadAgenda() {
 		if (!eventId) return;
+		loading = true;
+		loadError = false;
 		try {
 			const data = await getPublicAgenda(eventId);
 			dates = data.dates;
 			rooms = data.rooms;
 			if (dates.length > 0) expandedDates[dates[0].date] = true;
-		} catch { /* empty agenda */ }
-		finally { loading = false; }
-	});
+		} catch (err) {
+			loadError = true;
+			reportNonFatal('event-agenda:load', err, { eventId });
+		} finally {
+			loading = false;
+		}
+	}
+
+	onMount(loadAgenda);
 
 	function toggleDate(date: string) {
 		expandedDates[date] = !expandedDates[date];
@@ -60,6 +72,8 @@
 		<div class="h-40 rounded-2xl" style="background-color: {themeColor.cover};"></div>
 		{/each}
 	</div>
+	{:else if loadError}
+	<InlineRetry message="The agenda couldn't be loaded." detail="Check your connection and try again." onRetry={loadAgenda} {themeColor} />
 	{:else if dates.length === 0}
 	<div class="flex h-40 items-center justify-center rounded-2xl" style="background-color: {themeColor.cover};">
 		<p class="text-sm" style="color: {themeColor.lightText};">No agenda published yet.</p>
@@ -69,8 +83,10 @@
 		{#each dates as group}
 		<div class="overflow-hidden rounded-2xl" style="background-color: {themeColor.cover}; border: 1px solid {themeColor.toggle};">
 			<button
+				type="button"
 				class="flex w-full items-center justify-between px-5 py-4 text-left"
 				style="background-color: {themeColor.smallCover};"
+				aria-expanded={!!expandedDates[group.date]}
 				on:click={() => toggleDate(group.date)}
 			>
 				<div class="flex items-center gap-2">

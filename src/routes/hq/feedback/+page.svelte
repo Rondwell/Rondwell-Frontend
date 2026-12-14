@@ -18,6 +18,10 @@
 	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
 	import { toast } from '$lib/stores/toast.store';
 	import { cleanErrorMessage } from '$lib/utils/errorMessage';
+	import { modal } from '$lib/actions/modal';
+	import { rowClick } from '$lib/actions/rowClick';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 
 	type TabKey = 'overview' | 'inbox' | 'settings';
 	let activeTab: TabKey = 'overview';
@@ -49,6 +53,8 @@
 	// Config state
 	let configLoading = false;
 	let config: NpsConfig | null = null;
+	/** Settings tab shows a retry instead of an endless skeleton when the config fetch fails. */
+	let configError = '';
 	let configSaving = false;
 	let waveModalOpen = false;
 	let newWaveName = '';
@@ -100,13 +106,26 @@
 
 	async function loadConfig() {
 		configLoading = true;
+		configError = '';
 		try {
 			config = await getNpsConfig();
-		} catch {
-			// Ignore on initial prefetch
+		} catch (e: any) {
+			// Prefetched on mount for the inbox trigger filter; the Settings tab renders the error.
+			reportNonFatal('hq-feedback:config', e);
+			configError = cleanErrorMessage(e?.message || 'Failed to load NPS settings');
 		} finally {
 			configLoading = false;
 		}
+	}
+
+	function closeTriage() {
+		if (triageSaving) return;
+		selectedResponse = null;
+	}
+
+	function closeWaveModal() {
+		if (startingWave) return;
+		waveModalOpen = false;
 	}
 
 	function switchTab(tab: TabKey) {
@@ -705,8 +724,10 @@
 
 								<!-- Data nodes -->
 								{#each trendPoints as pt, i}
-									<!-- svelte-ignore a11y_no_static_element_interactions -->
+									<!-- Hover only drives the visual tooltip; the label carries the same data for assistive tech. -->
 									<g
+										role="img"
+										aria-label="{pt.period}: NPS {pt.nps > 0 ? `+${pt.nps}` : pt.nps}, {pt.responses} responses"
 										on:mouseenter={() => (hoveredTrendIndex = i)}
 										on:mouseleave={() => (hoveredTrendIndex = null)}
 										class="cursor-pointer"
@@ -1011,8 +1032,9 @@
 							</thead>
 							<tbody class="divide-y divide-gray-100">
 								{#each responsesPage.items as item}
+									<!-- Row click is a mouse shortcut; the name button is the accessible control. -->
 									<tr
-										on:click={() => openTriageDrawer(item)}
+										use:rowClick={() => openTriageDrawer(item)}
 										class="cursor-pointer transition hover:bg-gray-50/80"
 									>
 										<td class="px-4 py-3.5 align-top">
@@ -1021,9 +1043,14 @@
 											</span>
 										</td>
 										<td class="px-4 py-3.5 align-top">
-											<p class="font-semibold text-gray-900">
+											<button
+												type="button"
+												on:click={() => openTriageDrawer(item)}
+												aria-label="Triage feedback from {item.userName || item.userEmail || item.userId}"
+												class="block text-left font-semibold text-gray-900 hover:text-[#513BE2] hover:underline"
+											>
 												{item.userName || item.userEmail || item.userId}
-											</p>
+											</button>
 											{#if item.userEmail}
 												<p class="text-[11px] text-gray-400">{item.userEmail}</p>
 											{/if}
@@ -1151,8 +1178,10 @@
 		</div>
 	{:else if activeTab === 'settings'}
 		<!-- TAB 3: TRIGGERS & SCHEDULE -->
-		{#if configLoading || !config}
+		{#if configLoading || (!config && !configError)}
 			<div class="h-72 animate-pulse rounded-2xl bg-white p-6"></div>
+		{:else if !config}
+			<InlineRetry message="NPS settings unavailable" detail={configError} onRetry={loadConfig} />
 		{:else}
 			<div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
 				<div class="space-y-6 lg:col-span-8">
@@ -1459,22 +1488,22 @@
 
 <!-- Triage Drawer / Modal -->
 {#if selectedResponse}
-	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
+		use:modal={{ onClose: closeTriage, closeOnEscape: !triageSaving, disabled: triageSaving }}
 		role="dialog"
 		aria-modal="true"
-		tabindex="-1"
-		on:click|self={() => (selectedResponse = null)}
+		aria-labelledby="feedback-triage-title"
 		class="fixed inset-0 z-50 flex items-end justify-end bg-black/40 backdrop-blur-xs sm:items-stretch"
 	>
-		<div class="flex max-h-[90vh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:max-h-full sm:w-[460px] sm:rounded-none">
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close drawer" class="fixed inset-0 cursor-default" disabled={triageSaving} on:click={closeTriage}></button>
+		<div class="relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:max-h-full sm:w-[460px] sm:rounded-none">
 			<div class="flex items-center justify-between border-b border-gray-100 px-5 py-4">
 				<div class="flex items-center gap-3">
 					<span class="inline-flex h-10 w-10 items-center justify-center rounded-xl border text-base font-bold {scorePillClass(selectedResponse.score)}">
 						{selectedResponse.score}
 					</span>
 					<div>
-						<h3 class="text-sm font-semibold text-gray-900">
+						<h3 id="feedback-triage-title" class="text-sm font-semibold text-gray-900">
 							{selectedResponse.userName || selectedResponse.userEmail || selectedResponse.userId}
 						</h3>
 						<p class="text-xs text-gray-400">{selectedResponse.userEmail || 'No email on record'}</p>
@@ -1482,9 +1511,10 @@
 				</div>
 				<button
 					type="button"
-					on:click={() => (selectedResponse = null)}
+					on:click={closeTriage}
+					disabled={triageSaving}
 					aria-label="Close drawer"
-					class="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+					class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
 				>
 					✕
 				</button>
@@ -1607,16 +1637,16 @@
 
 <!-- Start New Campaign Wave Modal -->
 {#if waveModalOpen}
-	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
+		use:modal={{ onClose: closeWaveModal, closeOnEscape: !startingWave, disabled: startingWave, initialFocus: '#wave-name' }}
 		role="dialog"
 		aria-modal="true"
-		tabindex="-1"
-		on:click|self={() => (waveModalOpen = false)}
+		aria-labelledby="feedback-wave-title"
 		class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
 	>
-		<div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
-			<h3 class="text-base font-semibold text-gray-900">Start New NPS Campaign Wave</h3>
+		<button type="button" data-modal-backdrop tabindex="-1" aria-label="Close dialog" class="fixed inset-0 cursor-default" disabled={startingWave} on:click={closeWaveModal}></button>
+		<div class="relative z-10 w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+			<h3 id="feedback-wave-title" class="text-base font-semibold text-gray-900">Start New NPS Campaign Wave</h3>
 			<p class="mt-1 text-xs text-gray-500">
 				Increments the campaign version for fresh wave reporting. Users who already submitted feedback remain protected by their cooldown schedule, and opted-out users stay opted out.
 			</p>
@@ -1646,7 +1676,8 @@
 			<div class="mt-5 flex justify-end gap-2">
 				<button
 					type="button"
-					on:click={() => (waveModalOpen = false)}
+					on:click={closeWaveModal}
+					disabled={startingWave}
 					class="rounded-xl border border-gray-200 px-4 py-2 text-xs font-medium text-gray-700"
 				>
 					Cancel

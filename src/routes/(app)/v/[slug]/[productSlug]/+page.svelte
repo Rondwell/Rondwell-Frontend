@@ -67,7 +67,9 @@
 					<div class="overflow-hidden rounded-2xl bg-white">
 						{#if selectedMedia}
 							{#if selectedMedia.type === 'VIDEO'}
-								<video src={selectedMedia.url} controls class="h-80 w-full object-cover" />
+								<!-- Vendor-uploaded video: product media is { url, type } only, with no caption track to attach. -->
+								<!-- svelte-ignore a11y_media_has_caption -->
+								<video src={selectedMedia.url} controls class="h-80 w-full object-cover"></video>
 							{:else}
 								<img src={selectedMedia.url} alt={product.productName} class="h-80 w-full object-cover" />
 							{/if}

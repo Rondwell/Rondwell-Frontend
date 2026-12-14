@@ -5,6 +5,8 @@
 	import type { Color } from '$lib/utils/colors';
 	import { colors } from '$lib/utils/colors';
 	import MediaViewer from '$lib/components/MediaViewer.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { onMount } from 'svelte';
 
 	$: eventId = $page.params.id ?? '';
@@ -14,6 +16,8 @@
 	let media: any[] = [];
 	let faqs: any[] = [];
 	let loading = true;
+	/** P1-10 — a failed load must not read as "No media uploaded yet". */
+	let loadError = false;
 	let activeTab = 'media';
 	let expandedFaq: string | null = null;
 
@@ -21,18 +25,23 @@
 	let viewerOpen = false;
 	let viewerIndex = 0;
 
-	onMount(async () => {
+	async function loadMedia() {
 		if (!eventId) return;
+		loading = true;
+		loadError = false;
 		try {
 			const data = await getPublicMediaFaqs(eventId);
 			media = data.media;
 			faqs = data.faqs;
-		} catch {
-			/* empty */
+		} catch (err) {
+			loadError = true;
+			reportNonFatal('event-media:load', err, { eventId });
 		} finally {
 			loading = false;
 		}
-	});
+	}
+
+	onMount(loadMedia);
 
 	function toggleFaq(id: string) {
 		expandedFaq = expandedFaq === id ? null : id;
@@ -81,6 +90,8 @@
 	<!-- Tabs -->
 	<div class="mb-6 flex gap-2">
 		<button
+			type="button"
+			aria-pressed={activeTab === 'media'}
 			class="rounded-lg px-4 py-2 text-sm font-medium transition-all"
 			style="background-color: {activeTab === 'media'
 				? themeColor.button
@@ -94,6 +105,8 @@
 			Media Gallery
 		</button>
 		<button
+			type="button"
+			aria-pressed={activeTab === 'faqs'}
 			class="rounded-lg px-4 py-2 text-sm font-medium transition-all"
 			style="background-color: {activeTab === 'faqs'
 				? themeColor.button
@@ -116,6 +129,13 @@
 				{/each}
 			</div>
 		</div>
+	{:else if loadError}
+		<InlineRetry
+			message="Media and FAQs couldn't be loaded."
+			detail="Check your connection and try again."
+			onRetry={loadMedia}
+			{themeColor}
+		/>
 	{:else if activeTab === 'media'}
 		{#if media.length === 0}
 			<div
@@ -151,8 +171,9 @@
 									class="aspect-square w-full object-cover transition-transform duration-300 group-hover:scale-105"
 								/>
 							{:else}
-								<!-- No poster: preload just enough to paint the first frame. -->
-								<!-- svelte-ignore a11y-media-has-caption -->
+								<!-- No poster: preload just enough to paint the first frame. A muted,
+								     never-playing still inside the labelled tile button, so no
+								     caption track applies (the viewer plays the video). -->
 								<video
 									src={item.url}
 									class="pointer-events-none aspect-square w-full object-cover"
@@ -227,7 +248,9 @@
 					style="background-color: {themeColor.cover}; border: 1px solid {themeColor.toggle};"
 				>
 					<button
+						type="button"
 						class="flex w-full items-center justify-between px-5 py-4 text-left"
+						aria-expanded={expandedFaq === faqId}
 						on:click={() => toggleFaq(faqId)}
 					>
 						<span class="text-sm font-medium" style="color: {themeColor.text};">{faq.question}</span

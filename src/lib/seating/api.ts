@@ -235,7 +235,11 @@ export async function getPublicSeatMap(
 		? `${EVENT_URL}/api/v1/events/${eventId}/public/seats?ticketTypeId=${encodeURIComponent(ticketTypeId)}`
 		: `${EVENT_URL}/api/v1/events/${eventId}/public/seats`;
 	const res = await fetch(url);
-	if (!res.ok) return { layout: null, seats: [] };
+	// 404 is the server's "no public map here" (unknown or non-public event);
+	// an event without a published layout is a 200 with `layout: null`. Any
+	// other failure is an error, not an empty map.
+	if (res.status === 404) return { layout: null, seats: [] };
+	if (!res.ok) await throwApiError(res, 'Could not load the seat map.');
 	return (await res.json()) as PublicSeatMap;
 }
 

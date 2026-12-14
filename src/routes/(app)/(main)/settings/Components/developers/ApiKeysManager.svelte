@@ -3,6 +3,10 @@
 	import { fade, scale } from 'svelte/transition';
 	import Icon from '@iconify/svelte';
 	import { portal } from '$lib/utils/portal';
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
 	import {
 		createApiKey,
@@ -18,10 +22,22 @@
 
 	let keys: ApiKeyItem[] = [];
 	let loading = true;
+	// Shown instead of "No API or SDK keys yet", which a failed load would fake.
+	let loadError = '';
 	let showCreateModal = false;
 	let revealedRawKey = '';
 	let copiedRawKey = false;
 	let editingKey: ApiKeyItem | null = null;
+
+	// Revocation is confirmed first. DELETE /developers/keys/:id flips the key to
+	// REVOKED and drops its auth cache entry, so the very next call signed with it
+	// comes back 401 "This API key has been revoked" — the integration just breaks,
+	// with nothing on their side to explain it. Nothing un-revokes a key either
+	// (the update route can't set status, and Roll refuses a revoked key), so this
+	// is one dialog for the whole list, driven by `pendingRevoke` — never one per row.
+	let pendingRevoke: ApiKeyItem | null = null;
+	let revoking = false;
+	let revokeError = '';
 
 	// Create form state
 	let name = '';
@@ -124,13 +140,25 @@
 
 	async function load() {
 		loading = true;
+		loadError = '';
 		try {
 			keys = await listApiKeys();
 		} catch (e: any) {
-			toast.error(e?.message || 'Failed to load keys');
+			loadError = e?.message || 'Failed to load keys';
+			reportNonFatal('settings-developers:api-keys', e);
 		} finally {
 			loading = false;
 		}
+	}
+
+	function closeCreateModal() {
+		if (saving) return;
+		showCreateModal = false;
+	}
+
+	function closeEditModal() {
+		if (saving) return;
+		editingKey = null;
 	}
 
 	onMount(load);
@@ -221,16 +249,89 @@
 		}
 	}
 
-	async function handleRevoke(k: ApiKeyItem) {
+	function requestRevoke(k: ApiKeyItem) {
+		pendingRevoke = k;
+		revokeError = '';
+	}
+
+	function closeRevoke() {
+		if (revoking) return;
+		pendingRevoke = null;
+		revokeError = '';
+	}
+
+	async function confirmRevoke() {
+		const target = pendingRevoke;
+		if (!target || revoking) return;
+		revoking = true;
+		revokeError = '';
 		try {
-			await revokeApiKey(k.id);
-			toast.success('Key revoked.');
+			await revokeApiKey(target.id);
+			pendingRevoke = null;
+			toast.success(`"${target.name}" revoked. Anything still calling with it is now getting 401s.`);
 			await load();
 			dispatch('changed');
 		} catch (e: any) {
-			toast.error(e?.message || 'Revoke failed');
+			// Stay open: the key is still live, and the dialog is where its name is.
+			revokeError = e?.message || 'Revoke failed';
+		} finally {
+			revoking = false;
 		}
 	}
+
+	function formatWhen(iso?: string, withTime = false): string {
+		if (!iso) return '';
+		const d = new Date(iso);
+		if (Number.isNaN(d.getTime())) return '';
+		const opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' };
+		if (withTime) {
+			opts.hour = 'numeric';
+			opts.minute = '2-digit';
+		}
+		return d.toLocaleDateString(undefined, opts);
+	}
+
+	function describeRevokeImpact(k: ApiKeyItem): string {
+		const parts: string[] = [];
+
+		const calls = k.usageCount || 0;
+		if (calls > 0) {
+			const lastUsed = formatWhen(k.lastUsedAt);
+			parts.push(
+				`It has served ${calls.toLocaleString()} API ${calls === 1 ? 'call' : 'calls'}` +
+					`${lastUsed ? `, most recently on ${lastUsed}` : ''}.`,
+			);
+		} else {
+			parts.push('It has not served any API calls yet.');
+		}
+
+		parts.push(
+			'Revoking cannot be undone — the key stays listed as REVOKED for your records, and restoring access means creating a new key and deploying it everywhere this one is used.',
+		);
+
+		if (k.status === 'ACTIVE') {
+			parts.push(
+				'To swap credentials without breaking anything, use Roll (24h) instead: it issues a replacement and keeps this key working for 24 hours while you deploy.',
+			);
+		} else if (k.status === 'ROLLING') {
+			const graceEnds = formatWhen(k.graceUntil, true);
+			parts.push(
+				`This key is already rolling${graceEnds ? ` and stays valid until ${graceEnds}` : ''} — revoking ends that grace window right now.`,
+			);
+		}
+
+		return parts.join(' ');
+	}
+
+	$: revokeTitle = pendingRevoke ? `Revoke "${pendingRevoke.name}"?` : '';
+	$: revokeMessage = !pendingRevoke
+		? ''
+		: `${pendingRevoke.maskedKey} stops authenticating the moment you confirm. ${
+				pendingRevoke.keyType === 'PUBLISHABLE'
+					? 'Any website or embedded Web SDK widget still loading with this publishable key'
+					: 'Any server, integration, or door scanner still calling with this secret key'
+			} starts getting 401 "This API key has been revoked", with nothing on their side to explain it.`;
+	$: revokeDetail = pendingRevoke ? describeRevokeImpact(pendingRevoke) : '';
 
 	async function handleSaveSecurityRules() {
 		if (!editingKey) return;
@@ -251,11 +352,18 @@
 		}
 	}
 
-	function copyText(text: string) {
-		navigator.clipboard?.writeText(text);
-		copiedRawKey = true;
-		toast.success('Copied to clipboard');
-		setTimeout(() => (copiedRawKey = false), 2000);
+	async function copyText(text: string) {
+		// This key is shown once. Claiming "Copied" when the write failed could
+		// make someone dismiss it without a copy, so only confirm real success.
+		try {
+			await navigator.clipboard.writeText(text);
+			copiedRawKey = true;
+			toast.success('Copied to clipboard');
+			setTimeout(() => (copiedRawKey = false), 2000);
+		} catch (e) {
+			reportNonFatal('settings-developers:copy-api-key', e);
+			toast.error("Couldn't copy. Select the key and copy it manually before dismissing.");
+		}
 	}
 </script>
 
@@ -326,6 +434,8 @@
 				<div class="h-28 animate-pulse rounded-2xl border border-gray-200/70 bg-white"></div>
 			{/each}
 		</div>
+	{:else if loadError}
+		<InlineRetry message="We couldn't load your API and SDK keys." detail={loadError} onRetry={load} />
 	{:else if keys.length === 0}
 		<div class="rounded-3xl border border-dashed border-gray-300 bg-white px-6 py-12 text-center">
 			<div class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#513BE2]/10 text-[#513BE2]">
@@ -402,7 +512,7 @@
 								{/if}
 								<button
 									type="button"
-									on:click={() => handleRevoke(k)}
+									on:click={() => requestRevoke(k)}
 									class="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/60 px-3 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
 								>
 									<Icon icon="solar:trash-bin-minimalistic-linear" class="h-3.5 w-3.5" />
@@ -419,23 +529,26 @@
 
 <!-- Create Key Modal -->
 {#if showCreateModal}
-	<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 	<div
 		use:portal
+		use:modal={{ onClose: closeCreateModal, closeOnEscape: !saving, disabled: saving, initialFocus: '#create-key-name' }}
 		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-4 backdrop-blur-sm"
 		role="dialog"
 		aria-modal="true"
-		aria-label="Create API or SDK key"
-		tabindex="-1"
-		on:click={() => (showCreateModal = false)}
-		on:keydown={(e) => e.key === 'Escape' && (showCreateModal = false)}
+		aria-labelledby="api-keys-create-title"
 		transition:fade={{ duration: 140 }}
 	>
-		<!-- svelte-ignore a11y-click-events-have-key-events -->
-		<!-- svelte-ignore a11y-no-static-element-interactions -->
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={saving}
+			on:click={closeCreateModal}
+		></button>
 		<div
-			class="flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-2xl"
-			on:click|stopPropagation
+			class="relative z-10 flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-2xl"
 			transition:scale={{ duration: 160, start: 0.97 }}
 		>
 			<!-- Modal Header -->
@@ -445,7 +558,7 @@
 						<Icon icon={keyType === 'PUBLISHABLE' ? 'solar:code-square-bold-duotone' : 'solar:key-minimalistic-square-2-bold-duotone'} class="h-5 w-5" />
 					</span>
 					<div>
-						<h3 class="text-base font-bold text-[#17161E]">
+						<h3 id="api-keys-create-title" class="text-base font-bold text-[#17161E]">
 							Create {keyType === 'PUBLISHABLE' ? 'Publishable SDK' : 'Secret API'} Key
 						</h3>
 						<p class="text-xs text-gray-500">Scoped credential for your account APIs &amp; Web SDK widgets.</p>
@@ -453,9 +566,10 @@
 				</div>
 				<button
 					type="button"
-					on:click={() => (showCreateModal = false)}
-					aria-label="Close modal"
-					class="flex h-8 w-8 items-center justify-center rounded-xl text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+					on:click={closeCreateModal}
+					disabled={saving}
+					aria-label="Close"
+					class="flex h-9 w-9 items-center justify-center rounded-xl text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50"
 				>
 					<Icon icon="solar:close-circle-linear" class="h-5 w-5" />
 				</button>
@@ -645,8 +759,9 @@
 			<div class="flex items-center justify-end gap-2.5 border-t border-gray-100 bg-gray-50/70 px-6 py-4">
 				<button
 					type="button"
-					on:click={() => (showCreateModal = false)}
-					class="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs font-semibold text-gray-700 transition hover:bg-gray-50"
+					on:click={closeCreateModal}
+					disabled={saving}
+					class="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-50"
 				>
 					Cancel
 				</button>
@@ -666,35 +781,39 @@
 
 <!-- Edit Security Rules Modal -->
 {#if editingKey}
-	<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 	<div
 		use:portal
+		use:modal={{ onClose: closeEditModal, closeOnEscape: !saving, disabled: saving }}
 		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-4 backdrop-blur-sm"
 		role="dialog"
 		aria-modal="true"
-		aria-label="Edit security rules and scopes"
-		tabindex="-1"
-		on:click={() => (editingKey = null)}
-		on:keydown={(e) => e.key === 'Escape' && (editingKey = null)}
+		aria-labelledby="api-keys-edit-title"
 		transition:fade={{ duration: 140 }}
 	>
-		<!-- svelte-ignore a11y-click-events-have-key-events -->
-		<!-- svelte-ignore a11y-no-static-element-interactions -->
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={saving}
+			on:click={closeEditModal}
+		></button>
 		<div
-			class="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-2xl"
-			on:click|stopPropagation
+			class="relative z-10 flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-2xl"
 			transition:scale={{ duration: 160, start: 0.97 }}
 		>
 			<div class="flex items-start justify-between gap-4 border-b border-gray-100 px-6 py-5">
 				<div>
-					<h3 class="text-base font-bold text-[#17161E]">Security Rules &amp; Scopes</h3>
+					<h3 id="api-keys-edit-title" class="text-base font-bold text-[#17161E]">Security Rules &amp; Scopes</h3>
 					<p class="text-xs text-gray-500">{editingKey.name} · <code class="font-mono">{editingKey.maskedKey}</code></p>
 				</div>
 				<button
 					type="button"
-					on:click={() => (editingKey = null)}
-					aria-label="Close modal"
-					class="flex h-8 w-8 items-center justify-center rounded-xl text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+					on:click={closeEditModal}
+					disabled={saving}
+					aria-label="Close"
+					class="flex h-9 w-9 items-center justify-center rounded-xl text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50"
 				>
 					<Icon icon="solar:close-circle-linear" class="h-5 w-5" />
 				</button>
@@ -757,7 +876,7 @@
 			</div>
 
 			<div class="flex justify-end gap-2.5 border-t border-gray-100 bg-gray-50/70 px-6 py-4">
-				<button type="button" on:click={() => (editingKey = null)} class="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-50">
+				<button type="button" on:click={closeEditModal} disabled={saving} class="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50">
 					Cancel
 				</button>
 				<button type="button" disabled={saving} on:click={handleSaveSecurityRules} class="rounded-xl bg-[#513BE2] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#4330c9] disabled:opacity-50">
@@ -767,3 +886,23 @@
 		</div>
 	</div>
 {/if}
+
+<!-- One revoke dialog for the whole list, outside the {#each} and driven by `pendingRevoke`. -->
+<!--
+	`.trim()` because ConfirmModal compares against `typed.trim()`, and the API
+	accepts key names with surrounding spaces — without it such a key could never
+	be revoked. The id fallback stops a blank name disabling the gate outright.
+-->
+<ConfirmModal
+	open={!!pendingRevoke}
+	title={revokeTitle}
+	message={revokeMessage}
+	detail={revokeDetail}
+	confirmLabel="Revoke key"
+	danger
+	busy={revoking}
+	errorMessage={revokeError || null}
+	confirmPhrase={(pendingRevoke?.name ?? '').trim() || String(pendingRevoke?.id ?? '')}
+	onConfirm={confirmRevoke}
+	onCancel={closeRevoke}
+/>

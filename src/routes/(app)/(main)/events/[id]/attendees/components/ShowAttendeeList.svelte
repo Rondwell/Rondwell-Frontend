@@ -36,16 +36,33 @@
 		await onUpdate({ showAttendeeCount: true, showAttendeeNames: false });
 		open = false;
 	}
+
+	/**
+	 * An anchored popover (a floating sheet on phones), so no focus trap —
+	 * just Escape. A modal stacked above stops Escape before it gets here.
+	 */
+	function handleWindowKeydown(e: KeyboardEvent) {
+		if (open && e.key === 'Escape' && !e.defaultPrevented) open = false;
+	}
 </script>
+
+<svelte:window on:keydown={handleWindowKeydown} />
 
 {#if open}
 	<!-- Mobile backdrop so popover behaves cleanly like a floating sheet on phones -->
-	<div
-		class="fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px] sm:hidden"
-		role="presentation"
+	<button
+		type="button"
+		tabindex="-1"
+		aria-label="Close visibility settings"
+		class="fixed inset-0 z-40 cursor-default bg-black/30 backdrop-blur-[1px] sm:hidden"
 		on:click={() => (open = false)}
-	></div>
-	<div id="ticket" class="triangle fixed inset-x-4 bottom-24 z-50 mx-auto max-w-sm text-left sm:absolute sm:inset-auto sm:top-full sm:right-0 sm:z-40 sm:mt-2 sm:inline-block sm:w-[330px] sm:max-w-[calc(100vw-2rem)]">
+	></button>
+	<div
+		id="ticket"
+		role="dialog"
+		aria-labelledby="attendee-visibility-title"
+		class="triangle fixed inset-x-4 bottom-24 z-50 mx-auto max-w-sm text-left sm:absolute sm:inset-auto sm:top-full sm:right-0 sm:z-40 sm:mt-2 sm:inline-block sm:w-[330px] sm:max-w-[calc(100vw-2rem)]"
+	>
 		<div class="relative w-full rounded-2xl border border-gray-100 bg-[#FFFCFC] p-4 shadow-2xl sm:rounded-xl sm:shadow-lg">
 			<button
 				type="button"
@@ -74,7 +91,7 @@
 
 			<!-- Header -->
 			<div class="mb-3">
-				<h2 class="text-base font-semibold text-gray-900">Event Page Attendee Visibility</h2>
+				<h2 id="attendee-visibility-title" class="text-base font-semibold text-gray-900">Event Page Attendee Visibility</h2>
 				<p class="mt-1 text-xs leading-snug font-light text-[#8E8E90]">
 					Control whether visitors see the attendee count or attendee names on your public event page.
 				</p>

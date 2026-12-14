@@ -1,4 +1,5 @@
 <script lang="ts">
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getActiveProfile } from '$lib/services/profile.services';
 	import {
 		archiveSpeakerPortfolio,
@@ -6,6 +7,8 @@
 		getSpeakerPortfolios,
 		type PortfolioFilters
 	} from '$lib/services/speaker.services';
+	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 	import ConfirmActionModal from '../../../vendor/component/ConfirmActionModal.svelte';
@@ -13,7 +16,10 @@
 	import ViewPortfolioModal from '../../component/ViewPortfolioModal.svelte';
 
 	let loading = true;
-	let speakerName = '';
+	let loadError = false;
+	let loadSeq = 0;
+	let profileError = false;
+	let speakerName = 'Speaker';
 	let photoUrl = '';
 	let speakerProfileSlug = '';
 	let portfolios: any[] = [];
@@ -26,16 +32,21 @@
 	let showStatusDropdown = false;
 	let showCategoryDropdown = false;
 	let showActionMenu: string | null = null;
+	let statusTrigger: HTMLButtonElement;
+	let categoryTrigger: HTMLButtonElement;
+	let actionMenuTrigger: HTMLElement | null = null;
 
 	// Delete confirmation
 	let showDeleteConfirm = false;
 	let deleteTarget: any = null;
 	let deleting = false;
+	let deleteError = '';
 
 	// Duplicate confirmation
 	let showDuplicateConfirm = false;
 	let duplicateTarget: any = null;
 	let duplicating = false;
+	let duplicateError = '';
 
 	// View modal
 	let showViewModal = false;
@@ -66,33 +77,48 @@
 	];
 
 	async function loadPortfolios() {
+		// Search fires per keystroke; only the latest request may update the page.
+		const seq = ++loadSeq;
 		loading = true;
+		loadError = false;
 		try {
 			const filters: PortfolioFilters = { limit: 100 };
 			if (statusFilter) filters.status = statusFilter;
 			if (categoryFilter) filters.category = categoryFilter;
 			if (searchQuery) filters.search = searchQuery;
 			const result = await getSpeakerPortfolios(filters);
+			if (seq !== loadSeq) return;
 			portfolios = result?.data || [];
 			if (!Array.isArray(portfolios)) portfolios = [];
-		} catch {
+		} catch (e) {
+			if (seq !== loadSeq) return;
+			// Render a retry state, not "No Portfolio Entries Yet".
 			portfolios = [];
+			loadError = true;
+			reportNonFatal('speaker-portfolio:list', e);
 		} finally {
-			loading = false;
+			if (seq === loadSeq) loading = false;
 		}
 	}
 
-	onMount(async () => {
+	async function loadProfile() {
+		profileError = false;
 		try {
 			const profile = await getActiveProfile();
 			const sd = (profile as any)?.speakerDetails;
 			speakerName = sd?.fullName || profile?.name || 'Speaker';
 			photoUrl = sd?.profilePhotoUrl || profile?.profilePictureUrl || '';
 			speakerProfileSlug = profile?.publicProfileSlug || '';
-		} catch {
-			// silent
+		} catch (e) {
+			// The list loads on its own; only the header and the public-page links need this.
+			profileError = true;
+			reportNonFatal('speaker-portfolio:profile', e);
 		}
-		await loadPortfolios();
+	}
+
+	onMount(() => {
+		loadProfile();
+		loadPortfolios();
 	});
 
 	function handleSearch() { loadPortfolios(); }
@@ -100,13 +126,36 @@
 	function selectStatus(value: string) {
 		statusFilter = value;
 		showStatusDropdown = false;
+		statusTrigger?.focus();
 		loadPortfolios();
 	}
 
 	function selectCategory(value: string) {
 		categoryFilter = value;
 		showCategoryDropdown = false;
+		categoryTrigger?.focus();
 		loadPortfolios();
+	}
+
+	function toggleActionMenu(id: string, event: MouseEvent) {
+		actionMenuTrigger = event.currentTarget as HTMLElement;
+		showActionMenu = showActionMenu === id ? null : id;
+	}
+
+	// Anchored menus: Escape closes the open one and returns focus to its trigger.
+	// (The add/view/confirm dialogs handle their own Escape via use:modal.)
+	function handleWindowKeydown(e: KeyboardEvent) {
+		if (e.key !== 'Escape') return;
+		if (showStatusDropdown) {
+			showStatusDropdown = false;
+			statusTrigger?.focus();
+		} else if (showCategoryDropdown) {
+			showCategoryDropdown = false;
+			categoryTrigger?.focus();
+		} else if (showActionMenu) {
+			showActionMenu = null;
+			actionMenuTrigger?.focus();
+		}
 	}
 
 	function handleView(portfolio: any) {
@@ -131,6 +180,7 @@
 
 	function promptDelete(portfolio: any) {
 		deleteTarget = portfolio;
+		deleteError = '';
 		showDeleteConfirm = true;
 		showActionMenu = null;
 	}
@@ -138,13 +188,17 @@
 	async function confirmDelete() {
 		if (!deleteTarget) return;
 		deleting = true;
+		deleteError = '';
 		try {
 			await archiveSpeakerPortfolio(deleteTarget._id);
+			const title = deleteTarget.title;
 			portfolios = portfolios.filter((p) => p._id !== deleteTarget._id);
 			showDeleteConfirm = false;
 			deleteTarget = null;
-		} catch (e) {
-			console.error('Failed to archive portfolio', e);
+			toast.success(title ? `“${title}” archived.` : 'Entry archived.');
+		} catch (e: any) {
+			// Keep the dialog open so the user sees why and can retry.
+			deleteError = e?.message || "Couldn't archive this entry. Please try again.";
 		} finally {
 			deleting = false;
 		}
@@ -152,6 +206,7 @@
 
 	function promptDuplicate(portfolio: any) {
 		duplicateTarget = portfolio;
+		duplicateError = '';
 		showDuplicateConfirm = true;
 		showActionMenu = null;
 	}
@@ -159,13 +214,15 @@
 	async function confirmDuplicate() {
 		if (!duplicateTarget) return;
 		duplicating = true;
+		duplicateError = '';
 		try {
 			await duplicateSpeakerPortfolio(duplicateTarget._id);
 			showDuplicateConfirm = false;
 			duplicateTarget = null;
+			toast.success('Copy created as a draft.');
 			await loadPortfolios();
-		} catch (e) {
-			console.error('Failed to duplicate portfolio', e);
+		} catch (e: any) {
+			duplicateError = e?.message || "Couldn't duplicate this entry. Please try again.";
 		} finally {
 			duplicating = false;
 		}
@@ -182,45 +239,57 @@
 	}
 </script>
 
+<svelte:window on:keydown={handleWindowKeydown} />
+
 <div class="w-full text-[#101828]">
 	<!-- Header -->
 	<div class="mb-6 flex flex-col gap-4 rounded-2xl border border-white/85 bg-white/80 p-4 shadow-[0_1px_3px_rgba(19,21,23,0.04)] backdrop-blur-md sm:flex-row sm:items-center sm:justify-between sm:px-5">
 		<div class="flex items-center gap-3.5">
 			{#if photoUrl}
-				<img src={photoUrl} alt="avatar" class="h-10 w-10 rounded-2xl object-cover ring-1 ring-black/8 shadow-xs" />
+				<img src={photoUrl} alt="" class="h-10 w-10 rounded-2xl object-cover ring-1 ring-black/8 shadow-xs" />
 			{:else}
 				<div class="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-[#EC4899] to-[#8B5CF6] text-white shadow-xs ring-1 ring-white/40">
-					<Icon icon="solar:microphone-3-bold-duotone" class="h-5 w-5" />
+					<Icon icon="solar:microphone-3-bold-duotone" class="h-5 w-5" aria-hidden="true" />
 				</div>
 			{/if}
 			<div>
 				<p class="text-[11px] font-semibold tracking-wider text-[#6E6B7B] uppercase">Portfolio</p>
-				<h1 class="text-xl font-bold tracking-tight text-[#17161E] sm:text-2xl">{speakerName}</h1>
+				{#if profileError}
+					<h1 class="sr-only">Portfolio</h1>
+					<InlineRetry compact message="Couldn't load your speaker profile." onRetry={loadProfile} />
+				{:else}
+					<h1 class="text-xl font-bold tracking-tight text-[#17161E] sm:text-2xl">{speakerName}</h1>
+				{/if}
 			</div>
 		</div>
 
 		<div class="flex flex-wrap items-center gap-2.5">
 			<button
+				type="button"
 				on:click={() => { editingPortfolio = null; showModal = true; }}
 				class="inline-flex items-center gap-2 rounded-full bg-[#17161E] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[#2A2836] active:scale-[0.98]"
 			>
-				<Icon icon="mdi:plus" class="h-4 w-4" />
+				<Icon icon="mdi:plus" class="h-4 w-4" aria-hidden="true" />
 				Add New Engagement
 			</button>
 			<div class="inline-flex rounded-full border border-black/8 bg-white/75 p-0.5 backdrop-blur-sm">
 				<button
+					type="button"
 					class="rounded-full p-2 transition-all {viewMode === 'grid' ? 'bg-[#17161E] text-white shadow-xs' : 'text-[#6E6B7B] hover:text-[#17161E]'}"
 					on:click={() => (viewMode = 'grid')}
 					aria-label="Grid view"
+					aria-pressed={viewMode === 'grid'}
 				>
-					<Icon icon="mdi:view-grid-outline" class="h-4 w-4" />
+					<Icon icon="mdi:view-grid-outline" class="h-4 w-4" aria-hidden="true" />
 				</button>
 				<button
+					type="button"
 					class="rounded-full p-2 transition-all {viewMode === 'list' ? 'bg-[#17161E] text-white shadow-xs' : 'text-[#6E6B7B] hover:text-[#17161E]'}"
 					on:click={() => (viewMode = 'list')}
 					aria-label="List view"
+					aria-pressed={viewMode === 'list'}
 				>
-					<Icon icon="mdi:view-list-outline" class="h-4 w-4" />
+					<Icon icon="mdi:view-list-outline" class="h-4 w-4" aria-hidden="true" />
 				</button>
 			</div>
 		</div>
@@ -232,10 +301,11 @@
 		<div class="flex flex-wrap items-center gap-2">
 			<!-- Search -->
 			<div class="relative flex h-9 w-full items-center rounded-full border border-black/8 bg-white/85 shadow-[0_1px_2px_rgba(19,21,23,0.03)] backdrop-blur-sm transition focus-within:border-black/20 sm:w-60">
-				<Icon icon="mdi:magnify" class="absolute left-3.5 h-4 w-4 text-[#8E8B99]" />
+				<Icon icon="mdi:magnify" class="absolute left-3.5 h-4 w-4 text-[#8E8B99]" aria-hidden="true" />
 				<input
 					type="text"
 					placeholder="Search portfolio entries..."
+					aria-label="Search portfolio entries"
 					bind:value={searchQuery}
 					on:input={handleSearch}
 					class="w-full bg-transparent py-2 pr-3.5 pl-9 text-xs text-[#17161E] placeholder:text-[#8E8B99] focus:outline-none"
@@ -244,27 +314,33 @@
 			<!-- Status Filter -->
 			<div class="relative">
 				<button
+					type="button"
+					bind:this={statusTrigger}
+					aria-expanded={showStatusDropdown}
+					aria-controls="speaker-portfolio-status-options"
 					on:click={() => { showStatusDropdown = !showStatusDropdown; showCategoryDropdown = false; }}
 					class="flex h-9 items-center gap-2 rounded-full border border-black/8 bg-white/85 px-3.5 text-xs font-medium text-[#3B3846] shadow-[0_1px_2px_rgba(19,21,23,0.03)] backdrop-blur-sm transition hover:bg-white"
 				>
-					<Icon icon="mdi:filter-variant" class="h-3.5 w-3.5 text-[#6E6B7B]" />
+					<Icon icon="mdi:filter-variant" class="h-3.5 w-3.5 text-[#6E6B7B]" aria-hidden="true" />
 					{statusFilter ? statusOptions.find(s => s.value === statusFilter)?.label : 'Status'}
-					<Icon icon="mdi:chevron-down" class="h-3.5 w-3.5 text-[#6E6B7B]" />
+					<Icon icon="mdi:chevron-down" class="h-3.5 w-3.5 text-[#6E6B7B]" aria-hidden="true" />
 				</button>
 				{#if showStatusDropdown}
-					<button class="fixed inset-0 z-40 cursor-default" on:click={() => (showStatusDropdown = false)} aria-label="Close dropdown"></button>
-					<div class="absolute left-0 z-50 mt-1.5 w-44 rounded-2xl border border-white/90 bg-white/95 p-1.5 shadow-xl backdrop-blur-xl sm:left-auto sm:right-0">
+					<button type="button" tabindex="-1" class="fixed inset-0 z-40 cursor-default" on:click={() => (showStatusDropdown = false)} aria-label="Close status filter"></button>
+					<div id="speaker-portfolio-status-options" class="absolute left-0 z-50 mt-1.5 w-44 rounded-2xl border border-white/90 bg-white/95 p-1.5 shadow-xl backdrop-blur-xl sm:left-auto sm:right-0">
 						{#each statusOptions as opt}
 							<button
+								type="button"
+								aria-pressed={statusFilter === opt.value}
 								on:click={() => selectStatus(opt.value)}
 								class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs transition hover:bg-black/5 {statusFilter === opt.value ? 'bg-black/5 font-semibold text-[#17161E]' : 'text-[#3B3846]'}"
 							>
 								{#if opt.value}
-									<span class="h-2 w-2 rounded-full {statusStyles[opt.value]?.split(' ')[0] || 'bg-gray-200'}"></span>
+									<span class="h-2 w-2 rounded-full {statusStyles[opt.value]?.split(' ')[0] || 'bg-gray-200'}" aria-hidden="true"></span>
 								{/if}
 								{opt.label}
 								{#if statusFilter === opt.value}
-									<Icon icon="mdi:check" class="ml-auto h-3.5 w-3.5 text-[#17161E]" />
+									<Icon icon="mdi:check" class="ml-auto h-3.5 w-3.5 text-[#17161E]" aria-hidden="true" />
 								{/if}
 							</button>
 						{/each}
@@ -274,23 +350,29 @@
 			<!-- Category Filter -->
 			<div class="relative">
 				<button
+					type="button"
+					bind:this={categoryTrigger}
+					aria-expanded={showCategoryDropdown}
+					aria-controls="speaker-portfolio-category-options"
 					on:click={() => { showCategoryDropdown = !showCategoryDropdown; showStatusDropdown = false; }}
 					class="flex h-9 items-center gap-2 rounded-full border border-black/8 bg-white/85 px-3.5 text-xs font-medium text-[#3B3846] shadow-[0_1px_2px_rgba(19,21,23,0.03)] backdrop-blur-sm transition hover:bg-white"
 				>
 					{categoryFilter || 'Category'}
-					<Icon icon="mdi:chevron-down" class="h-3.5 w-3.5 text-[#6E6B7B]" />
+					<Icon icon="mdi:chevron-down" class="h-3.5 w-3.5 text-[#6E6B7B]" aria-hidden="true" />
 				</button>
 				{#if showCategoryDropdown}
-					<button class="fixed inset-0 z-40 cursor-default" on:click={() => (showCategoryDropdown = false)} aria-label="Close dropdown"></button>
-					<div class="absolute right-0 z-50 mt-1.5 w-48 rounded-2xl border border-white/90 bg-white/95 p-1.5 shadow-xl backdrop-blur-xl">
+					<button type="button" tabindex="-1" class="fixed inset-0 z-40 cursor-default" on:click={() => (showCategoryDropdown = false)} aria-label="Close category filter"></button>
+					<div id="speaker-portfolio-category-options" class="absolute right-0 z-50 mt-1.5 w-48 rounded-2xl border border-white/90 bg-white/95 p-1.5 shadow-xl backdrop-blur-xl">
 						{#each categoryOptions as opt}
 							<button
+								type="button"
+								aria-pressed={categoryFilter === opt.value}
 								on:click={() => selectCategory(opt.value)}
 								class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs transition hover:bg-black/5 {categoryFilter === opt.value ? 'bg-black/5 font-semibold text-[#17161E]' : 'text-[#3B3846]'}"
 							>
 								{opt.label}
 								{#if categoryFilter === opt.value}
-									<Icon icon="mdi:check" class="ml-auto h-3.5 w-3.5 text-[#17161E]" />
+									<Icon icon="mdi:check" class="ml-auto h-3.5 w-3.5 text-[#17161E]" aria-hidden="true" />
 								{/if}
 							</button>
 						{/each}
@@ -336,21 +418,29 @@
 			{/if}
 		</div>
 
+	{:else if loadError}
+		<InlineRetry
+			message="Couldn't load your portfolio entries."
+			detail="Your entries are safe. Check your connection and try again."
+			onRetry={loadPortfolios}
+		/>
+
 	{:else if portfolios.length === 0}
 		<!-- Empty State -->
 		<div class="flex flex-col items-center justify-center rounded-3xl border border-white/85 bg-white/80 py-16 text-center shadow-[0_1px_3px_rgba(19,21,23,0.04)] backdrop-blur-md">
 			<div class="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#EC4899]/10 text-[#DB2777]">
-				<Icon icon="mdi:microphone-variant" class="h-8 w-8" />
+				<Icon icon="mdi:microphone-variant" class="h-8 w-8" aria-hidden="true" />
 			</div>
 			<h3 class="mb-1 text-base font-bold text-[#17161E]">No Portfolio Entries Yet</h3>
 			<p class="mb-6 max-w-[290px] text-xs leading-relaxed text-[#6E6B7B]">
 				Start showcasing your speaking engagements to event organizers. Add your first portfolio entry to get discovered.
 			</p>
 			<button
+				type="button"
 				on:click={() => { editingPortfolio = null; showModal = true; }}
 				class="inline-flex items-center gap-2 rounded-full bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[#2A2836] active:scale-[0.98]"
 			>
-				<Icon icon="mdi:plus" class="h-4 w-4" />
+				<Icon icon="mdi:plus" class="h-4 w-4" aria-hidden="true" />
 				Add Your First Engagement
 			</button>
 		</div>
@@ -389,30 +479,38 @@
 
 						<!-- Actions -->
 						<div class="mt-3 flex items-center gap-2">
-							<button on:click={() => handleView(portfolio)} class="flex items-center gap-1 rounded-md bg-black px-3 py-1.5 text-[10px] font-bold text-white">
-								<Icon icon="mdi:eye-outline" class="h-3 w-3" /> View
+							<button type="button" on:click={() => handleView(portfolio)} class="flex items-center gap-1 rounded-md bg-black px-3 py-1.5 text-[10px] font-bold text-white">
+								<Icon icon="mdi:eye-outline" class="h-3 w-3" aria-hidden="true" /> View
 							</button>
-							<button on:click={() => handleEdit(portfolio)} class="flex items-center gap-1 rounded-md border border-gray-200 px-3 py-1.5 text-[10px] font-bold text-gray-600 hover:bg-gray-50">
-								<Icon icon="mdi:pencil-outline" class="h-3 w-3" /> Edit
+							<button type="button" on:click={() => handleEdit(portfolio)} class="flex items-center gap-1 rounded-md border border-gray-200 px-3 py-1.5 text-[10px] font-bold text-gray-600 hover:bg-gray-50">
+								<Icon icon="mdi:pencil-outline" class="h-3 w-3" aria-hidden="true" /> Edit
 							</button>
 							{#if speakerProfileSlug && portfolio.slug && portfolio.isPublic}
 								<a href="/s/{speakerProfileSlug}/{portfolio.slug}" target="_blank" rel="noopener noreferrer"
+									aria-label="Open the public page for {portfolio.title} (new tab)"
 									class="flex items-center gap-1 rounded-md border border-gray-200 px-2 py-1.5 text-[10px] font-bold text-[#5D646F] hover:bg-gray-50">
-									<Icon icon="mdi:open-in-new" class="h-3 w-3" />
+									<Icon icon="mdi:open-in-new" class="h-3 w-3" aria-hidden="true" />
 								</a>
 							{/if}
 							<div class="relative ml-auto">
-								<button on:click={() => (showActionMenu = showActionMenu === portfolio._id ? null : portfolio._id)} class="rounded p-1 hover:bg-gray-100">
-									<Icon icon="mdi:dots-horizontal" class="h-4 w-4 text-gray-400" />
+								<button
+									type="button"
+									aria-label="More actions for {portfolio.title}"
+									aria-expanded={showActionMenu === portfolio._id}
+									aria-controls="speaker-portfolio-actions-{portfolio._id}"
+									on:click={(e) => toggleActionMenu(portfolio._id, e)}
+									class="rounded p-1 hover:bg-gray-100"
+								>
+									<Icon icon="mdi:dots-horizontal" class="h-4 w-4 text-gray-400" aria-hidden="true" />
 								</button>
 								{#if showActionMenu === portfolio._id}
-									<button class="fixed inset-0 z-40 cursor-default" on:click={() => (showActionMenu = null)} aria-label="Close menu"></button>
-									<div class="absolute right-0 bottom-full z-50 mb-1 w-36 rounded-lg border bg-white p-1 shadow-lg">
-										<button on:click={() => promptDuplicate(portfolio)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs hover:bg-gray-50">
-											<Icon icon="mdi:content-duplicate" class="h-3.5 w-3.5 text-gray-500" /> Duplicate
+									<button type="button" tabindex="-1" class="fixed inset-0 z-40 cursor-default" on:click={() => (showActionMenu = null)} aria-label="Close menu"></button>
+									<div id="speaker-portfolio-actions-{portfolio._id}" class="absolute right-0 bottom-full z-50 mb-1 w-36 rounded-lg border bg-white p-1 shadow-lg">
+										<button type="button" on:click={() => promptDuplicate(portfolio)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs hover:bg-gray-50">
+											<Icon icon="mdi:content-duplicate" class="h-3.5 w-3.5 text-gray-500" aria-hidden="true" /> Duplicate
 										</button>
-										<button on:click={() => promptDelete(portfolio)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs text-red-500 hover:bg-red-50">
-											<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" /> Archive
+										<button type="button" on:click={() => promptDelete(portfolio)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs text-red-500 hover:bg-red-50">
+											<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" aria-hidden="true" /> Archive
 										</button>
 									</div>
 								{/if}
@@ -460,24 +558,31 @@
 
 						<!-- Actions -->
 						<div class="flex items-center gap-2 shrink-0">
-							<button on:click={() => handleView(portfolio)} class="flex items-center gap-1 rounded-md bg-black px-3 py-1.5 text-[10px] font-bold text-white">
-								<Icon icon="mdi:eye-outline" class="h-3 w-3" /> View
+							<button type="button" on:click={() => handleView(portfolio)} class="flex items-center gap-1 rounded-md bg-black px-3 py-1.5 text-[10px] font-bold text-white">
+								<Icon icon="mdi:eye-outline" class="h-3 w-3" aria-hidden="true" /> View
 							</button>
-							<button on:click={() => handleEdit(portfolio)} class="flex items-center gap-1 rounded-md border border-gray-200 px-3 py-1.5 text-[10px] font-bold text-gray-600 hover:bg-gray-50">
-								<Icon icon="mdi:pencil-outline" class="h-3 w-3" /> Edit
+							<button type="button" on:click={() => handleEdit(portfolio)} class="flex items-center gap-1 rounded-md border border-gray-200 px-3 py-1.5 text-[10px] font-bold text-gray-600 hover:bg-gray-50">
+								<Icon icon="mdi:pencil-outline" class="h-3 w-3" aria-hidden="true" /> Edit
 							</button>
 							<div class="relative">
-								<button on:click={() => (showActionMenu = showActionMenu === portfolio._id ? null : portfolio._id)} class="rounded p-1 hover:bg-gray-100">
-									<Icon icon="mdi:dots-horizontal" class="h-4 w-4 text-gray-400" />
+								<button
+									type="button"
+									aria-label="More actions for {portfolio.title}"
+									aria-expanded={showActionMenu === portfolio._id}
+									aria-controls="speaker-portfolio-list-actions-{portfolio._id}"
+									on:click={(e) => toggleActionMenu(portfolio._id, e)}
+									class="rounded p-1 hover:bg-gray-100"
+								>
+									<Icon icon="mdi:dots-horizontal" class="h-4 w-4 text-gray-400" aria-hidden="true" />
 								</button>
 								{#if showActionMenu === portfolio._id}
-									<button class="fixed inset-0 z-40 cursor-default" on:click={() => (showActionMenu = null)} aria-label="Close menu"></button>
-									<div class="absolute right-0 bottom-full z-50 mb-1 w-36 rounded-lg border bg-white p-1 shadow-lg">
-										<button on:click={() => promptDuplicate(portfolio)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs hover:bg-gray-50">
-											<Icon icon="mdi:content-duplicate" class="h-3.5 w-3.5 text-gray-500" /> Duplicate
+									<button type="button" tabindex="-1" class="fixed inset-0 z-40 cursor-default" on:click={() => (showActionMenu = null)} aria-label="Close menu"></button>
+									<div id="speaker-portfolio-list-actions-{portfolio._id}" class="absolute right-0 bottom-full z-50 mb-1 w-36 rounded-lg border bg-white p-1 shadow-lg">
+										<button type="button" on:click={() => promptDuplicate(portfolio)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs hover:bg-gray-50">
+											<Icon icon="mdi:content-duplicate" class="h-3.5 w-3.5 text-gray-500" aria-hidden="true" /> Duplicate
 										</button>
-										<button on:click={() => promptDelete(portfolio)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs text-red-500 hover:bg-red-50">
-											<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" /> Archive
+										<button type="button" on:click={() => promptDelete(portfolio)} class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs text-red-500 hover:bg-red-50">
+											<Icon icon="mdi:trash-can-outline" class="h-3.5 w-3.5" aria-hidden="true" /> Archive
 										</button>
 									</div>
 								{/if}
@@ -496,18 +601,21 @@
 <!-- View Portfolio Modal -->
 <ViewPortfolioModal bind:open={showViewModal} portfolio={viewingPortfolio} onEdit={handleEdit} />
 
-<!-- Delete Confirmation Modal -->
+<!-- Archive confirmation. DELETE /portfolio/:id sets `archived: true`; every
+     products-service query then excludes the entry and there is no restore
+     endpoint, so the copy must not promise one. -->
 <ConfirmActionModal
 	bind:show={showDeleteConfirm}
 	title="Archive Engagement"
-	message="Are you sure you want to archive &quot;{deleteTarget?.title || 'this entry'}&quot;? This will remove it from your active portfolio. You can restore it later."
+	message="Archive &quot;{deleteTarget?.title || 'this entry'}&quot;? It will be removed from your portfolio and your public speaker page. Archived entries can't be restored."
 	confirmLabel={deleting ? 'Archiving...' : 'Archive Entry'}
 	confirmColor="red"
 	icon="mdi:trash-can-outline"
 	iconColor="text-red-500"
 	loading={deleting}
+	errorMessage={deleteError}
 	onConfirm={confirmDelete}
-	onCancel={() => { deleteTarget = null; }}
+	onCancel={() => { deleteTarget = null; deleteError = ''; }}
 />
 
 <!-- Duplicate Confirmation Modal -->
@@ -520,6 +628,7 @@
 	icon="mdi:content-duplicate"
 	iconColor="text-gray-600"
 	loading={duplicating}
+	errorMessage={duplicateError}
 	onConfirm={confirmDuplicate}
-	onCancel={() => { duplicateTarget = null; }}
+	onCancel={() => { duplicateTarget = null; duplicateError = ''; }}
 />

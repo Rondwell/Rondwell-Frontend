@@ -23,6 +23,7 @@
 	import { financialErrorMessage } from '$lib/utils/financialErrorCopy';
 	import { formatMoney } from '$lib/utils/money';
 	import { adminRbac, hasAdminPermission } from '$lib/stores/adminRbac.store';
+	import { modal } from '$lib/actions/modal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
@@ -98,23 +99,29 @@
 		searchTimer = setTimeout(() => load(true), 300);
 	}
 
+	/** Id of the refund the drawer is showing; a late response for another id is dropped. */
+	let detailRequestId = '';
+
 	async function openDetail(id: string) {
 		showDetail = true;
+		detailRequestId = id;
 		detail = null;
 		detailError = '';
 		detailLoading = true;
 		try {
-			detail = await getRefund(id);
+			const result = await getRefund(id);
+			if (detailRequestId === id) detail = result;
 		} catch (e) {
-			detailError = financialErrorMessage(e);
+			if (detailRequestId === id) detailError = financialErrorMessage(e);
 		} finally {
-			detailLoading = false;
+			if (detailRequestId === id) detailLoading = false;
 		}
 	}
 
 	function closeDetail() {
 		showDetail = false;
 		detail = null;
+		detailRequestId = '';
 	}
 
 	async function handleExport() {
@@ -417,24 +424,33 @@
 <!-- Detail drawer -->
 {#if showDetail}
 	<div
-		on:click={closeDetail}
-		on:keydown={(e) => e.key === 'Escape' && closeDetail()}
+		use:modal={{ onClose: closeDetail }}
 		class="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 p-3 backdrop-blur-sm sm:p-5 lg:justify-end lg:p-0"
 		role="dialog"
 		aria-modal="true"
-		tabindex="-1"
+		aria-labelledby="refunds-detail-title"
 	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close refund details"
+			class="fixed inset-0 cursor-default"
+			on:click={closeDetail}
+		></button>
 		<div
-			class="flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none"
-			role="document"
-			on:click|stopPropagation
-			on:keydown|stopPropagation
+			class="relative z-10 flex h-full w-full max-w-xl flex-col rounded-xl bg-[#F4F5F6] shadow-xl lg:max-w-lg lg:rounded-none"
 		>
 			<div class="flex items-center justify-between border-b border-gray-200 bg-white px-6 py-4">
-				<button on:click={closeDetail} class="text-gray-500 hover:text-gray-700">
+				<button
+					type="button"
+					on:click={closeDetail}
+					aria-label="Close refund details"
+					class="-m-3 flex min-h-[44px] min-w-[44px] items-center justify-center text-gray-500 hover:text-gray-700"
+				>
 					<Icon icon="mdi:chevron-double-right" class="text-xl" />
 				</button>
-				<span class="text-sm font-medium text-gray-500">Refund Details</span>
+				<h2 id="refunds-detail-title" class="text-sm font-medium text-gray-500">Refund Details</h2>
 			</div>
 
 			<div class="flex-1 overflow-y-auto px-6 py-5">

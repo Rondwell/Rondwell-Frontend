@@ -3,6 +3,7 @@
 	// sanitizer. A bare {@html} on stored content is a bug.
 	import { sanitizeHtml } from '$lib/security/sanitizeHtml';
 	import { page } from '$app/stores';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import SubscribeModal from '$lib/components/SubscribeModal.svelte';
 	import { CommunityWorkspace } from '$lib/components/community';
 	import {
@@ -17,6 +18,7 @@
 	import { applyThemeColor, resetThemeColor } from '$lib/stores/themeColor';
 	import { toast } from '$lib/stores/toast.store';
 	import { DEFAULT_THEME, type Color } from '$lib/utils/colors';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Seo from '$lib/components/Seo.svelte';
 	import ThemeBackdrop from '$lib/components/ThemeBackdrop.svelte';
 	import EventCard from '$lib/components/EventCard.svelte';
@@ -60,6 +62,9 @@
 	let communityEnabled = false;
 	let communityRoomsCount = 0;
 	let linkedCommunities: StandaloneCommunity[] = [];
+	// A failed request must not read as "community not enabled" / "no communities".
+	let overviewFailed = false;
+	let linkedCommunitiesFailed = false;
 	let initialRoomId = $page.url.searchParams.get('room') ?? undefined;
 	let dateFilter: 'all' | 'upcoming' | 'past' = 'all';
 	let typeFilter = '';
@@ -95,18 +100,39 @@
 			applyThemeColor(themeColor);
 
 			if (collection?._id) {
-				const ov = await getCollectionOverview(collection._id).catch(() => null);
-				communityEnabled = Boolean(collection.communityEnabled || ov?.enabled);
-				communityRoomsCount = ov?.rooms?.length ?? 0;
-				getCommunitiesByLinkTarget('COLLECTION', collection._id)
-					.then((comms) => {
-						linkedCommunities = comms;
-					})
-					.catch(() => {});
+				await loadCommunityOverview(collection._id);
+				void loadLinkedCommunities(collection._id);
 			}
 		} catch { notFound = true; }
 		finally { loading = false; }
 	});
+
+	async function loadCommunityOverview(collectionId: string) {
+		try {
+			const ov = await getCollectionOverview(collectionId);
+			communityEnabled = Boolean(collection?.communityEnabled || ov?.enabled);
+			communityRoomsCount = ov?.rooms?.length ?? 0;
+			overviewFailed = false;
+		} catch (e) {
+			reportNonFatal('collection-page:community-overview', e, { collectionId });
+			// The collection record still says whether the organizer switched it on.
+			communityEnabled = Boolean(collection?.communityEnabled);
+			communityRoomsCount = 0;
+			overviewFailed = true;
+		}
+	}
+
+	function loadLinkedCommunities(collectionId: string) {
+		return getCommunitiesByLinkTarget('COLLECTION', collectionId)
+			.then((comms) => {
+				linkedCommunities = comms;
+				linkedCommunitiesFailed = false;
+			})
+			.catch((e) => {
+				reportNonFatal('collection-page:linked-communities', e, { collectionId });
+				linkedCommunitiesFailed = true;
+			});
+	}
 
 	// Restore the default chrome colour when navigating away from the collection.
 	onDestroy(() => {
@@ -294,7 +320,16 @@
 				onSubscribed={handleSubscribed}
 			/>
 
-			{#if linkedCommunities.length > 0}
+			{#if linkedCommunitiesFailed && linkedCommunities.length === 0}
+				<div class="mt-4">
+					<InlineRetry
+						compact
+						message="Linked communities couldn't be loaded."
+						onRetry={() => loadLinkedCommunities(collection._id)}
+						{themeColor}
+					/>
+				</div>
+			{:else if linkedCommunities.length > 0}
 				<div class="mt-4 flex flex-wrap items-center gap-2">
 					{#each linkedCommunities as comm (comm._id)}
 						<a
@@ -527,6 +562,12 @@
 						hideHeaderBanner={true}
 						{themeColor}
 						authRedirectUrl={`/auth?returnUrl=${encodeURIComponent(`/c/${slug}?tab=community`)}`}
+					/>
+				{:else if overviewFailed}
+					<InlineRetry
+						message="This collection's community couldn't be loaded."
+						onRetry={() => loadCommunityOverview(collection._id)}
+						{themeColor}
 					/>
 				{:else}
 					<div class="rounded-2xl p-6" style="background-color: {themeColor.cover}">

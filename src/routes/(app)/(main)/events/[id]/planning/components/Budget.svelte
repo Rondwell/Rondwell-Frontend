@@ -15,6 +15,9 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import Icon from '@iconify/svelte';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
+	import { modal } from '$lib/actions/modal';
+	import { toast } from '$lib/stores/toast.store';
 	import { formatMoney, majorToKobo, koboToMajor } from '$lib/utils/money';
 	import { invalidateEventCache } from '$lib/stores/eventCache.store';
 	import {
@@ -56,6 +59,13 @@
 	let expenseFor: BudgetLineItem | null = null;
 	let expenseAmount = '';
 	let expenseNote = '';
+	/** Shown inside the dialog — the page banner sits behind the overlay. */
+	let expenseError = '';
+
+	// Remove confirmation — one dialog for the whole list.
+	let pendingRemove: BudgetLineItem | null = null;
+	let removing = false;
+	let removeError = '';
 
 	let editingId = '';
 	let editLabel = '';
@@ -212,26 +222,69 @@
 		}
 	}
 
-	async function removeLine(item: BudgetLineItem) {
-		if (!confirm(`Remove "${item.label}" from the budget?`)) return;
+	function askRemove(item: BudgetLineItem) {
+		pendingRemove = item;
+		removeError = '';
+	}
+
+	function cancelRemove() {
+		if (removing) return;
+		pendingRemove = null;
+		removeError = '';
+	}
+
+	/**
+	 * What a removal takes with it. The server hard-deletes the line together
+	 * with every expense recorded against it, then recalculates the totals.
+	 */
+	function removeMessage(item: BudgetLineItem | null): string {
+		if (!item) return '';
+		const estimate = formatMoney(item.estimatedKobo, item.currency);
+		if (item.actualKobo > 0) {
+			return `Its ${estimate} estimate and the ${formatMoney(item.actualKobo, item.currency)} of payments recorded against it are deleted, and the budget totals are recalculated.`;
+		}
+		return `Its ${estimate} estimate comes off the budget totals.`;
+	}
+
+	async function confirmRemove() {
+		const item = pendingRemove;
+		if (!item || removing) return;
+		removing = true;
+		removeError = '';
 		try {
 			await deleteBudgetLineItem(eventId, item._id);
+			pendingRemove = null;
+			toast.success(`Removed “${item.label}” from the budget.`);
 			await load();
 		} catch (e: any) {
 			// A 409 here is the server refusing to delete a row backed by a real
-			// payment. Surfaced verbatim — it tells them to re-categorise.
-			error = e?.message ?? 'Could not remove the line item';
+			// payment. Shown verbatim in the dialog — it tells them to re-categorise.
+			removeError = e?.message ?? 'Could not remove the line item';
+		} finally {
+			removing = false;
 		}
+	}
+
+	function openExpense(item: BudgetLineItem) {
+		expenseFor = item;
+		expenseError = '';
+	}
+
+	function closeExpense() {
+		if (saving) return;
+		expenseFor = null;
+		expenseError = '';
 	}
 
 	async function recordExpense() {
 		if (!expenseFor) return;
 		const kobo = majorToKobo(expenseAmount, currency);
 		if (kobo <= 0) {
-			error = 'Enter an amount greater than zero';
+			expenseError = 'Enter an amount greater than zero';
 			return;
 		}
 		saving = true;
+		expenseError = '';
 		try {
 			await addBudgetExpense(eventId, expenseFor._id, { amountKobo: kobo, note: expenseNote });
 			expenseFor = null;
@@ -239,7 +292,7 @@
 			expenseNote = '';
 			await load();
 		} catch (e: any) {
-			error = e?.message ?? 'Could not record the expense';
+			expenseError = e?.message ?? 'Could not record the expense';
 		} finally {
 			saving = false;
 		}
@@ -310,6 +363,7 @@
 		{#if budget}
 			<div class="flex items-center gap-2">
 				<button
+					type="button"
 					on:click={downloadCsv}
 					class="flex items-center gap-1.5 rounded-lg border border-[#EBECED] px-3 py-2 text-sm font-medium text-[#5D646F] transition-colors hover:bg-[#F7F7F8]"
 				>
@@ -317,6 +371,7 @@
 					Export CSV
 				</button>
 				<button
+					type="button"
 					on:click={() => (showAdd = !showAdd)}
 					class="flex items-center gap-1.5 rounded-lg bg-[#F31A7C] px-3 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90"
 				>
@@ -331,7 +386,12 @@
 		<div class="mb-4 flex items-start gap-2 rounded-lg bg-[#FDECEC] px-4 py-3 text-sm text-[#D92D20]">
 			<Icon icon="mdi:alert-circle-outline" class="mt-0.5 h-4 w-4 flex-shrink-0" />
 			<span>{error}</span>
-			<button class="ml-auto text-[#D92D20]/70 hover:text-[#D92D20]" on:click={() => (error = '')}>
+			<button
+				type="button"
+				class="ml-auto text-[#D92D20]/70 hover:text-[#D92D20]"
+				aria-label="Dismiss"
+				on:click={() => (error = '')}
+			>
 				<Icon icon="mdi:close" class="h-4 w-4" />
 			</button>
 		</div>
@@ -376,6 +436,7 @@
 					</select>
 				</label>
 				<button
+					type="button"
 					on:click={enableBudget}
 					disabled={saving}
 					class="rounded-lg bg-[#F31A7C] px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
@@ -536,6 +597,7 @@
 					</label>
 					<div class="flex gap-2">
 						<button
+							type="button"
 							on:click={addLine}
 							disabled={saving || !newLabel.trim()}
 							class="rounded-lg bg-[#F31A7C] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
@@ -543,6 +605,7 @@
 							Add
 						</button>
 						<button
+							type="button"
 							on:click={() => (showAdd = false)}
 							class="rounded-lg border border-[#EBECED] bg-white px-3 py-2 text-sm text-[#5D646F] hover:bg-[#F7F7F8]"
 						>
@@ -561,7 +624,134 @@
 				</p>
 			</div>
 		{:else}
-			<div class="overflow-x-auto rounded-xl border border-[#EBECED]">
+			<!-- Phones: one card per line with the same figures and actions as the table. -->
+			<ul class="space-y-3 md:hidden">
+				{#each lineItems as item (item._id)}
+					{@const variance = item.estimatedKobo - item.actualKobo}
+					<li class="rounded-xl border border-[#EBECED] bg-white p-4">
+						{#if editingId === item._id}
+							<div class="space-y-3">
+								<label class="block">
+									<span class="mb-1 block text-xs font-medium text-[#5D646F]">Item</span>
+									<input
+										bind:value={editLabel}
+										class="w-full rounded-lg border border-[#EBECED] px-3 py-2 text-sm focus:border-[#F31A7C] focus:outline-none"
+									/>
+								</label>
+								<label class="block">
+									<span class="mb-1 block text-xs font-medium text-[#5D646F]">Category</span>
+									<select
+										bind:value={editCategory}
+										class="w-full rounded-lg border border-[#EBECED] bg-white px-3 py-2 text-sm focus:border-[#F31A7C] focus:outline-none"
+									>
+										{#each BUDGET_CATEGORIES as cat}
+											<option value={cat}>{CATEGORY_LABELS[cat]}</option>
+										{/each}
+									</select>
+								</label>
+								<label class="block">
+									<span class="mb-1 block text-xs font-medium text-[#5D646F]">Estimate</span>
+									<input
+										type="number"
+										min="0"
+										step="0.01"
+										bind:value={editEstimate}
+										class="w-full rounded-lg border border-[#EBECED] px-3 py-2 text-sm focus:border-[#F31A7C] focus:outline-none"
+									/>
+								</label>
+								<p class="text-xs text-[#83808D]">Actual is set by expenses and vendor payments</p>
+								<div class="flex gap-2">
+									<button
+										type="button"
+										on:click={saveEdit}
+										disabled={saving}
+										class="min-h-[44px] flex-1 rounded-lg bg-[#F31A7C] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+									>
+										{saving ? 'Saving…' : 'Save'}
+									</button>
+									<button
+										type="button"
+										on:click={() => (editingId = '')}
+										class="min-h-[44px] flex-1 rounded-lg border border-[#EBECED] bg-white px-3 py-2 text-sm text-[#5D646F] hover:bg-[#F7F7F8]"
+									>
+										Cancel
+									</button>
+								</div>
+							</div>
+						{:else}
+							<p class="font-medium text-[#131517]">{item.label}</p>
+							<div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+								<span
+									class="inline-flex rounded-full px-2 py-0.5 text-xs font-medium"
+									style="background:{(CATEGORY_COLORS[item.category] ?? '#83808D')}1A; color:{CATEGORY_COLORS[item.category] ?? '#83808D'}"
+								>
+									{CATEGORY_LABELS[item.category] ?? item.category}
+								</span>
+								<span class="inline-flex rounded-full px-2 py-0.5 text-xs font-medium {STATUS_STYLES[item.status]}">
+									{item.status.charAt(0) + item.status.slice(1).toLowerCase()}
+								</span>
+								{#if item.autoCreated}
+									<span
+										class="flex items-center gap-1 rounded-full bg-[#E8F0FE] px-2 py-0.5 text-[10px] font-medium text-[#1A73E8]"
+										title="Created from a vendor booking you paid through Rondwell"
+									>
+										<Icon icon="mdi:link-variant" class="h-3 w-3" />
+										From vendor booking
+									</span>
+								{/if}
+							</div>
+
+							<dl class="mt-3 space-y-1.5 text-sm">
+								<div class="flex items-center justify-between gap-3">
+									<dt class="text-[#83808D]">Estimated</dt>
+									<dd class="text-right text-[#5D646F]">{formatMoney(item.estimatedKobo, item.currency)}</dd>
+								</div>
+								<div class="flex items-center justify-between gap-3">
+									<dt class="text-[#83808D]">Actual</dt>
+									<dd class="text-right font-medium text-[#131517]">
+										{formatMoney(item.actualKobo, item.currency)}
+									</dd>
+								</div>
+								<div class="flex items-center justify-between gap-3">
+									<dt class="text-[#83808D]">Variance</dt>
+									<dd class="text-right {variance < 0 ? 'text-[#D92D20]' : 'text-[#83808D]'}">
+										{variance < 0 ? '−' : ''}{formatMoney(Math.abs(variance), item.currency)}
+									</dd>
+								</div>
+							</dl>
+
+							<div class="mt-3 flex gap-2 border-t border-[#F0EFF1] pt-3">
+								<button
+									type="button"
+									on:click={() => openExpense(item)}
+									class="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#EBECED] px-3 text-sm font-medium text-[#5D646F] hover:bg-[#F7F7F8]"
+								>
+									<Icon icon="mdi:cash-plus" class="h-4 w-4" />
+									Record payment
+								</button>
+								<button
+									type="button"
+									on:click={() => startEdit(item)}
+									class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#EBECED] text-[#5D646F] hover:bg-[#F7F7F8]"
+									aria-label="Edit {item.label}"
+								>
+									<Icon icon="mdi:pencil-outline" class="h-4 w-4" />
+								</button>
+								<button
+									type="button"
+									on:click={() => askRemove(item)}
+									class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#FDECEC] text-[#D92D20] hover:bg-[#FDECEC]"
+									aria-label="Remove {item.label}"
+								>
+									<Icon icon="mdi:trash-can-outline" class="h-4 w-4" />
+								</button>
+							</div>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+
+			<div class="hidden overflow-x-auto rounded-xl border border-[#EBECED] md:block">
 				<table class="w-full min-w-[720px] text-sm">
 					<thead class="bg-[#F7F7F8] text-left text-xs font-medium text-[#83808D]">
 						<tr>
@@ -582,12 +772,14 @@
 									<td class="px-4 py-2">
 										<input
 											bind:value={editLabel}
+											aria-label="Item"
 											class="w-full rounded border border-[#EBECED] px-2 py-1 text-sm focus:border-[#F31A7C] focus:outline-none"
 										/>
 									</td>
 									<td class="px-4 py-2">
 										<select
 											bind:value={editCategory}
+											aria-label="Category"
 											class="w-full rounded border border-[#EBECED] px-2 py-1 text-sm focus:border-[#F31A7C] focus:outline-none"
 										>
 											{#each BUDGET_CATEGORIES as cat}
@@ -601,6 +793,7 @@
 											min="0"
 											step="0.01"
 											bind:value={editEstimate}
+											aria-label="Estimate"
 											class="w-24 rounded border border-[#EBECED] px-2 py-1 text-right text-sm focus:border-[#F31A7C] focus:outline-none"
 										/>
 									</td>
@@ -610,6 +803,7 @@
 									<td class="px-4 py-2">
 										<div class="flex justify-end gap-1">
 											<button
+												type="button"
 												on:click={saveEdit}
 												disabled={saving}
 												class="rounded p-1.5 text-[#3CBD2C] hover:bg-[#E3F4E1]"
@@ -618,6 +812,7 @@
 												<Icon icon="mdi:check" class="h-4 w-4" />
 											</button>
 											<button
+												type="button"
 												on:click={() => (editingId = '')}
 												class="rounded p-1.5 text-[#83808D] hover:bg-[#F0EFF1]"
 												aria-label="Cancel"
@@ -667,26 +862,29 @@
 									<td class="px-4 py-3">
 										<div class="flex justify-end gap-1">
 											<button
-												on:click={() => (expenseFor = item)}
+												type="button"
+												on:click={() => openExpense(item)}
 												class="rounded p-1.5 text-[#5D646F] hover:bg-[#F0EFF1]"
 												title="Record a payment"
-												aria-label="Record a payment"
+												aria-label="Record a payment for {item.label}"
 											>
 												<Icon icon="mdi:cash-plus" class="h-4 w-4" />
 											</button>
 											<button
+												type="button"
 												on:click={() => startEdit(item)}
 												class="rounded p-1.5 text-[#5D646F] hover:bg-[#F0EFF1]"
 												title="Edit"
-												aria-label="Edit"
+												aria-label="Edit {item.label}"
 											>
 												<Icon icon="mdi:pencil-outline" class="h-4 w-4" />
 											</button>
 											<button
-												on:click={() => removeLine(item)}
+												type="button"
+												on:click={() => askRemove(item)}
 												class="rounded p-1.5 text-[#D92D20] hover:bg-[#FDECEC]"
 												title="Remove"
-												aria-label="Remove"
+												aria-label="Remove {item.label}"
 											>
 												<Icon icon="mdi:trash-can-outline" class="h-4 w-4" />
 											</button>
@@ -704,25 +902,52 @@
 
 <!-- Record-expense modal -->
 {#if expenseFor}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-		<div class="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+	<div
+		use:modal={{
+			onClose: closeExpense,
+			closeOnEscape: !saving,
+			initialFocus: '#budget-expense-amount',
+			disabled: saving
+		}}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="budget-expense-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			class="fixed inset-0 cursor-default"
+			aria-label="Close dialog"
+			disabled={saving}
+			on:click={closeExpense}
+		></button>
+		<div class="relative z-10 w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
 			<div class="mb-4 flex items-start justify-between">
 				<div>
-					<h3 class="text-base font-semibold text-[#131517]">Record a payment</h3>
+					<h3 id="budget-expense-title" class="text-base font-semibold text-[#131517]">Record a payment</h3>
 					<p class="mt-0.5 text-sm text-[#83808D]">{expenseFor.label}</p>
 				</div>
 				<button
-					on:click={() => (expenseFor = null)}
-					class="rounded p-1 text-[#83808D] hover:bg-[#F0EFF1]"
+					type="button"
+					on:click={closeExpense}
+					disabled={saving}
+					class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded text-[#83808D] hover:bg-[#F0EFF1] disabled:opacity-50"
 					aria-label="Close"
 				>
 					<Icon icon="mdi:close" class="h-5 w-5" />
 				</button>
 			</div>
 
+			{#if expenseError}
+				<p class="mb-3 rounded-lg bg-[#FDECEC] px-3 py-2 text-sm text-[#D92D20]" role="alert">{expenseError}</p>
+			{/if}
+
 			<label class="mb-3 block">
 				<span class="mb-1 block text-xs font-medium text-[#5D646F]">Amount</span>
 				<input
+					id="budget-expense-amount"
 					type="number"
 					min="0"
 					step="0.01"
@@ -741,12 +966,33 @@
 			</label>
 
 			<button
+				type="button"
 				on:click={recordExpense}
 				disabled={saving}
-				class="w-full rounded-lg bg-[#F31A7C] px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+				class="min-h-[44px] w-full rounded-lg bg-[#F31A7C] px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
 			>
 				{saving ? 'Saving…' : 'Record payment'}
 			</button>
 		</div>
 	</div>
 {/if}
+
+<!--
+	Removing a line used the browser's native confirm box, which could not say
+	what goes with it: every payment recorded against the line is deleted too.
+-->
+<ConfirmModal
+	open={pendingRemove !== null}
+	title={pendingRemove ? `Remove “${pendingRemove.label}”?` : 'Remove this item?'}
+	message={removeMessage(pendingRemove)}
+	detail={pendingRemove?.autoCreated
+		? 'This cannot be undone. A line backed by a payment made through Rondwell cannot be removed at all; re-categorise it instead.'
+		: 'This cannot be undone.'}
+	confirmLabel={removing ? 'Removing…' : 'Remove item'}
+	cancelLabel="Keep it"
+	danger
+	busy={removing}
+	errorMessage={removeError || null}
+	onConfirm={confirmRemove}
+	onCancel={cancelRemove}
+/>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import { DEFAULT_THEME, type Color } from '$lib/utils/colors';
 	import { portal } from '$lib/utils/portal';
 	import Icon from '@iconify/svelte';
@@ -52,18 +53,16 @@
 		onSubmit?.(reason);
 	}
 
-	function handleKeydown(e: KeyboardEvent) {
-		if (open && e.key === 'Escape' && !busy) {
-			onClose?.();
-		}
+	function close() {
+		if (busy) return;
+		onClose?.();
 	}
 </script>
-
-<svelte:window onkeydown={handleKeydown} />
 
 {#if open}
 	<div
 		use:portal
+		use:modal={{ onClose: close, closeOnEscape: !busy, disabled: busy }}
 		class="fixed inset-0 z-[950] flex items-end justify-center p-0 sm:items-center sm:p-4"
 		role="dialog"
 		aria-modal="true"
@@ -71,10 +70,12 @@
 	>
 		<button
 			type="button"
+			data-modal-backdrop
+			tabindex="-1"
 			class="absolute inset-0 bg-black/50 backdrop-blur-sm"
 			aria-label="Close report dialog"
 			disabled={busy}
-			onclick={() => !busy && onClose?.()}
+			onclick={close}
 		></button>
 		<div
 			class="relative z-10 flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] shadow-2xl sm:rounded-[26px]"
@@ -97,7 +98,7 @@
 					style="background-color: {themeColor.smallCover}; color: {themeColor.lightText};"
 					aria-label="Close"
 					disabled={busy}
-					onclick={() => !busy && onClose?.()}
+					onclick={close}
 				>
 					<Icon icon="mdi:close" width="18" />
 				</button>

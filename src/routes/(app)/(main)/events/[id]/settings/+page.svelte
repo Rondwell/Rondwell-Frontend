@@ -5,6 +5,7 @@
 	import { toast } from '$lib/stores/toast.store';
 	import { trackUserAction } from '$lib/stores/nps.store';
 	import { cleanErrorMessage } from '$lib/utils/errorMessage';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import Nav from '../../../../components/Nav.svelte';
 	import CancelEventModal from './components/CancelEventModal.svelte';
@@ -416,7 +417,12 @@
 				},
 			});
 			if (communityEnabled) {
-				await enableEventCommunity(eventId!).catch(() => {});
+				// Provisioning is best-effort (it also fails when the community
+				// already exists); the toggle below is the call that must succeed,
+				// and its failure still reaches the error toast.
+				await enableEventCommunity(eventId!).catch((err) =>
+					reportNonFatal('event-settings:enable-community', err, { eventId })
+				);
 				await setCommunityEnabled(eventId!, true);
 			} else if (previousCommunity) {
 				await setCommunityEnabled(eventId!, false);
@@ -709,6 +715,7 @@
 				type="button"
 				on:click={() => (allowResale = !allowResale)}
 				aria-pressed={allowResale}
+				aria-label="Allow attendees to resell tickets"
 				class="relative h-6 w-11 rounded-full transition-colors {allowResale ? 'bg-pink-600' : 'bg-gray-300'}"
 			>
 				<span

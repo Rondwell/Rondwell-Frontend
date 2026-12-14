@@ -13,10 +13,12 @@
 		type CommunityRoom,
 		type CommunitySettings
 	} from '$lib/services/community.services';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { getCollectionSubscribers } from '$lib/services/collection.services';
 	import { getCollectionAdmins } from '$lib/services/collectionAdmin.services';
 	import { enableCollectionCommunity, updateCommunitySettings } from '$lib/services/event.services';
 	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { getContext, onMount } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -34,6 +36,10 @@
 	let rooms: CommunityRoom[] = [];
 	let overviewStats = { activeUsers: 0, totalPosts: 0, chatRooms: 0 };
 	let loading = true;
+	/** The overview failed: on/off is unknown, so neither state may be shown. */
+	let loadFailed = false;
+	/** Admin or subscriber lookup failed: the moderator pickers are incomplete. */
+	let candidatesFailed = false;
 	let showBanner = true;
 	let saving = false;
 	let toggling = false;
@@ -77,6 +83,7 @@
 	async function loadData() {
 		if (!collectionId) return;
 		loading = true;
+		loadFailed = false;
 		try {
 			const overview = await getCollectionOverview(collectionId);
 			community = overview.community;
@@ -98,7 +105,10 @@
 					: (s.profanityKeywords ?? '');
 			}
 		} catch (e: any) {
-			toast.error(e?.message || 'Failed to load collection community');
+			// Rendered inline instead of the "disabled" state, which would invite
+			// re-deploying a community that may already be live.
+			reportNonFatal('collection-community:overview', e, { collectionId });
+			loadFailed = true;
 		} finally {
 			loading = false;
 		}
@@ -106,10 +116,19 @@
 
 	async function loadCandidates() {
 		if (!collectionId) return;
+		candidatesFailed = false;
 		try {
 			const [adminsRes, subsRes] = await Promise.all([
-				getCollectionAdmins(collectionId).catch(() => []),
-				getCollectionSubscribers(collectionId, { limit: 100 }).catch(() => ({ subscribers: [] }))
+				getCollectionAdmins(collectionId).catch((e) => {
+					reportNonFatal('collection-community:admins', e, { collectionId });
+					candidatesFailed = true;
+					return [];
+				}),
+				getCollectionSubscribers(collectionId, { limit: 100 }).catch((e) => {
+					reportNonFatal('collection-community:subscribers', e, { collectionId });
+					candidatesFailed = true;
+					return { subscribers: [] };
+				})
 			]);
 			const map = new Map<string, { userId: string; label: string }>();
 			const admins = Array.isArray(adminsRes) ? adminsRes : (adminsRes as any)?.admins ?? [];
@@ -132,8 +151,10 @@
 				}
 			}
 			memberCandidates = Array.from(map.values());
-		} catch {
+		} catch (e) {
+			reportNonFatal('collection-community:candidates', e, { collectionId });
 			memberCandidates = [];
+			candidatesFailed = true;
 		}
 	}
 
@@ -151,7 +172,12 @@
 		loading = true;
 		try {
 			if (next) {
-				await enableCollectionCommunity(collectionId).catch(() => null);
+				// Best effort, as before: provisions the community and flags the
+				// collection record. The call below is the switch the community
+				// service reads, so a failure here must not abort the toggle.
+				await enableCollectionCommunity(collectionId).catch((e) =>
+					reportNonFatal('collection-community:enable-sync', e, { collectionId })
+				);
 				await setContextCommunityEnabled('COLLECTION', collectionId, true);
 				toast.success('Collection community deployed & enabled');
 			} else {
@@ -451,7 +477,7 @@
 				type="button"
 				aria-label="Toggle collection community"
 				aria-pressed={communityEnabled}
-				disabled={toggling}
+				disabled={toggling || loadFailed}
 				on:click={toggleCommunity}
 				class="relative h-6 w-11 shrink-0 rounded-full transition-colors duration-300 disabled:opacity-60"
 				class:bg-gray-300={!communityEnabled}
@@ -471,6 +497,8 @@
 				<div class="h-16 animate-pulse rounded-xl bg-gray-100"></div>
 			{/each}
 		</div>
+	{:else if loadFailed}
+		<InlineRetry message="Couldn't load this collection's community." onRetry={loadData} />
 	{:else if !communityEnabled}
 		<div class="rounded-2xl border border-dashed border-gray-300 bg-white p-6 text-center shadow-xs sm:p-10">
 			<div class="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-[#513BE2]">
@@ -752,6 +780,15 @@
 							<Icon icon="mdi:close" width="16" />
 						</button>
 					</div>
+
+					{#if candidatesFailed}
+						<InlineRetry
+							compact
+							class="mb-3"
+							message="Couldn't load the full admin and subscriber list."
+							onRetry={loadCandidates}
+						/>
+					{/if}
 
 					<div class="grid grid-cols-1 gap-6 md:grid-cols-2">
 						<div>

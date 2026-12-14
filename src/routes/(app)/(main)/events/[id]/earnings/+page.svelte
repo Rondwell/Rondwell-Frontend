@@ -10,10 +10,12 @@
 		type EarningsSource,
 		type SalesSummary
 	} from '$lib/services/wallet.services';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import SalesTimelineChart from '$lib/components/SalesTimelineChart.svelte';
 	import { getEventCache } from '$lib/stores/eventCache.store';
 	import { clickOutside } from '$lib/utils/constant';
 	import { formatMoney, koboToMajor } from '$lib/utils/money';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import { COMMON_TIMEZONES, getBrowserTz } from '$lib/utils/tz';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
@@ -44,8 +46,12 @@
 	let loadingEarnings = true;
 
 	let earnings: any[] = [];
+	/** P1-10 — the transactions list failed; it used to read "No earnings yet". */
+	let earningsError = false;
 	let feeRate = 0.06;
 	let feePercent = 6;
+	/** The plan's fee rate did not load, so ticket fee/net figures use the 6% default. */
+	let feeRateError = false;
 	let earningsPage = 1;
 	const earningsPerPage = 20;
 
@@ -248,20 +254,28 @@
 		: false;
 
 	async function loadFeeRate() {
+		feeRateError = false;
 		try {
 			const info = await getUserSubscriptionInfo();
 			feeRate = info.feeRate;
 			feePercent = Math.round(feeRate * 100);
-		} catch { /* use defaults */ }
+		} catch (e) {
+			// Keep the default so the page still renders, but say so: ticket
+			// fees and nets below are derived from this rate.
+			feeRateError = true;
+			reportNonFatal('event-earnings:fee-rate', e, { eventId });
+		}
 	}
 
 	async function fetchEarnings() {
 		loadingEarnings = true;
+		earningsError = false;
 		try {
 			const result = await getEventEarnings(eventId, { limit: 100, tz: timezone });
 			earnings = result.data ?? [];
 		} catch (e: any) {
-			console.error('Failed to fetch earnings:', e);
+			earningsError = true;
+			reportNonFatal('event-earnings:transactions', e, { eventId });
 		} finally {
 			loadingEarnings = false;
 		}
@@ -582,7 +596,9 @@
 		{#if salesSummary.byTicketType.length > 0}
 			<div class="mb-6 overflow-hidden rounded-xl border bg-white">
 				<div class="border-b bg-gray-50 px-4 py-2 text-xs font-medium text-gray-500">By ticket type</div>
-				<table class="w-full text-sm">
+				<!-- P2-12 — scrolls sideways on phones instead of being clipped by the card. -->
+				<div class="table-scroll">
+				<table class="w-full min-w-[520px] text-sm">
 					<thead class="text-xs text-gray-400">
 						<tr>
 							<th class="px-4 py-2 text-left font-medium">Ticket</th>
@@ -604,6 +620,7 @@
 						{/each}
 					</tbody>
 				</table>
+				</div>
 			</div>
 		{/if}
 
@@ -679,7 +696,7 @@
 			<span class="absolute top-2.5 left-3 text-gray-400"><img src="/search-favorite.png" alt="search" class="h-5 w-5" /></span>
 		</div>
 		<div class="flex items-center gap-2">
-			<div class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-gray-200" on:click={downloadCSV} role="button" tabindex="0" on:keydown={(e) => e.key === 'Enter' && downloadCSV()}><img src="/download-icon.svg" alt="download CSV" /></div>
+			<button type="button" aria-label="Download CSV" title="Download CSV" class="flex h-[33px] w-[33px] cursor-pointer items-center justify-center rounded-lg bg-[#EBECED] hover:bg-gray-200" on:click={downloadCSV}><img src="/download-icon.svg" alt="" /></button>
 			<div class="flex h-[33px] w-[33px] items-center justify-center rounded-lg bg-[#EBECED]"><img src="/export.svg" alt="export" /></div>
 			<div use:clickOutside={() => (showSourceDropdown = false)} class="relative">
 				<button on:click={() => (showSourceDropdown = !showSourceDropdown)} class="flex items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
@@ -720,6 +737,14 @@
 		</div>
 	</div>
 
+	{#if feeRateError && !loadingEarnings && !earningsError}
+		<InlineRetry
+			class="mb-3"
+			message="Your plan's fee rate couldn't be loaded."
+			detail="Ticket fees and net amounts below use the default {feePercent}% until it loads."
+			onRetry={loadFeeRate}
+		/>
+	{/if}
 	<!-- Earnings Table -->
 	{#if loadingEarnings}
 		<div class="overflow-hidden rounded-xl bg-white shadow-sm">
@@ -733,6 +758,12 @@
 				</div>
 			{/each}
 		</div>
+	{:else if earningsError}
+		<InlineRetry
+			message="Transactions couldn't be loaded."
+			detail="This is not the same as having no earnings; try again in a moment."
+			onRetry={fetchEarnings}
+		/>
 	{:else if filteredEarnings.length > 0}
 		<div class="overflow-visible rounded-xl bg-white shadow-sm">
 			<!-- Table Header -->

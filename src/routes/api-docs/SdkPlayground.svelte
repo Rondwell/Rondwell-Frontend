@@ -2,6 +2,7 @@
 	import { fade, scale } from 'svelte/transition';
 	import Icon from '@iconify/svelte';
 	import { portal } from '$lib/utils/portal';
+	import { modal } from '$lib/actions/modal';
 	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
 
 	let sdkType: 'event' | 'collection' = 'event';
@@ -158,27 +159,29 @@
 </div>
 
 {#if modalOpen && previewUrl}
-	<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 	<div
 		use:portal
+		use:modal={{ onClose: () => (modalOpen = false), initialFocus: '[data-sdk-preview-close]' }}
 		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-2 backdrop-blur-sm sm:px-4"
 		role="dialog"
 		aria-modal="true"
 		aria-label="Web SDK interactive preview"
-		tabindex="-1"
-		on:click={() => (modalOpen = false)}
-		on:keydown={(e) => e.key === 'Escape' && (modalOpen = false)}
 		transition:fade={{ duration: 140 }}
 	>
-		<!-- svelte-ignore a11y-click-events-have-key-events -->
-		<!-- svelte-ignore a11y-no-static-element-interactions -->
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			on:click={() => (modalOpen = false)}
+		></button>
 		<div
-			class="relative h-[88dvh] w-full max-w-2xl overflow-hidden border border-gray-100 bg-white shadow-2xl sm:h-[85vh]"
+			class="relative z-10 h-[88dvh] w-full max-w-2xl overflow-hidden border border-gray-100 bg-white shadow-2xl sm:h-[85vh]"
 			style="border-radius:{borderRadius}px;"
-			on:click|stopPropagation
 			transition:scale={{ duration: 160, start: 0.97 }}
 		>
-			<button type="button" on:click={() => (modalOpen = false)} aria-label="Close SDK preview" class="absolute top-3 right-3 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-slate-900/85 text-lg text-white hover:bg-slate-900">×</button>
+			<button type="button" data-sdk-preview-close on:click={() => (modalOpen = false)} aria-label="Close SDK preview" class="absolute top-3 right-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-slate-900/85 text-lg text-white hover:bg-slate-900">×</button>
 			<iframe title="API Docs SDK Playground" src={previewUrl} class="h-full w-full border-0"></iframe>
 		</div>
 	</div>

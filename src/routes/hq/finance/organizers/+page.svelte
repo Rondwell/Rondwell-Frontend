@@ -65,7 +65,7 @@
 		<button
 			on:click={handleExport}
 			disabled={exporting}
-			class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+			class="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 sm:min-h-0"
 		>
 			<Icon icon="mdi:download" class="inline" /> {exporting ? 'Exporting…' : 'Export CSV'}
 		</button>
@@ -74,15 +74,15 @@
 	<div class="mt-4 flex flex-wrap items-end gap-3 rounded-xl border bg-white p-4 text-xs">
 		<label class="flex flex-col gap-1">
 			<span class="text-gray-500">From</span>
-			<input type="date" bind:value={from} class="rounded-md border border-gray-200 px-2 py-1.5" />
+			<input type="date" bind:value={from} class="min-h-[44px] rounded-md border border-gray-200 px-2 py-1.5 sm:min-h-0" />
 		</label>
 		<label class="flex flex-col gap-1">
 			<span class="text-gray-500">To</span>
-			<input type="date" bind:value={to} class="rounded-md border border-gray-200 px-2 py-1.5" />
+			<input type="date" bind:value={to} class="min-h-[44px] rounded-md border border-gray-200 px-2 py-1.5 sm:min-h-0" />
 		</label>
 		<button
 			on:click={load}
-			class="ml-auto rounded-md bg-gray-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-gray-800"
+			class="ml-auto min-h-[44px] rounded-md bg-gray-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-gray-800 sm:min-h-0"
 		>
 			Apply
 		</button>
@@ -99,31 +99,35 @@
 			<p class="text-sm text-gray-400">No data in this window.</p>
 		</div>
 	{:else}
+		<!-- P2-12 — `.table-scroll` lives inside the rounded card so the radius survives
+		     while the 5 columns scroll sideways instead of being clipped off-screen. -->
 		<div class="mt-6 overflow-hidden rounded-xl border bg-white">
-			<table class="min-w-full divide-y divide-gray-100 text-sm">
-				<thead class="bg-gray-50 text-xs uppercase text-gray-500">
-					<tr>
-						<th class="px-4 py-2 text-left font-medium">#</th>
-						<th class="px-4 py-2 text-left font-medium">Organizer</th>
-						<th class="px-4 py-2 text-right font-medium">Tx</th>
-						<th class="px-4 py-2 text-right font-medium">Gross</th>
-						<th class="px-4 py-2 text-right font-medium">Commission</th>
-					</tr>
-				</thead>
-				<tbody class="divide-y divide-gray-100">
-					{#each rows as r, i}
-						<tr class="hover:bg-gray-50">
-							<td class="px-4 py-2 text-xs text-gray-400">#{i + 1}</td>
-							<td class="px-4 py-2 font-medium text-gray-900">{r.name}</td>
-							<td class="px-4 py-2 text-right text-gray-600">{r.transactions.toLocaleString()}</td>
-							<td class="px-4 py-2 text-right text-gray-700">{formatMoney(r.grossKobo, r.currency)}</td>
-							<td class="px-4 py-2 text-right font-semibold text-green-700">
-								{formatMoney(r.commissionKobo, r.currency)}
-							</td>
+			<div class="table-scroll">
+				<table class="min-w-[640px] divide-y divide-gray-100 text-sm">
+					<thead class="bg-gray-50 text-xs uppercase text-gray-500">
+						<tr>
+							<th class="px-4 py-2 text-left font-medium">#</th>
+							<th class="px-4 py-2 text-left font-medium">Organizer</th>
+							<th class="px-4 py-2 text-right font-medium">Tx</th>
+							<th class="px-4 py-2 text-right font-medium">Gross</th>
+							<th class="px-4 py-2 text-right font-medium">Commission</th>
 						</tr>
-					{/each}
-				</tbody>
-			</table>
+					</thead>
+					<tbody class="divide-y divide-gray-100">
+						{#each rows as r, i}
+							<tr class="hover:bg-gray-50">
+								<td class="px-4 py-2 text-xs text-gray-400">#{i + 1}</td>
+								<td class="px-4 py-2 font-medium text-gray-900">{r.name}</td>
+								<td class="px-4 py-2 text-right text-gray-600">{r.transactions.toLocaleString()}</td>
+								<td class="px-4 py-2 text-right text-gray-700">{formatMoney(r.grossKobo, r.currency)}</td>
+								<td class="px-4 py-2 text-right font-semibold text-green-700">
+									{formatMoney(r.commissionKobo, r.currency)}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 		</div>
 	{/if}
 </div>

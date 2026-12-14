@@ -9,6 +9,8 @@
 	 * so the card cannot drift from what you get.
 	 */
 	import Icon from '@iconify/svelte';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
+	import { modal } from '$lib/actions/modal';
 	import { VENUE_TEMPLATES, type VenueTemplate } from './templates';
 	import { generateSeatsForLayout } from './geometry';
 	import { isSeatGenerating } from './types';
@@ -76,14 +78,30 @@
 			onClose();
 		}
 	}
+
+	$: if (!open) confirming = null;
 </script>
 
 {#if open}
-	<div class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-		<div class="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+	<div
+		use:modal={{ onClose }}
+		class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="template-picker-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			on:click={onClose}
+		></button>
+		<div class="relative z-10 flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
 			<div class="flex items-start justify-between border-b px-5 py-4">
 				<div>
-					<h2 class="text-lg font-semibold text-gray-900">Start from a venue</h2>
+					<h2 id="template-picker-title" class="text-lg font-semibold text-gray-900">Start from a venue</h2>
 					<p class="mt-0.5 text-xs text-gray-500">
 						Each one is a complete, publishable layout you can then adjust.
 					</p>
@@ -157,31 +175,17 @@
 		</div>
 	</div>
 
-	{#if confirming}
-		<div class="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4">
-			<div class="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl">
-				<h3 class="text-base font-semibold text-gray-900">Replace your current design?</h3>
-				<p class="mt-1.5 text-sm text-gray-600">
-					“{confirming.name}” will replace everything on the canvas. You can undo it with
-					Ctrl+Z.
-				</p>
-				<div class="mt-4 flex gap-2">
-					<button
-						type="button"
-						class="flex-1 rounded-lg border px-3 py-2 text-sm"
-						on:click={() => (confirming = null)}
-					>
-						Cancel
-					</button>
-					<button
-						type="button"
-						class="flex-1 rounded-lg bg-gray-900 px-3 py-2 text-sm font-medium text-white"
-						on:click={confirmApply}
-					>
-						Replace
-					</button>
-				</div>
-			</div>
-		</div>
-	{/if}
 {/if}
+
+<ConfirmModal
+	open={open && confirming !== null}
+	title="Replace your current design?"
+	message={confirming
+		? `“${confirming.name}” will replace everything on the canvas. You can undo it with Ctrl+Z.`
+		: ''}
+	confirmLabel="Replace"
+	cancelLabel="Cancel"
+	tone="warning"
+	onConfirm={confirmApply}
+	onCancel={() => (confirming = null)}
+/>

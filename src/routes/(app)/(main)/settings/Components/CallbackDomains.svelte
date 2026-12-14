@@ -25,6 +25,9 @@
 		type AddCallbackDomainResponse,
 		type CallbackDomainEntry,
 	} from '$lib/services/callbackDomain.services';
+	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
+	import { toast } from '$lib/stores/toast.store';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
 
@@ -40,6 +43,18 @@
 	let verifying = '';
 	let verifyError = '';
 	let removing = '';
+
+	// Removal is confirmed first: dropping a *verified* domain takes it straight
+	// off the payment service's callback allow-list, so checkouts that point
+	// buyers back at it start getting rejected. One dialog for the whole list,
+	// driven by `pendingRemoval` — never one per row.
+	//
+	// `as` rather than a `: CallbackDomainEntry | null` annotation on purpose:
+	// with a bare `= null` initialiser, control-flow analysis pins the type to
+	// `null` for every later read in this scope (every assignment lives inside a
+	// handler), and `pendingRemoval.verified` stops compiling.
+	let pendingRemoval = null as CallbackDomainEntry | null;
+	let removeError = '';
 
 	onMount(async () => {
 		await refresh();
@@ -90,17 +105,49 @@
 		}
 	}
 
-	async function handleRemove(domain: string) {
-		removing = domain;
+	function requestRemove(entry: CallbackDomainEntry) {
+		pendingRemoval = entry;
+		removeError = '';
+	}
+
+	function closeRemove() {
+		if (removing) return;
+		pendingRemoval = null;
+		removeError = '';
+	}
+
+	async function confirmRemove() {
+		const target = pendingRemoval;
+		if (!target || removing) return;
+		removing = target.domain;
+		removeError = '';
 		try {
-			await removeCallbackDomain(domain);
+			await removeCallbackDomain(target.domain);
+			pendingRemoval = null;
+			toast.success(`${target.domain} removed from your callback domains.`);
 			await refresh();
 		} catch (e: any) {
-			loadError = e?.message ?? 'Failed to remove domain';
+			// Stays in the dialog so the row is still in front of the user.
+			removeError = e?.message ?? 'Failed to remove domain';
 		} finally {
 			removing = '';
 		}
 	}
+
+	// A domain only reaches the payment allow-list once it is verified; an
+	// unverified entry is invisible to the rest of the platform, so removing it
+	// breaks nothing and should not be dressed up as if it does.
+	$: removeTitle = pendingRemoval ? `Remove ${pendingRemoval.domain}?` : '';
+	$: removeMessage = !pendingRemoval
+		? ''
+		: pendingRemoval.verified
+			? `Rondwell will stop accepting ${pendingRemoval.domain} as a checkout redirect. Within about a minute, any new ticket purchase that sends buyers back to that domain is rejected before payment starts.`
+			: `${pendingRemoval.domain} was never verified, so nothing uses it yet — checkout redirects to it are already being rejected.`;
+	$: removeDetail = !pendingRemoval
+		? ''
+		: pendingRemoval.verified
+			? 'Purchases already in progress still redirect normally. You can add the domain back, but you will have to publish a new DNS TXT record and verify it again.'
+			: 'The DNS TXT record you were given is discarded. Adding the domain back issues a new record you will need to publish.';
 
 	let copiedField: 'name' | 'value' | '' = '';
 
@@ -111,8 +158,10 @@
 				copiedField = field;
 				setTimeout(() => (copiedField = ''), 1800);
 			}
-		} catch {
-			/* swallow — best effort */
+		} catch (e) {
+			// Clipboard access can be blocked; the record stays visible to copy by hand.
+			reportNonFatal('settings-callback-domains:copy', e, { field });
+			toast.error("Couldn't copy. Select the value and copy it manually.");
 		}
 	}
 
@@ -295,7 +344,7 @@
 							{/if}
 							<button
 								type="button"
-								on:click={() => handleRemove(d.domain)}
+								on:click={() => requestRemove(d)}
 								disabled={removing === d.domain}
 								class="min-h-[38px] flex-1 rounded-xl border border-gray-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#17161E] hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 sm:flex-none"
 							>
@@ -308,3 +357,16 @@
 		{/if}
 	</div>
 </section>
+
+<ConfirmModal
+	open={!!pendingRemoval}
+	title={removeTitle}
+	message={removeMessage}
+	detail={removeDetail}
+	confirmLabel="Remove domain"
+	tone={pendingRemoval?.verified ? 'danger' : 'warning'}
+	busy={!!removing}
+	errorMessage={removeError || null}
+	onConfirm={confirmRemove}
+	onCancel={closeRemove}
+/>

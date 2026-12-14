@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { ConfirmModal } from '$lib/components/community';
 	import {
 		createCommunityTier,
@@ -20,6 +21,7 @@
 	import { toast } from '$lib/stores/toast.store';
 	import { colors, themeSwatch } from '$lib/utils/colors';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { getContext } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -69,6 +71,8 @@
 
 	// NGN Paid Tiers state
 	let tiers: CommunityTier[] = [];
+	/** The plans list failed — shown as such, never as "no plans published yet". */
+	let tiersFailed = false;
 	let tierName = '';
 	let tierDescription = '';
 	let tierPriceMajor = '';
@@ -103,8 +107,27 @@
 		coverImageUrl = community.coverImageUrl || '';
 		avatarUrl = community.avatarUrl || '';
 		hashtags = [...(community.hashtags ?? [])];
-		listCommunityTiers(community._id).then((res) => (tiers = res)).catch(() => {});
+		void loadTiers(community._id);
 	}
+
+	function loadTiers(communityId: string) {
+		return listCommunityTiers(communityId)
+			.then((res) => {
+				tiers = res;
+				tiersFailed = false;
+			})
+			.catch((e) => {
+				reportNonFatal('community-settings:tiers', e, { communityId });
+				tiersFailed = true;
+			});
+	}
+
+	function retryTiers() {
+		if (community) return loadTiers(community._id);
+	}
+
+	/** Plan count for labels: "—" when the list failed to load. */
+	$: tierCount = tiersFailed ? '—' : String(tiers.length);
 
 	$: if (visibility === 'PAID') joinPolicy = 'PAID';
 	else if (visibility === 'PRIVATE' && joinPolicy === 'PAID') joinPolicy = 'INVITE_ONLY';
@@ -297,7 +320,7 @@
 				{#each [
 					{ id: 'identity', label: 'Identity & Brand', icon: 'mdi:palette-outline' },
 					{ id: 'access', label: 'Access & Privacy', icon: 'mdi:shield-lock-outline' },
-					{ id: 'tiers', label: `Membership Plans (${tiers.length})`, icon: 'mdi:crown-outline' },
+					{ id: 'tiers', label: `Membership Plans (${tierCount})`, icon: 'mdi:crown-outline' },
 					...(isOwner ? [{ id: 'danger', label: 'Archive', icon: 'mdi:archive-outline' }] : [])
 				] as sec (sec.id)}
 					<button
@@ -520,7 +543,7 @@
 												on:click={() => (activeSection = 'tiers')}
 												class="mt-3 inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-amber-900 px-3 py-1.5 text-[11px] font-semibold text-white"
 											>
-												Manage Plans ({tiers.length}) →
+												Manage Plans ({tierCount}) →
 											</button>
 										</div>
 									{:else}
@@ -583,7 +606,14 @@
 						</div>
 					</div>
 
-					{#if tiers.length > 0}
+					{#if tiersFailed}
+						<InlineRetry
+							class="mt-4"
+							message="Couldn't load your membership plans."
+							detail="Retry before publishing a new plan so you don't create a duplicate."
+							onRetry={retryTiers}
+						/>
+					{:else if tiers.length > 0}
 						<div class="mt-4 space-y-2.5">
 							{#each tiers as tier (tier._id)}
 								<div class="flex flex-col gap-3 rounded-2xl border border-black/8 bg-[#FAFAFC] p-4 sm:flex-row sm:items-center sm:justify-between">

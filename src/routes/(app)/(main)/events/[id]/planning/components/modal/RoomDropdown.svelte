@@ -56,7 +56,10 @@
 			} catch (e: any) { toast.error(e.message || 'Failed to toggle chat'); }
 		} else if (action === 'copyLink') {
 			const link = room?.roomLink || `https://rondwell.com/event/${eventId}/room/${room?.id}`;
-			navigator.clipboard.writeText(link).then(() => { linkCopied = true; setTimeout(() => (linkCopied = false), 2000); });
+			navigator.clipboard
+				.writeText(link)
+				.then(() => { linkCopied = true; setTimeout(() => (linkCopied = false), 2000); })
+				.catch(() => toast.error('Could not copy the room link'));
 		} else if (action === 'viewCommunity') {
 			// The community lives on the public event page, keyed by the community
 			// service's channel id — not the event-room id.
@@ -94,6 +97,20 @@
 		showDeleteConfirm = false; open = false;
 	}
 
+	/**
+	 * Escape closes the menu, including a pending confirm step. `close` lets the
+	 * parent clear its own open-state, which this one-way `open` prop can't do.
+	 */
+	function handleKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || !open) return;
+		event.preventDefault();
+		showDeactivateConfirm = false;
+		showDeleteConfirm = false;
+		open = false;
+		dispatch('close');
+		buttonEl?.focus();
+	}
+
 	function updatePosition() {
 		if (!dropdownEl || !buttonEl) return;
 		const r = buttonEl.getBoundingClientRect();
@@ -109,27 +126,29 @@
 	});
 </script>
 
+<svelte:window on:keydown={handleKeydown} />
+
 {#if open}
 	<div bind:this={dropdownEl} class="custom-scrollbar absolute right-0 z-50 w-64 rounded-xl bg-white p-2 text-[15px] text-[#768387] shadow-lg" class:bottom-full={positionAbove} class:top-full={!positionAbove} style="margin-top: 8px; margin-bottom: 8px;">
 		{#if showDeactivateConfirm}
 			<div class="p-3">
 				<p class="mb-2 text-sm text-gray-700">Deactivate <span class="font-medium">{room?.name}</span>? Sessions will still exist but won't be accessible via this room.</p>
 				<div class="flex gap-2">
-					<button on:click={() => { showDeactivateConfirm = false; open = false; }} class="rounded-md bg-gray-100 px-3 py-1.5 text-sm">Cancel</button>
-					<button on:click={confirmDeactivate} class="rounded-md bg-black px-3 py-1.5 text-sm text-white">Deactivate</button>
+					<button type="button" on:click={() => { showDeactivateConfirm = false; open = false; }} class="min-h-[44px] rounded-md bg-gray-100 px-3 py-1.5 text-sm">Cancel</button>
+					<button type="button" on:click={confirmDeactivate} class="min-h-[44px] rounded-md bg-black px-3 py-1.5 text-sm text-white">Deactivate</button>
 				</div>
 			</div>
 		{:else if showDeleteConfirm}
 			<div class="p-3">
 				<p class="mb-2 text-sm text-gray-700">Delete <span class="font-medium">{room?.name}</span>? This will also remove all assigned sessions. This cannot be undone.</p>
 				<div class="flex gap-2">
-					<button on:click={() => { showDeleteConfirm = false; open = false; }} class="rounded-md bg-gray-100 px-3 py-1.5 text-sm">Cancel</button>
-					<button on:click={confirmDelete} class="rounded-md bg-red-600 px-3 py-1.5 text-sm text-white">Delete Room</button>
+					<button type="button" on:click={() => { showDeleteConfirm = false; open = false; }} class="min-h-[44px] rounded-md bg-gray-100 px-3 py-1.5 text-sm">Cancel</button>
+					<button type="button" on:click={confirmDelete} class="min-h-[44px] rounded-md bg-red-600 px-3 py-1.5 text-sm text-white">Delete Room</button>
 				</div>
 			</div>
 		{:else}
 			{#each filteredItems as item}
-				<button on:click={() => handleAction(item.action)} class="flex w-full cursor-pointer items-center justify-between rounded-md p-2 hover:bg-[#EBECED] {item.danger ? 'text-red-500' : ''}">
+				<button type="button" on:click={() => handleAction(item.action)} class="flex w-full cursor-pointer items-center justify-between rounded-md p-2 hover:bg-[#EBECED] {item.danger ? 'text-red-500' : ''}">
 					<span class="flex items-center gap-2">
 						<Icon icon={item.icon} class="text-lg" />
 						{item.label}

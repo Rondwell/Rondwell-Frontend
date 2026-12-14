@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
 	import { onMount } from 'svelte';
 
 	export let visible = false;
@@ -20,7 +21,16 @@
 </script>
 
 {#if visible}
-	<div class="ai-overlay fixed inset-0 z-[9999] flex flex-col items-center justify-center">
+	<!-- Blocking progress screen: nothing to cancel, so no Escape or close
+	     control. The action still pins page scroll and keeps focus here. -->
+	<div
+		use:modal={{ closeOnEscape: false, initialFocus: false }}
+		class="ai-overlay fixed inset-0 z-[9999] flex flex-col items-center justify-center"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="ai-loading-message"
+		aria-busy="true"
+	>
 		<!-- Gradient highlight orbs -->
 		<div class="highlight highlight-1"></div>
 		<div class="highlight highlight-2"></div>
@@ -90,10 +100,17 @@
 			</div>
 
 			<!-- Message -->
-			<p class="message-text mt-2 text-base font-medium text-[#555]" class:mounted>{message}</p>
+			<p
+				id="ai-loading-message"
+				class="message-text mt-2 text-base font-medium text-[#555]"
+				class:mounted
+				role="status"
+			>
+				{message}
+			</p>
 
 			<!-- Animated dots -->
-			<div class="mt-6 flex items-center gap-2.5">
+			<div class="mt-6 flex items-center gap-2.5" aria-hidden="true">
 				<span class="dot dot-1"></span>
 				<span class="dot dot-2"></span>
 				<span class="dot dot-3"></span>

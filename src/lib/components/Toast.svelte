@@ -11,15 +11,29 @@
   };
 
   const styles: Record<ToastType, string> = {
-    success: 'bg-emerald-50 border-emerald-400 text-emerald-800 dark:bg-emerald-900/30 dark:border-emerald-500 dark:text-emerald-300',
-    error:   'bg-red-50 border-red-400 text-red-800 dark:bg-red-900/30 dark:border-red-500 dark:text-red-300',
-    warning: 'bg-amber-50 border-amber-400 text-amber-800 dark:bg-amber-900/30 dark:border-amber-500 dark:text-amber-300',
-    info:    'bg-blue-50 border-blue-400 text-blue-800 dark:bg-blue-900/30 dark:border-blue-500 dark:text-blue-300',
+    success: 'bg-emerald-50 border-emerald-500 text-emerald-950',
+    error:   'bg-red-50 border-red-500 text-red-950',
+    warning: 'bg-amber-50 border-amber-500 text-amber-950',
+    info:    'bg-blue-50 border-blue-500 text-blue-950',
+  };
+
+  const iconStyles: Record<ToastType, string> = {
+    success: 'text-emerald-600',
+    error:   'text-red-600',
+    warning: 'text-amber-600',
+    info:    'text-blue-600',
+  };
+
+  const dismissStyles: Record<ToastType, string> = {
+    success: 'text-emerald-800/80 hover:text-emerald-950',
+    error:   'text-red-800/80 hover:text-red-950',
+    warning: 'text-amber-800/80 hover:text-amber-950',
+    info:    'text-blue-800/80 hover:text-blue-950',
   };
 </script>
 
 <div
-  class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[9999] flex flex-col items-center gap-2 w-full max-w-md pointer-events-none px-4"
+  class="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 left-1/2 -translate-x-1/2 z-[9999] flex flex-col items-center gap-2 w-full max-w-md pointer-events-none px-4"
   aria-live="polite"
   aria-atomic="false"
 >
@@ -28,14 +42,14 @@
       animate:flip={{ duration: 200 }}
       in:fly={{ y: 20, duration: 250 }}
       out:fade={{ duration: 200 }}
-      class="pointer-events-auto flex items-start gap-3 rounded-xl border px-4 py-3 shadow-lg text-sm font-medium {styles[toast.type]}"
+      class="pointer-events-auto flex w-full items-start gap-3 rounded-xl border px-4 py-3 text-sm font-medium shadow-[0_12px_32px_-4px_rgba(15,23,42,0.2)] ring-1 ring-black/5 {styles[toast.type]}"
       role="alert"
     >
-      <span class="mt-0.5 shrink-0">{@html icons[toast.type]}</span>
+      <span class="mt-0.5 shrink-0 {iconStyles[toast.type]}">{@html icons[toast.type]}</span>
       <span class="flex-1 leading-snug">{toast.message}</span>
       <button
         on:click={() => removeToast(toast.id)}
-        class="shrink-0 opacity-60 hover:opacity-100 transition-opacity ml-1"
+        class="shrink-0 transition-colors ml-1 {dismissStyles[toast.type]}"
         aria-label="Dismiss"
       >
         <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>

@@ -13,6 +13,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Icon from '@iconify/svelte';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { toast } from '$lib/stores/toast.store';
 	import { cleanErrorMessage } from '$lib/utils/errorMessage';
 	import { formatMoney, majorToKobo, koboToMajor } from '$lib/utils/money';
@@ -131,6 +132,9 @@
 	$: settledRows = rows.filter((r) => r.status === 'COMPLETED');
 	$: unthanked = settledRows.filter((r) => !r.thankYouSentAt);
 	$: displayCurrency = settledRows[0]?.currency ?? currency;
+	// The tiles read "—" until the rollup has actually arrived; ₦0 is a real
+	// figure and must not stand in for "still loading" or "failed to load".
+	$: rollupKnown = !loadingRows && !loadError;
 
 	async function thankOne(row: ContributionRow) {
 		if (row.thankYouSentAt) return;
@@ -191,9 +195,10 @@
 			</div>
 			{#if unthanked.length > 0}
 				<button
+					type="button"
 					on:click={thankAll}
 					disabled={bulkThanking}
-					class="flex items-center gap-1.5 rounded-md bg-[#F31A7C] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[#d81869] disabled:opacity-50"
+					class="flex min-h-[44px] items-center gap-1.5 rounded-md bg-[#F31A7C] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[#d81869] disabled:opacity-50"
 				>
 					<Icon icon="mdi:email-heart-outline" class="text-base" />
 					{bulkThanking ? 'Sending…' : `Thank all (${unthanked.length})`}
@@ -205,24 +210,24 @@
 			<div class="rounded-xl bg-[#FDFDFD] p-4 shadow-sm">
 				<p class="text-xs text-[#83808D]">Gross</p>
 				<p class="mt-1 text-lg font-semibold">
-					{formatMoney(rsvpRollup?.gross ?? 0, displayCurrency)}
+					{rollupKnown ? formatMoney(rsvpRollup?.gross ?? 0, displayCurrency) : '—'}
 				</p>
 			</div>
 			<div class="rounded-xl bg-[#FDFDFD] p-4 shadow-sm">
 				<p class="text-xs text-[#83808D]">Platform fee</p>
 				<p class="mt-1 text-lg font-semibold">
-					{formatMoney(rsvpRollup?.platformFee ?? 0, displayCurrency)}
+					{rollupKnown ? formatMoney(rsvpRollup?.platformFee ?? 0, displayCurrency) : '—'}
 				</p>
 			</div>
 			<div class="rounded-xl bg-[#FDFDFD] p-4 shadow-sm">
 				<p class="text-xs text-[#83808D]">Net to you</p>
-				<p class="mt-1 text-lg font-semibold text-[#3CBD2C]">
-					{formatMoney(rsvpRollup?.net ?? 0, displayCurrency)}
+				<p class="mt-1 text-lg font-semibold {rollupKnown ? 'text-[#3CBD2C]' : ''}">
+					{rollupKnown ? formatMoney(rsvpRollup?.net ?? 0, displayCurrency) : '—'}
 				</p>
 			</div>
 			<div class="rounded-xl bg-[#FDFDFD] p-4 shadow-sm">
 				<p class="text-xs text-[#83808D]">Contributors</p>
-				<p class="mt-1 text-lg font-semibold">{rsvpRollup?.count ?? 0}</p>
+				<p class="mt-1 text-lg font-semibold">{rollupKnown ? (rsvpRollup?.count ?? 0) : '—'}</p>
 			</div>
 		</div>
 
@@ -233,7 +238,7 @@
 				{/each}
 			</div>
 		{:else if loadError}
-			<div class="rounded-lg bg-red-50 p-4 text-sm text-red-600">{loadError}</div>
+			<InlineRetry message="Couldn't load contributions" detail={loadError} onRetry={loadRows} />
 		{:else if settledRows.length === 0}
 			<div class="rounded-xl border border-dashed border-gray-200 p-8 text-center">
 				<p class="text-sm font-medium text-gray-700">No contributions yet</p>
@@ -244,7 +249,54 @@
 				</p>
 			</div>
 		{:else}
-			<div class="overflow-x-auto rounded-xl bg-[#FDFDFD] shadow-sm">
+			<!-- Phones get one card per gift with the same fields and action; the
+			     table needs 640px and would otherwise scroll sideways. -->
+			<ul class="space-y-2 md:hidden">
+				{#each settledRows as row (row._id)}
+					<li class="rounded-xl bg-[#FDFDFD] p-4 text-sm shadow-sm">
+						<div class="flex items-start justify-between gap-3">
+							<div class="min-w-0">
+								<p class="truncate font-medium text-gray-900">{row.contributorName}</p>
+								<p class="truncate text-xs text-[#83808D]">{row.contributorEmail}</p>
+							</div>
+							<div class="shrink-0 text-right">
+								<p class="font-medium">{formatMoney(row.amountKobo, row.currency)}</p>
+								<p class="text-xs text-[#83808D]">net {formatMoney(row.netKobo, row.currency)}</p>
+							</div>
+						</div>
+						{#if row.isAnonymous}
+							<span
+								class="mt-2 inline-block rounded bg-[#EBECED] px-1.5 py-0.5 text-[10px] text-[#5D646F]"
+								title="Hidden on the public page — you can still see it so you can say thank you"
+							>
+								Anonymous publicly
+							</span>
+						{/if}
+						{#if row.message}
+							<p class="mt-2 break-words text-[#5D646F]">{row.message}</p>
+						{/if}
+						<div class="mt-3 flex items-center justify-between gap-3">
+							<span class="text-xs text-[#83808D]">{fmtDate(row.paidAt)}</span>
+							{#if row.thankYouSentAt}
+								<span class="inline-flex items-center gap-1 text-xs text-[#3CBD2C]">
+									<Icon icon="mdi:check-circle-outline" class="text-sm" />
+									Thanked
+								</span>
+							{:else}
+								<button
+									type="button"
+									on:click={() => thankOne(row)}
+									disabled={thanking.has(row._id)}
+									class="min-h-[44px] rounded-md bg-[#EBECED] px-3 py-2 text-xs font-medium text-[#5D646F] transition-colors hover:bg-gray-200 disabled:opacity-50"
+								>
+									{thanking.has(row._id) ? 'Sending…' : 'Send thank-you'}
+								</button>
+							{/if}
+						</div>
+					</li>
+				{/each}
+			</ul>
+			<div class="hidden overflow-x-auto rounded-xl bg-[#FDFDFD] shadow-sm md:block">
 				<table class="w-full min-w-[640px] text-left text-sm">
 					<thead class="border-b border-gray-100 text-xs text-[#83808D]">
 						<tr>
@@ -290,6 +342,7 @@
 										</span>
 									{:else}
 										<button
+											type="button"
 											on:click={() => thankOne(row)}
 											disabled={thanking.has(row._id)}
 											class="rounded-md bg-[#EBECED] px-2.5 py-1.5 text-xs font-medium text-[#5D646F] transition-colors hover:bg-gray-200 disabled:opacity-50"
@@ -448,9 +501,10 @@
 		</div>
 
 		<button
+			type="button"
 			on:click={saveSettings}
 			disabled={saving}
-			class="mt-5 rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-gray-800 disabled:opacity-50"
+			class="mt-5 min-h-[44px] rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-gray-800 disabled:opacity-50"
 		>
 			{saving ? 'Saving…' : 'Save contribution settings'}
 		</button>

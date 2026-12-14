@@ -1,13 +1,21 @@
+<script module lang="ts">
+	let instanceCount = 0;
+</script>
+
 <script lang="ts">
+	import { modal } from '$lib/actions/modal';
+	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { inviteExhibitorByEmail, inviteExhibitorByProfile, inviteSpeakerByEmail, inviteSpeakerByProfile, inviteVendorByEmail, inviteVendorByProfile, manualAddExhibitor, manualAddSpeaker, manualAddVendor, searchRondwellProfiles } from '$lib/services/event.services';
 	import { getVendorPublicProducts } from '$lib/services/vendor.services';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
 	import { toast } from '$lib/stores/toast.store';
 	import { cleanErrorMessage } from '$lib/utils/errorMessage';
+	import { reportNonFatal } from '$lib/utils/reportNonFatal';
 	import Icon from '@iconify/svelte';
 	import { createEventDispatcher } from 'svelte';
 
 	const dispatch = createEventDispatcher();
+	const uid = `add-participant-${++instanceCount}`;
 
 	// Detects the backend's "already added / already invited" error so we can
 	// surface a friendly toast instead of a raw error string.
@@ -32,12 +40,14 @@
 	let searchingRondwell = false;
 	let searchTimer: ReturnType<typeof setTimeout>;
 	let hasSearched = false;
+	let searchError = false;
 
 	// VENDOR-only: browse a vendor's products/services (with pricing) and pick
 	// one to invite them against — the invite doubles as a request-for-quote.
 	let expandedVendor: string | null = null;
 	let vendorProducts: Record<string, any[]> = {};
 	let loadingProducts: Record<string, boolean> = {};
+	let productsError: Record<string, boolean> = {};
 	let selectedProduct: Record<string, any> = {};
 
 	function productPrice(p: any): number | undefined {
@@ -53,19 +63,25 @@
 		return formatMoney(majorToKobo(amt, ccy), ccy);
 	}
 
+	async function loadVendorProducts(vendorId: string) {
+		loadingProducts = { ...loadingProducts, [vendorId]: true };
+		productsError = { ...productsError, [vendorId]: false };
+		try {
+			vendorProducts = { ...vendorProducts, [vendorId]: await getVendorPublicProducts(vendorId) };
+		} catch (e) {
+			// Not cached, so the retry (or re-expanding) fetches again instead of
+			// showing "no public products" for a vendor whose catalogue failed to load.
+			reportNonFatal('participants:add-vendor-products', e, { vendorId });
+			productsError = { ...productsError, [vendorId]: true };
+		} finally {
+			loadingProducts = { ...loadingProducts, [vendorId]: false };
+		}
+	}
+
 	async function toggleVendorProducts(vendorId: string) {
 		if (expandedVendor === vendorId) { expandedVendor = null; return; }
 		expandedVendor = vendorId;
-		if (!vendorProducts[vendorId]) {
-			loadingProducts = { ...loadingProducts, [vendorId]: true };
-			try {
-				vendorProducts = { ...vendorProducts, [vendorId]: await getVendorPublicProducts(vendorId) };
-			} catch {
-				vendorProducts = { ...vendorProducts, [vendorId]: [] };
-			} finally {
-				loadingProducts = { ...loadingProducts, [vendorId]: false };
-			}
-		}
+		if (!vendorProducts[vendorId]) await loadVendorProducts(vendorId);
 	}
 
 	function chooseProduct(vendorId: string, product: any) {
@@ -82,6 +98,11 @@
 	// Single source of truth for "an action is in flight" so the footer button
 	// shows a spinner + disabled state consistently across all three tabs.
 	$: busy = inviting || manualAdding;
+
+	function close() {
+		if (busy) return;
+		open = false;
+	}
 
 	// Email invite form
 	let emailFirstName = '';
@@ -222,14 +243,19 @@
 		if (!searchQuery.trim()) {
 			rondwellSpeakers = [];
 			hasSearched = false;
+			searchError = false;
 			return;
 		}
 		searchingRondwell = true;
 		hasSearched = true;
+		searchError = false;
 		try {
 			rondwellSpeakers = await searchRondwellProfiles(eventId, searchQuery.trim(), roleKey);
-		} catch {
+		} catch (e) {
+			// A failed search must not read as "no profiles found".
+			reportNonFatal('participants:add-search', e, { role: roleKey });
 			rondwellSpeakers = [];
+			searchError = true;
 		} finally {
 			searchingRondwell = false;
 		}
@@ -344,13 +370,28 @@
 </script>
 
 {#if open}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
-		<div class="animate-fadeIn flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-[#FDFCFB] px-4 py-5 shadow-xl md:p-6">
+	<div
+		use:modal={{ onClose: close, closeOnEscape: !busy, disabled: busy }}
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="{uid}-title"
+	>
+		<button
+			type="button"
+			data-modal-backdrop
+			tabindex="-1"
+			aria-label="Close dialog"
+			class="fixed inset-0 cursor-default"
+			disabled={busy}
+			on:click={close}
+		></button>
+		<div class="animate-fadeIn relative z-10 flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-[#FDFCFB] px-4 py-5 shadow-xl md:p-6">
 			<!-- Modal Header -->
 			<div class="relative flex w-full flex-shrink-0 flex-col items-center">
 				<div class="mb-2 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100">
 					<div class="flex h-10 w-10 items-center justify-center rounded-full bg-white shadow-2xl">
-						<svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+						<svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 							<path d="M19.2529 25.4017L21.2796 27.4283L25.3329 23.375" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 							<path d="M16.2135 14.4907C16.0801 14.4774 15.9201 14.4774 15.7735 14.4907C12.6001 14.3841 10.0801 11.7841 10.0801 8.58406C10.0668 5.3174 12.7201 2.66406 15.9868 2.66406C19.2535 2.66406 21.9068 5.3174 21.9068 8.58406C21.9068 11.7841 19.3735 14.3841 16.2135 14.4907Z" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 							<path d="M15.9867 29.077C13.5601 29.077 11.1467 28.4636 9.30672 27.237C6.08005 25.077 6.08005 21.557 9.30672 19.4103C12.9734 16.957 18.9867 16.957 22.6534 19.4103" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -358,10 +399,18 @@
 					</div>
 				</div>
 
-				<h2 class="text-xl font-semibold text-gray-800">Add {participant} to {eventTitle || 'Event'}</h2>
+				<h2 id="{uid}-title" class="text-xl font-semibold text-gray-800">Add {participant} to {eventTitle || 'Event'}</h2>
 				<p class="text-sm text-gray-500">Provide details of {participantLowerCase} to proceed.</p>
-				<button class="absolute top-0 right-0 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[#EBECED] text-xl leading-none text-gray-700" on:click={() => (open = false)}>
-					<Icon icon="mdi:close" class="text-lg font-bold" />
+				<button
+					type="button"
+					aria-label="Close"
+					disabled={busy}
+					class="absolute -top-1.5 -right-1.5 flex h-11 w-11 cursor-pointer items-center justify-center rounded-full disabled:opacity-50"
+					on:click={close}
+				>
+					<span class="flex h-8 w-8 items-center justify-center rounded-full bg-[#EBECED] text-xl leading-none text-gray-700">
+						<Icon icon="mdi:close" class="text-lg font-bold" />
+					</span>
 				</button>
 			</div>
 
@@ -369,7 +418,7 @@
 			<div class="mt-4 flex-shrink-0 overflow-hidden border-t pt-4">
 				<div class="custom-scrollbar flex items-center gap-2 overflow-x-auto rounded-lg bg-white p-1 shadow-xs">
 					{#each tabs as t}
-						<button class="flex-shrink-0 rounded-md px-3 py-2 text-xs font-medium transition-all {activeTab === t.id ? 'bg-[#EBECED] text-black' : ' text-gray-400 '}" on:click={() => (activeTab = t.id)}>
+						<button type="button" aria-pressed={activeTab === t.id} class="flex-shrink-0 rounded-md px-3 py-2 text-xs font-medium transition-all {activeTab === t.id ? 'bg-[#EBECED] text-black' : ' text-gray-400 '}" on:click={() => (activeTab = t.id)}>
 							{t.label}
 						</button>
 					{/each}
@@ -395,22 +444,22 @@
 
 						<div class="mt-4 flex w-full flex-wrap items-center gap-3">
 							<div>
-								<label class="flex text-gray-900" for="email_first_name">{participant}'s First Name <span class="text-blue-600">*</span></label>
-								<input id="email_first_name" type="text" placeholder="James" bind:value={emailFirstName} class="mt-2 rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
+								<label class="flex text-gray-900" for="{uid}-email-first-name">{participant}'s First Name <span class="text-blue-600">*</span></label>
+								<input id="{uid}-email-first-name" type="text" placeholder="James" bind:value={emailFirstName} class="mt-2 rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
 							</div>
 							<div>
-								<label class="flex text-gray-900" for="email_last_name">{participant}'s Last Name <span class="text-blue-600">*</span></label>
-								<input id="email_last_name" type="text" placeholder="Brown" bind:value={emailLastName} class="mt-2 rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
+								<label class="flex text-gray-900" for="{uid}-email-last-name">{participant}'s Last Name <span class="text-blue-600">*</span></label>
+								<input id="{uid}-email-last-name" type="text" placeholder="Brown" bind:value={emailLastName} class="mt-2 rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
 							</div>
 							<div>
-								<label class="flex text-gray-900" for="email_address">{participant}'s Email Address <span class="text-blue-600">*</span></label>
-								<input id="email_address" type="email" placeholder="jamesbrown@email.com" bind:value={emailAddress} class="mt-2 rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
+								<label class="flex text-gray-900" for="{uid}-email-address">{participant}'s Email Address <span class="text-blue-600">*</span></label>
+								<input id="{uid}-email-address" type="email" placeholder="jamesbrown@email.com" bind:value={emailAddress} class="mt-2 rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
 							</div>
 						</div>
 
 						<div class="mt-6">
-							<label class="flex text-gray-900" for="email_message">Personal Message <span class="ml-1 text-gray-700">(Optional)</span></label>
-							<textarea id="email_message" placeholder="Add a personalized note for the {participantLowerCase}..." rows="4" bind:value={emailMessage} class="mt-2 w-full resize-none rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs"></textarea>
+							<label class="flex text-gray-900" for="{uid}-email-message">Personal Message <span class="ml-1 text-gray-700">(Optional)</span></label>
+							<textarea id="{uid}-email-message" placeholder="Add a personalized note for the {participantLowerCase}..." rows="4" bind:value={emailMessage} class="mt-2 w-full resize-none rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs"></textarea>
 							<p class="flex items-center gap-1 text-xs font-light text-gray-500">
 								<img src="/information-fill.svg" alt="" />
 								They will receive an email to join your event. If they have a Rondwell Speaker profile, they can link it.
@@ -428,12 +477,12 @@
 						</h3>
 						<div class="mb-4 flex items-center gap-2">
 							<div class="relative w-full max-w-xl">
-								<input type="text" bind:value={searchQuery} on:input={onSearchInput} on:keydown={(e) => e.key === 'Enter' && handleSearchRondwell()} placeholder="Search by email, or {participantLowerCase} name / keyword..." class="h-[43px] w-full rounded-lg bg-[#FFFFFF] py-2 pr-4 pl-10 text-[#616265] focus:ring-0 focus:outline-none" />
+								<input type="text" aria-label="Search Rondwell {participantLowerCase} profiles" bind:value={searchQuery} on:input={onSearchInput} on:keydown={(e) => e.key === 'Enter' && handleSearchRondwell()} placeholder="Search by email, or {participantLowerCase} name / keyword..." class="h-[43px] w-full rounded-lg bg-[#FFFFFF] py-2 pr-4 pl-10 text-[#616265] focus:ring-0 focus:outline-none" />
 								<span class="absolute top-2.5 left-3 text-gray-400">
-									<img src="/search-favorite.png" alt="search icon" class="h-5 w-5" />
+									<img src="/search-favorite.png" alt="" class="h-5 w-5" />
 								</span>
 							</div>
-							<button on:click={handleSearchRondwell} class="flex flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
+							<button type="button" on:click={handleSearchRondwell} class="flex min-h-[43px] flex-shrink-0 cursor-pointer items-center gap-2 rounded-md bg-[#EBECED] px-3 py-2 text-xs text-[#616265] md:text-sm">
 								{searchingRondwell ? 'Searching...' : 'Search'}
 							</button>
 						</div>
@@ -445,13 +494,23 @@
 									<div class="flex items-start justify-between gap-2 p-3 md:flex-row md:items-center {speaker.alreadyInvited ? 'opacity-60' : 'hover:bg-gray-50'}">
 										<div class="flex flex-col gap-2 md:flex-row md:items-center">
 											<div class="flex items-center gap-2">
-												<button on:click={() => toggleSelect(speakerId)} disabled={speaker.alreadyInvited} class="flex h-5 w-5 items-center justify-center rounded-full border-2 {speaker.alreadyInvited ? 'cursor-not-allowed border-gray-200 bg-gray-100' : selectedS.includes(speakerId) ? 'bg-black' : 'border-gray-300'}">
-													{#if selectedS.includes(speakerId) && !speaker.alreadyInvited}
-														<Icon icon="mdi:tick" class="text-2xl text-white" />
-													{/if}
+												<button
+													type="button"
+													role="checkbox"
+													aria-checked={selectedS.includes(speakerId) && !speaker.alreadyInvited}
+													aria-label="Select {speaker.name || 'Unknown'}"
+													on:click={() => toggleSelect(speakerId)}
+													disabled={speaker.alreadyInvited}
+													class="-m-3 flex h-11 w-11 shrink-0 items-center justify-center disabled:cursor-not-allowed"
+												>
+													<span class="flex h-5 w-5 items-center justify-center rounded-full border-2 {speaker.alreadyInvited ? 'border-gray-200 bg-gray-100' : selectedS.includes(speakerId) ? 'bg-black' : 'border-gray-300'}">
+														{#if selectedS.includes(speakerId) && !speaker.alreadyInvited}
+															<Icon icon="mdi:tick" class="text-2xl text-white" />
+														{/if}
+													</span>
 												</button>
 												<div class="flex items-center gap-2">
-													<div class="flex h-8 w-8 items-center justify-center rounded-full bg-purple-100 text-sm font-medium text-purple-600">
+													<div class="flex h-8 w-8 items-center justify-center rounded-full bg-purple-100 text-sm font-medium text-purple-600" aria-hidden="true">
 														{(speaker.name || 'S').charAt(0)}
 													</div>
 													<div class="font-medium">{speaker.name || 'Unknown'}</div>
@@ -473,13 +532,14 @@
 														{selectedProduct[speakerId].productName} · {productPriceLabel(selectedProduct[speakerId])}
 													</span>
 												{/if}
-												<button type="button" on:click={() => toggleVendorProducts(speakerId)} class="flex items-center gap-1 rounded-md bg-[#EBECED] px-2.5 py-1 text-xs font-medium text-[#616265] hover:bg-gray-300">
+												<button type="button" aria-expanded={expandedVendor === speakerId} on:click={() => toggleVendorProducts(speakerId)} class="flex items-center gap-1 rounded-md bg-[#EBECED] px-2.5 py-1 text-xs font-medium text-[#616265] hover:bg-gray-300">
 													<Icon icon="mdi:package-variant-closed" class="text-sm" />
 													{expandedVendor === speakerId ? 'Hide' : 'Products'}
 												</button>
 											{:else}
+												<!-- Expertise tags are labels, not actions (they never had a handler). -->
 												{#each (speaker.expertise || []).slice(0, 2) as tag}
-													<button class="rounded-md bg-gray-200 px-3 py-1 text-gray-400">{tag}</button>
+													<span class="inline-block rounded-md bg-gray-200 px-3 py-1 text-gray-400">{tag}</span>
 												{/each}
 											{/if}
 										</div>
@@ -489,16 +549,20 @@
 										<div class="border-t bg-gray-50 p-3">
 											{#if loadingProducts[speakerId]}
 												<p class="py-3 text-center text-xs text-gray-400">Loading products &amp; services…</p>
+											{:else if productsError[speakerId]}
+												<div class="py-2 text-center">
+													<InlineRetry compact message="Couldn't load this vendor's products." onRetry={() => loadVendorProducts(speakerId)} />
+												</div>
 											{:else if (vendorProducts[speakerId] || []).length === 0}
 												<p class="py-3 text-center text-xs text-gray-400">This vendor has no public products or services yet. You can still invite them and they'll send you an invoice.</p>
 											{:else}
 												<p class="mb-2 text-xs font-medium text-gray-500">Select a product / service to request a quote for:</p>
 												<div class="space-y-2">
 													{#each vendorProducts[speakerId] as product (product._id)}
-														<button type="button" on:click={() => chooseProduct(speakerId, product)} class="flex w-full items-center gap-3 rounded-lg border bg-white p-2 text-left transition {selectedProduct[speakerId]?._id === product._id ? 'border-[#DB3EC6] ring-1 ring-[#DB3EC6]' : 'border-gray-200 hover:border-gray-300'}">
+														<button type="button" aria-pressed={selectedProduct[speakerId]?._id === product._id} on:click={() => chooseProduct(speakerId, product)} class="flex w-full items-center gap-3 rounded-lg border bg-white p-2 text-left transition {selectedProduct[speakerId]?._id === product._id ? 'border-[#DB3EC6] ring-1 ring-[#DB3EC6]' : 'border-gray-200 hover:border-gray-300'}">
 															<div class="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-gray-100">
 																{#if product.media?.[0]?.url}
-																	<img src={product.media[0].url} alt={product.productName} class="h-full w-full object-cover" />
+																	<img src={product.media[0].url} alt="" class="h-full w-full object-cover" />
 																{:else}
 																	<div class="flex h-full w-full items-center justify-center"><Icon icon="mdi:image-outline" class="h-5 w-5 text-gray-300" /></div>
 																{/if}
@@ -519,6 +583,8 @@
 									{/if}
 								{/each}
 							</div>
+						{:else if searchError && !searchingRondwell}
+							<InlineRetry class="my-4" message="Search is unavailable right now." detail="We couldn't reach Rondwell profiles. Try again in a moment." onRetry={handleSearchRondwell} />
 						{:else}
 							<p class="py-8 text-center text-sm text-gray-400">
 								{searchingRondwell
@@ -549,44 +615,44 @@
 
 						<div class="mt-4 flex w-full flex-wrap items-center gap-3">
 							<div>
-								<label class="flex text-gray-900" for="manual_first_name">{participant}'s First Name <span class="text-blue-600">*</span></label>
-								<input id="manual_first_name" type="text" placeholder="James" bind:value={manualFirstName} class="mt-2 rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
+								<label class="flex text-gray-900" for="{uid}-manual-first-name">{participant}'s First Name <span class="text-blue-600">*</span></label>
+								<input id="{uid}-manual-first-name" type="text" placeholder="James" bind:value={manualFirstName} class="mt-2 rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
 							</div>
 							<div>
-								<label class="flex text-gray-900" for="manual_last_name">{participant}'s Last Name <span class="text-blue-600">*</span></label>
-								<input id="manual_last_name" type="text" placeholder="Brown" bind:value={manualLastName} class="mt-2 rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
+								<label class="flex text-gray-900" for="{uid}-manual-last-name">{participant}'s Last Name <span class="text-blue-600">*</span></label>
+								<input id="{uid}-manual-last-name" type="text" placeholder="Brown" bind:value={manualLastName} class="mt-2 rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
 							</div>
 							<div>
-								<label class="flex text-gray-900" for="manual_email">{participant}'s Email <span class="ml-1 text-gray-700">(Optional)</span></label>
-								<input id="manual_email" type="email" placeholder="jamesbrown@email.com" bind:value={manualEmail} class="mt-2 rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
+								<label class="flex text-gray-900" for="{uid}-manual-email">{participant}'s Email <span class="ml-1 text-gray-700">(Optional)</span></label>
+								<input id="{uid}-manual-email" type="email" placeholder="jamesbrown@email.com" bind:value={manualEmail} class="mt-2 rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
 							</div>
 						</div>
 
 						<div class="mt-6">
-							<label class="flex text-gray-900" for="manual_bio">{participant} Bio <span class="ml-1 text-gray-700">(Optional)</span></label>
-							<textarea id="manual_bio" placeholder="Brief bio for the {participantLowerCase}..." rows="4" bind:value={manualBio} class="mt-2 w-full resize-none rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs"></textarea>
+							<label class="flex text-gray-900" for="{uid}-manual-bio">{participant} Bio <span class="ml-1 text-gray-700">(Optional)</span></label>
+							<textarea id="{uid}-manual-bio" placeholder="Brief bio for the {participantLowerCase}..." rows="4" bind:value={manualBio} class="mt-2 w-full resize-none rounded-sm bg-[#FFFFFF] px-3 py-2 shadow-xs"></textarea>
 						</div>
 
 						<div class="mt-6 flex w-full flex-wrap items-center gap-3">
 							<div>
-								<label class="flex text-gray-900" for="manual_linkedin">LinkedIn</label>
+								<label class="flex text-gray-900" for="{uid}-manual-linkedin">LinkedIn</label>
 								<div class="mt-2 flex items-center">
 									<div class="rounded-l-sm border-r bg-[#FFFFFF] p-2 text-gray-600 shadow-xs">linkedin.com/</div>
-									<input id="manual_linkedin" placeholder="username" bind:value={manualLinkedin} class="rounded-r-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
+									<input id="{uid}-manual-linkedin" placeholder="username" bind:value={manualLinkedin} class="rounded-r-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
 								</div>
 							</div>
 							<div>
-								<label class="flex text-gray-900" for="manual_twitter">X</label>
+								<label class="flex text-gray-900" for="{uid}-manual-twitter">X</label>
 								<div class="mt-2 flex items-center">
 									<div class="rounded-l-sm border-r bg-[#FFFFFF] p-2 text-gray-600 shadow-xs">x.com/</div>
-									<input id="manual_twitter" placeholder="username" bind:value={manualTwitter} class="rounded-r-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
+									<input id="{uid}-manual-twitter" placeholder="username" bind:value={manualTwitter} class="rounded-r-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
 								</div>
 							</div>
 							<div>
-								<label class="flex text-gray-900" for="manual_website">Website URL</label>
+								<label class="flex text-gray-900" for="{uid}-manual-website">Website URL</label>
 								<div class="mt-2 flex items-center">
 									<div class="rounded-l-sm border-r bg-[#FFFFFF] px-3 py-2 text-gray-600 shadow-xs">https://</div>
-									<input id="manual_website" placeholder="www.example.com" bind:value={manualWebsite} class="rounded-r-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
+									<input id="{uid}-manual-website" placeholder="www.example.com" bind:value={manualWebsite} class="rounded-r-sm bg-[#FFFFFF] px-3 py-2 shadow-xs" />
 								</div>
 							</div>
 						</div>
@@ -595,8 +661,8 @@
 			</div>
 
 			<div class="mt-4 flex flex-shrink-0 items-center gap-2">
-				<button on:click={() => (open = false)} disabled={busy} class="rounded-md bg-white px-4 py-2 text-gray-600 shadow-xs disabled:opacity-50">Cancel</button>
-				<button on:click={handleSubmit} disabled={busy} class="flex items-center justify-center gap-2 rounded-md bg-black px-4 py-2 text-white shadow-xs disabled:cursor-not-allowed disabled:opacity-60">
+				<button type="button" on:click={close} disabled={busy} class="min-h-[44px] rounded-md bg-white px-4 py-2 text-gray-600 shadow-xs disabled:opacity-50">Cancel</button>
+				<button type="button" on:click={handleSubmit} disabled={busy} class="flex min-h-[44px] items-center justify-center gap-2 rounded-md bg-black px-4 py-2 text-white shadow-xs disabled:cursor-not-allowed disabled:opacity-60">
 					{#if busy}
 						<Icon icon="line-md:loading-twotone-loop" class="text-lg" />
 					{/if}

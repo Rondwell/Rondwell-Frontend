@@ -22,6 +22,7 @@
 	];
 
 	const resourceLinks = [
+		{ label: 'Request a Demo', href: '/request-demo' },
 		{ label: 'Help Center', href: '/help-center' },
 		{ label: 'FAQ', href: '/faq' },
 		{ label: 'Contact Support', href: '/contact' },
@@ -79,6 +80,13 @@
 					>
 						<Icon icon="solar:magic-stick-3-bold-duotone" class="h-4 w-4" />
 						<span>Create an Event</span>
+					</a>
+					<a
+						href="/request-demo"
+						class="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 px-5 py-2.5 text-sm font-semibold text-white no-underline backdrop-blur-md transition hover:bg-white/15 sm:w-auto"
+					>
+						<Icon icon="solar:calendar-add-bold-duotone" class="h-4 w-4 text-pink-200" />
+						<span>Request a Demo</span>
 					</a>
 					<a
 						href="/api-docs"

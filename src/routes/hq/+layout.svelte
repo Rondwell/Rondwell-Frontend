@@ -41,6 +41,7 @@
 		{ key: 'finance', label: 'Finance', path: '/hq/finance', icon: 'finance', section: 'operations', status: 'ACTIVE' },
 		{ key: 'blasts', label: 'Broadcasts', path: '/hq/blasts', icon: 'broadcasts', section: 'operations', status: 'ACTIVE' },
 		{ key: 'feedback', label: 'NPS & Feedback', path: '/hq/feedback', icon: 'feedback', section: 'operations', status: 'ACTIVE' },
+		{ key: 'demos', label: 'Demo Requests', path: '/hq/demo-requests', icon: 'demos', section: 'operations', status: 'ACTIVE' },
 		{ key: 'subscriptions', label: 'Subscriptions', path: '/hq/subscriptions', icon: 'subscriptions', section: 'operations', status: 'ACTIVE' },
 		{ key: 'staff', label: 'Admin Staff', path: '/hq/staff', icon: 'staff', section: 'governance', status: 'ACTIVE' },
 		{ key: 'roles', label: 'Roles & RBAC', path: '/hq/roles', icon: 'roles', section: 'governance', status: 'ACTIVE' },
@@ -183,6 +184,8 @@
 													<svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M15.833 6.667v6.666a2.5 2.5 0 01-3.333 2.357L7.5 14.167H5a2.5 2.5 0 01-2.5-2.5V8.333a2.5 2.5 0 012.5-2.5h2.5l5-1.523a2.5 2.5 0 013.333 2.357z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M6.667 14.167v2.5a1.667 1.667 0 003.333 0v-1.667" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
 												{:else if item.icon === 'feedback'}
 													<svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M10 17.5a7.5 7.5 0 10-7.5-7.5c0 1.44.406 2.785 1.11 3.927L2.5 17.5l3.573-1.11A7.466 7.466 0 0010 17.5z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.5 9.5h5M7.5 12h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+												{:else if item.icon === 'demos'}
+													<svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M2.5 6.667c0-1.667.833-2.5 2.5-2.5h10c1.667 0 2.5.833 2.5 2.5v6.666c0 1.667-.833 2.5-2.5 2.5H5c-1.667 0-2.5-.833-2.5-2.5V6.667z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8.333 8.75l3.334 1.25-3.334 1.25V8.75z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M6.667 17.5h6.666" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 												{:else if item.icon === 'subscriptions'}
 													<svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M2.5 7.5h15M5.833 13.333h3.334M2.5 6.167v7.666c0 2.5 1.25 3.334 3.75 3.334h7.5c2.5 0 3.75-.834 3.75-3.334V6.167c0-2.5-1.25-3.334-3.75-3.334h-7.5c-2.5 0-3.75.834-3.75 3.334z" stroke="currentColor" stroke-width="1.5" stroke-miterlimit="10" stroke-linecap="round" stroke-linejoin="round"/></svg>
 												{:else}

@@ -199,6 +199,34 @@
 				</div>
 				<span class="text-xs font-medium text-[#513BE2]">Open →</span>
 			</a>
+			<a
+				href="/hq/demo-requests"
+				class="flex items-center justify-between gap-4 rounded-2xl border border-gray-100 bg-white p-5 transition hover:border-[#DB3E6C]/30 hover:shadow-sm sm:col-span-2 lg:col-span-1"
+			>
+				<div class="flex items-center gap-4">
+					<div class="flex h-12 w-12 items-center justify-center rounded-full bg-[#FDEBF1] text-sm font-bold text-[#DB3E6C]">
+						{stats?.demoPulse?.total30d ?? 0}
+					</div>
+					<div>
+						<p class="text-sm font-semibold text-gray-900">
+							Demo Requests (30d)
+							{#if (stats?.demoPulse?.newCount ?? 0) > 0}
+								<span class="ml-1.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+									{stats.demoPulse.newCount} new
+								</span>
+							{/if}
+						</p>
+						<p class="text-xs text-gray-500">
+							{#if stats?.visitorPulse?.uniqueVisitors30d}
+								{stats.visitorPulse.uniqueVisitors30d} visitors · {stats.visitorPulse.demoCtaClicks30d} demo clicks
+							{:else}
+								Inbound leads &amp; site traffic
+							{/if}
+						</p>
+					</div>
+				</div>
+				<span class="text-xs font-medium text-[#DB3E6C]">Open →</span>
+			</a>
 		</div>
 
 		<!-- Recent Activity -->

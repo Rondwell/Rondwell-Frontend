@@ -16,7 +16,14 @@ const STATIC_PATHS: Array<{ path: string; changefreq: string; priority: string }
 	{ path: '/', changefreq: 'daily', priority: '1.0' },
 	{ path: '/intro', changefreq: 'weekly', priority: '0.8' },
 	{ path: '/discover', changefreq: 'daily', priority: '0.9' },
-	{ path: '/discover?tab=community', changefreq: 'daily', priority: '0.9' }
+	{ path: '/discover?tab=community', changefreq: 'daily', priority: '0.9' },
+	// Conversion + support surfaces. These were all missing from the sitemap,
+	// so none of them were discoverable through it.
+	{ path: '/request-demo', changefreq: 'monthly', priority: '0.9' },
+	{ path: '/pricing', changefreq: 'monthly', priority: '0.8' },
+	{ path: '/contact', changefreq: 'monthly', priority: '0.7' },
+	{ path: '/faq', changefreq: 'monthly', priority: '0.6' },
+	{ path: '/help-center', changefreq: 'weekly', priority: '0.7' }
 ];
 
 function xmlEscape(value: string): string {

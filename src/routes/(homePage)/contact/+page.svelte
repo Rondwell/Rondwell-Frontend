@@ -7,7 +7,7 @@
 		submitDemoRequest,
 		type DemoRequestUtm
 	} from '$lib/services/demoRequest.services';
-	import { getSessionId, trackCta, trackPageView } from '$lib/services/track.services';
+	import { getSessionId, trackCta } from '$lib/services/track.services';
 	import { toast } from '$lib/stores/toast.store';
 	import { cleanErrorMessage } from '$lib/utils/errorMessage';
 
@@ -50,7 +50,7 @@
 	};
 
 	onMount(() => {
-		trackPageView($page.url.pathname);
+		// (homePage)/+layout.svelte already records the PAGE_VIEW for this route.
 		const captured = captureUtm($page.url);
 		utm = captured.utm;
 		referrer = captured.referrer;
@@ -59,6 +59,10 @@
 	const handleSubmit = async (e: Event) => {
 		e.preventDefault();
 		submitError = '';
+		// Clear the previous outcome BEFORE the validation guards below, not
+		// after. Otherwise a rejected re-submit left the old green "sent
+		// successfully" banner on screen next to the new validation error.
+		submitStatus = null;
 
 		if (!validateEmail(formData.email)) {
 			emailError = 'Please enter a valid email address.';

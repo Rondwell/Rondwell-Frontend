@@ -95,7 +95,11 @@ function readReferrer(): string | undefined {
 function send(events: QueuedVisitorEvent[]): void {
 	if (!events.length) return;
 	const url = `${BASE}/track`;
-	const body = JSON.stringify({ events });
+	// `sessionId` must be TOP-LEVEL: the backend reads req.body.sessionId once
+	// and applies it to the whole batch. Sending it only per-event meant every
+	// row was stored with an empty sessionId, so the HQ "Sessions" figure could
+	// never exceed 1.
+	const body = JSON.stringify({ events, sessionId: events[0]?.sessionId ?? getSessionId() });
 
 	try {
 		if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {

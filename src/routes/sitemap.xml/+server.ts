@@ -23,7 +23,14 @@ const STATIC_PATHS: Array<{ path: string; changefreq: string; priority: string }
 	{ path: '/pricing', changefreq: 'monthly', priority: '0.8' },
 	{ path: '/contact', changefreq: 'monthly', priority: '0.7' },
 	{ path: '/faq', changefreq: 'monthly', priority: '0.6' },
-	{ path: '/help-center', changefreq: 'weekly', priority: '0.7' }
+	{ path: '/help-center', changefreq: 'weekly', priority: '0.7' },
+	{ path: '/terms', changefreq: 'yearly', priority: '0.4' },
+	{ path: '/privacy', changefreq: 'yearly', priority: '0.4' },
+	{ path: '/legal/refund-policy', changefreq: 'yearly', priority: '0.5' },
+	{ path: '/legal/kyc-policy', changefreq: 'yearly', priority: '0.4' },
+	{ path: '/legal/data-retention', changefreq: 'yearly', priority: '0.4' },
+	{ path: '/legal/vendor-payout-policy', changefreq: 'yearly', priority: '0.4' },
+	{ path: '/legal/pci-scope', changefreq: 'yearly', priority: '0.4' }
 ];
 
 function xmlEscape(value: string): string {

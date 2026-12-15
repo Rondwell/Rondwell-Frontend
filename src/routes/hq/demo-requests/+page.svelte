@@ -26,6 +26,7 @@
 	import ConfirmModal from '$lib/components/ConfirmModal.svelte';
 	import PromptModal from '$lib/components/PromptModal.svelte';
 	import ModuleGuard from '$lib/components/hq/ModuleGuard.svelte';
+	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
 
 	type TabKey = 'overview' | 'requests' | 'traffic';
 
@@ -55,6 +56,29 @@
 		{ id: '6m', label: '6M' },
 		{ id: '12m', label: '12M' },
 		{ id: 'all', label: 'All' }
+	];
+
+	// Option lists for CustomSelect. Built from the same source arrays as the
+	// labels above so a new status/source never has to be added in two places.
+	const typeSelectOptions: SelectOption[] = [
+		{ value: 'ALL', label: 'All types' },
+		{ value: 'DEMO', label: 'Demo request' },
+		{ value: 'CONTACT', label: 'Contact message' }
+	];
+
+	const statusFilterOptions: SelectOption[] = [
+		{ value: 'ALL', label: 'All statuses' },
+		...STATUS_OPTIONS.map((st) => ({ value: st, label: statusLabel(st) }))
+	];
+
+	const statusChangeOptions: SelectOption[] = STATUS_OPTIONS.map((st) => ({
+		value: st,
+		label: statusLabel(st)
+	}));
+
+	const sourceFilterOptions: SelectOption[] = [
+		{ value: 'ALL', label: 'All sources' },
+		...SOURCE_OPTIONS.map((src) => ({ value: src.id, label: src.label }))
 	];
 
 	const LOST_REASON_PRESETS = [
@@ -880,51 +904,45 @@
 
 					<div class="mt-3 grid grid-cols-1 gap-3 border-t border-gray-100 pt-3 sm:grid-cols-2 lg:grid-cols-5">
 						<div>
-							<label for="demo-filter-type" class="block text-xs font-medium text-[#3D3A49]">Type</label>
-							<select
-								id="demo-filter-type"
-								bind:value={filterType}
-								on:change={() => void loadRequests(1)}
-								class="mt-1 min-h-[44px] w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-base text-[#3D3A49] focus:border-[#513BE2] focus:outline-none md:text-sm"
-							>
-								<option value="ALL">All types</option>
-								<option value="DEMO">Demo request</option>
-								<option value="CONTACT">Contact message</option>
-							</select>
+							<span class="block text-xs font-medium text-[#3D3A49]">Type</span>
+							<div class="mt-1">
+								<CustomSelect
+									id="demo-filter-type"
+									bind:value={filterType}
+									options={typeSelectOptions}
+									ariaLabel="Filter by request type"
+									triggerClass="w-full"
+									on:change={() => void loadRequests(1)}
+								/>
+							</div>
 						</div>
 
 						<div>
-							<label for="demo-filter-status" class="block text-xs font-medium text-[#3D3A49]">
-								Status
-							</label>
-							<select
-								id="demo-filter-status"
-								bind:value={filterStatus}
-								on:change={() => void loadRequests(1)}
-								class="mt-1 min-h-[44px] w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-base text-[#3D3A49] focus:border-[#513BE2] focus:outline-none md:text-sm"
-							>
-								<option value="ALL">All statuses</option>
-								{#each STATUS_OPTIONS as st}
-									<option value={st}>{statusLabel(st)}</option>
-								{/each}
-							</select>
+							<span class="block text-xs font-medium text-[#3D3A49]">Status</span>
+							<div class="mt-1">
+								<CustomSelect
+									id="demo-filter-status"
+									bind:value={filterStatus}
+									options={statusFilterOptions}
+									ariaLabel="Filter by status"
+									triggerClass="w-full"
+									on:change={() => void loadRequests(1)}
+								/>
+							</div>
 						</div>
 
 						<div>
-							<label for="demo-filter-source" class="block text-xs font-medium text-[#3D3A49]">
-								Source
-							</label>
-							<select
-								id="demo-filter-source"
-								bind:value={filterSource}
-								on:change={() => void loadRequests(1)}
-								class="mt-1 min-h-[44px] w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-base text-[#3D3A49] focus:border-[#513BE2] focus:outline-none md:text-sm"
-							>
-								<option value="ALL">All sources</option>
-								{#each SOURCE_OPTIONS as src}
-									<option value={src.id}>{src.label}</option>
-								{/each}
-							</select>
+							<span class="block text-xs font-medium text-[#3D3A49]">Source</span>
+							<div class="mt-1">
+								<CustomSelect
+									id="demo-filter-source"
+									bind:value={filterSource}
+									options={sourceFilterOptions}
+									ariaLabel="Filter by source"
+									triggerClass="w-full"
+									on:change={() => void loadRequests(1)}
+								/>
+							</div>
 						</div>
 
 						<div>
@@ -1773,19 +1791,17 @@
 					{#if canManage}
 						<section class="space-y-3 border-t border-gray-100 pt-4">
 							<div>
-								<label for="demo-status-select" class="block text-xs font-semibold text-[#3D3A49]">
-									Change status
-								</label>
-								<select
-									id="demo-status-select"
-									bind:value={draftStatus}
-									disabled={statusSaving}
-									class="mt-1 min-h-[44px] w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-base text-[#17161E] focus:border-[#513BE2] focus:outline-none disabled:opacity-50 md:text-sm"
-								>
-									{#each STATUS_OPTIONS as st}
-										<option value={st}>{statusLabel(st)}</option>
-									{/each}
-								</select>
+								<span class="block text-xs font-semibold text-[#3D3A49]">Change status</span>
+								<div class="mt-1">
+									<CustomSelect
+										id="demo-status-select"
+										bind:value={draftStatus}
+										options={statusChangeOptions}
+										disabled={statusSaving}
+										ariaLabel="Change request status"
+										triggerClass="w-full"
+									/>
+								</div>
 							</div>
 
 							{#if draftStatus === 'LOST'}

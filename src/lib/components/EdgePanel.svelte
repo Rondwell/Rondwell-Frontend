@@ -338,9 +338,9 @@
 					<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/20" aria-hidden="true">
 						<Icon icon="solar:magic-stick-3-bold-duotone" class="h-5 w-5" />
 					</span>
-					<span class="min-w-0">
-						<span class="block text-sm font-semibold">Request a demo</span>
-						<span class="block text-xs text-white/85">See Rondwell with your own events</span>
+					<span class="min-w-0 flex-1">
+						<span class="block text-sm font-semibold leading-tight">Book a demo</span>
+						<span class="block truncate text-xs text-white/85">Talk to our team</span>
 					</span>
 					<Icon icon="solar:alt-arrow-right-linear" class="ml-auto h-4 w-4 shrink-0" aria-hidden="true" />
 				</a>

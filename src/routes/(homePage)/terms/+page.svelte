@@ -94,10 +94,6 @@
 				<span class="ml-1 text-gray-500">— how long we keep financial vs personal records.</span>
 			</li>
 			<li>
-				<a href="/legal/aml-policy" class="text-pink-600 underline">AML policy</a>
-				<span class="ml-1 text-gray-500">— anti-money-laundering thresholds and reporting.</span>
-			</li>
-			<li>
 				<a href="/legal/kyc-policy" class="text-pink-600 underline">KYC policy</a>
 				<span class="ml-1 text-gray-500">— identity verification tiers and requirements.</span>
 			</li>

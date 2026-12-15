@@ -3,21 +3,28 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import Icon from '@iconify/svelte';
+	import CustomSelect, { type SelectOption } from '$lib/components/CustomSelect.svelte';
 	import {
 		captureUtm,
 		submitDemoRequest,
 		type DemoRequestUtm
 	} from '$lib/services/demoRequest.services';
-	import { getSessionId, trackCta, trackPageView } from '$lib/services/track.services';
+	import { getSessionId, trackCta } from '$lib/services/track.services';
 	import { toast } from '$lib/stores/toast.store';
 	import { cleanErrorMessage } from '$lib/utils/errorMessage';
 
 	const OG_IMAGE =
 		'https://res.cloudinary.com/dksfuytfd/image/upload/v1747893120/Rodwell_uedn7l.png';
 
-	const teamSizes = ['1-10', '11-50', '51-200', '201-1000', '1000+'];
+	const teamSizeOptions: SelectOption[] = [
+		{ value: '1-10', label: '1–10 people' },
+		{ value: '11-50', label: '11–50 people' },
+		{ value: '51-200', label: '51–200 people' },
+		{ value: '201-1000', label: '201–1000 people' },
+		{ value: '1000+', label: '1000+ people' }
+	];
 
-	const eventTypes = [
+	const eventTypeOptions: SelectOption[] = [
 		{ value: 'CONFERENCE', label: 'Conference' },
 		{ value: 'CONCERT', label: 'Concert / Show' },
 		{ value: 'FESTIVAL', label: 'Festival' },
@@ -56,6 +63,8 @@
 	let utm: DemoRequestUtm = {};
 	let referrer = '';
 	let timezone = '';
+	/** Today in the visitor's local timezone — stops them picking a past date. */
+	let minDate = '';
 
 	const validateEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
@@ -78,9 +87,9 @@
 	}
 
 	onMount(() => {
-		const path = $page.url.pathname;
-		trackPageView(path);
-
+		// No trackPageView here — (homePage)/+layout.svelte already records a
+		// PAGE_VIEW for every marketing route. Calling it again doubled this
+		// page's view count and skewed the demo-page conversion rate.
 		const captured = captureUtm($page.url);
 		utm = captured.utm;
 		referrer = captured.referrer;
@@ -90,6 +99,12 @@
 		} catch {
 			timezone = '';
 		}
+
+		// Built from local date parts, not toISOString() — the latter converts to
+		// UTC and would offer "yesterday" to anyone east of UTC.
+		const now = new Date();
+		const pad = (n: number) => String(n).padStart(2, '0');
+		minDate = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 	});
 
 	async function handleSubmit(e: Event) {
@@ -339,35 +354,31 @@
 								</div>
 
 								<div>
-									<label for="teamSize" class="mb-2 block text-sm font-medium text-[#17161E]">
+									<span id="teamSize-label" class="mb-2 block text-sm font-medium text-[#17161E]">
 										Team size
-									</label>
-									<select
+									</span>
+									<CustomSelect
 										id="teamSize"
 										bind:value={formData.teamSize}
-										class="w-full rounded-lg border border-black/10 bg-white px-4 py-3 text-base text-[#17161E] transition focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/20 focus:outline-none md:text-sm"
-									>
-										<option value="">Select team size</option>
-										{#each teamSizes as size}
-											<option value={size}>{size} people</option>
-										{/each}
-									</select>
+										options={teamSizeOptions}
+										placeholder="Select team size"
+										ariaLabel="Team size"
+										triggerClass="w-full"
+									/>
 								</div>
 
 								<div>
-									<label for="eventType" class="mb-2 block text-sm font-medium text-[#17161E]">
+									<span id="eventType-label" class="mb-2 block text-sm font-medium text-[#17161E]">
 										What do you run?
-									</label>
-									<select
+									</span>
+									<CustomSelect
 										id="eventType"
 										bind:value={formData.eventType}
-										class="w-full rounded-lg border border-black/10 bg-white px-4 py-3 text-base text-[#17161E] transition focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/20 focus:outline-none md:text-sm"
-									>
-										<option value="">Select event type</option>
-										{#each eventTypes as type}
-											<option value={type.value}>{type.label}</option>
-										{/each}
-									</select>
+										options={eventTypeOptions}
+										placeholder="Select event type"
+										ariaLabel="Event type"
+										triggerClass="w-full"
+									/>
 								</div>
 
 								<div>
@@ -395,6 +406,7 @@
 										type="date"
 										id="preferredDate"
 										bind:value={formData.preferredDate}
+										min={minDate}
 										class="w-full rounded-lg border border-black/10 bg-white px-4 py-3 text-base text-[#17161E] transition focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/20 focus:outline-none md:text-sm"
 									/>
 									{#if timezone}

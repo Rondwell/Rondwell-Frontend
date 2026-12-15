@@ -34,11 +34,10 @@
 		{ label: 'Terms of Service', href: '/terms' },
 		{ label: 'Privacy Policy', href: '/privacy' },
 		{ label: 'Refund Policy', href: '/legal/refund-policy' },
-		{ label: 'AML Policy', href: '/legal/aml-policy' },
-		{ label: 'KYC Policy', href: '/legal/kyc-policy' },
+		{ label: 'KYC & Verification', href: '/legal/kyc-policy' },
 		{ label: 'Data Retention', href: '/legal/data-retention' },
 		{ label: 'Vendor Payouts', href: '/legal/vendor-payout-policy' },
-		{ label: 'PCI Scope', href: '/legal/pci-scope' }
+		{ label: 'Card Data & PCI', href: '/legal/pci-scope' }
 	];
 </script>
 

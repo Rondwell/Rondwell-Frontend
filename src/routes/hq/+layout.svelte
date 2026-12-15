@@ -42,6 +42,7 @@
 		{ key: 'blasts', label: 'Broadcasts', path: '/hq/blasts', icon: 'broadcasts', section: 'operations', status: 'ACTIVE' },
 		{ key: 'feedback', label: 'NPS & Feedback', path: '/hq/feedback', icon: 'feedback', section: 'operations', status: 'ACTIVE' },
 		{ key: 'demos', label: 'Demo Requests', path: '/hq/demo-requests', icon: 'demos', section: 'operations', status: 'ACTIVE' },
+		{ key: 'help_center', label: 'Help Center', path: '/hq/help-center', icon: 'help', section: 'operations', status: 'ACTIVE' },
 		{ key: 'subscriptions', label: 'Subscriptions', path: '/hq/subscriptions', icon: 'subscriptions', section: 'operations', status: 'ACTIVE' },
 		{ key: 'staff', label: 'Admin Staff', path: '/hq/staff', icon: 'staff', section: 'governance', status: 'ACTIVE' },
 		{ key: 'roles', label: 'Roles & RBAC', path: '/hq/roles', icon: 'roles', section: 'governance', status: 'ACTIVE' },
@@ -184,6 +185,8 @@
 													<svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M15.833 6.667v6.666a2.5 2.5 0 01-3.333 2.357L7.5 14.167H5a2.5 2.5 0 01-2.5-2.5V8.333a2.5 2.5 0 012.5-2.5h2.5l5-1.523a2.5 2.5 0 013.333 2.357z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M6.667 14.167v2.5a1.667 1.667 0 003.333 0v-1.667" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
 												{:else if item.icon === 'feedback'}
 													<svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M10 17.5a7.5 7.5 0 10-7.5-7.5c0 1.44.406 2.785 1.11 3.927L2.5 17.5l3.573-1.11A7.466 7.466 0 0010 17.5z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.5 9.5h5M7.5 12h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+												{:else if item.icon === 'help'}
+													<svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M5 2.5h7.5L17.5 7.5v10c0 .92-.746 1.667-1.667 1.667H5A1.667 1.667 0 013.333 17.5v-13.333C3.333 3.247 4.08 2.5 5 2.5z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M11.667 2.5v5h5" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M6.667 11.667h6.666M6.667 14.583h4.166" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 												{:else if item.icon === 'demos'}
 													<svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M2.5 6.667c0-1.667.833-2.5 2.5-2.5h10c1.667 0 2.5.833 2.5 2.5v6.666c0 1.667-.833 2.5-2.5 2.5H5c-1.667 0-2.5-.833-2.5-2.5V6.667z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8.333 8.75l3.334 1.25-3.334 1.25V8.75z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M6.667 17.5h6.666" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 												{:else if item.icon === 'subscriptions'}

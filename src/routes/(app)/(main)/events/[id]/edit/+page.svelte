@@ -29,6 +29,7 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { createEditor, Editor, EditorContent } from 'svelte-tiptap';
 	import type { Readable } from 'svelte/store';
+	import CategoryModal from '../../../../create-event/components/CategoryModal.svelte';
 	import DatePickerModal from '../../../../create-event/components/DatePickerModal.svelte';
 	import EventLocationModal from '../../../../create-event/components/EventLocationModal.svelte';
 	import EventTypeModal from '../../../../create-event/components/EventTypeModal.svelte';
@@ -199,6 +200,47 @@
 	let resolvedLng = 0;
 	let venueName = '';
 
+	// ──────────────────────────────────────────────────────────────────────
+	// Part C P1-5 — two create-time fields that had no post-create editor.
+	//
+	// `category` was written once by the create flow's picker and never again,
+	// yet it drives the Discover category facet and projection — a mis-tap was
+	// permanent mis-placement. `registrationDeadline` is not in the create UI at
+	// all, but the AI flow sets it and it HARD-BLOCKS registration server-side,
+	// so an AI-generated event could have registration permanently closed by a
+	// date the organizer could neither see nor clear.
+	// ──────────────────────────────────────────────────────────────────────
+
+	/** One category per event (`category: string`), though the picker is multi-select. */
+	let categorySelection: string[] = [];
+	let showCategoryModal = false;
+
+	// The create flow's picker is multi-select; create keeps only `[0]` and
+	// silently discards the rest. Collapsing to the latest pick makes the
+	// control say what it does rather than accepting four and storing one.
+	//
+	// Written as a call rather than `$: if (…) categorySelection = …` because
+	// legacy reactivity drops a statement's own assignees from its dependency
+	// set — that form runs once and never again. The value is passed in, so the
+	// statement genuinely depends on it.
+	$: clampToOneCategory(categorySelection);
+
+	function clampToOneCategory(selection: string[]) {
+		if (selection.length > 1) categorySelection = selection.slice(-1);
+	}
+
+	/** `YYYY-MM-DD` in the event's own zone; `''` means "no deadline". */
+	let registrationDeadline = '';
+
+	/**
+	 * A deadline after the event starts never blocks anything, so it is a
+	 * warning rather than a validation error. Both sides are calendar days in
+	 * the event's zone, which is all the picker offers — so comparing the day
+	 * strings avoids re-deriving an instant on every keystroke.
+	 */
+	$: registrationDeadlineAfterStart =
+		Boolean(registrationDeadline) && registrationDeadline > toDateInputValue(startDate);
+
 	// Multi-day state
 	let isMultiDay = false;
 	let eventDays: Array<{
@@ -256,6 +298,8 @@
 		resolvedLat: number;
 		resolvedLng: number;
 		visibility: string;
+		category: string;
+		registrationDeadline: string;
 	};
 
 	/** `Date` → epoch ms, tolerating an Invalid Date instead of throwing. */
@@ -263,6 +307,32 @@
 		const t = value instanceof Date ? value.getTime() : NaN;
 		return Number.isNaN(t) ? 0 : t;
 	}
+
+	/**
+	 * `<input type="date">` speaks `YYYY-MM-DD`, and `new Date('2026-01-02')`
+	 * parses that as UTC midnight — the previous day for any browser west of
+	 * Greenwich. Both helpers therefore deal only in local Y/M/D; the event's
+	 * zone is applied once, by `buildDateTime`, when the day becomes an instant.
+	 */
+	function toDateInputValue(date: Date): string {
+		if (!(date instanceof Date) || Number.isNaN(date.getTime())) return '';
+		const pad = (n: number) => String(n).padStart(2, '0');
+		return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+	}
+
+	function dateInputToLocalDate(value: string): Date | null {
+		const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+		if (!parts) return null;
+		const date = new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]));
+		return Number.isNaN(date.getTime()) ? null : date;
+	}
+
+	/**
+	 * A registration deadline is a DAY in this form, and a day means "through
+	 * the end of it" — closing registration at 00:00 on the date the organizer
+	 * picked would shut it a full day early.
+	 */
+	const REGISTRATION_DEADLINE_TIME = '11:59 PM';
 
 	function snapshotDays(days: typeof eventDays): EditSnapshot['eventDays'] {
 		return days.map((d) => ({
@@ -300,7 +370,9 @@
 		venueName,
 		resolvedLat,
 		resolvedLng,
-		visibility
+		visibility,
+		category: categorySelection[0] || '',
+		registrationDeadline
 	} satisfies EditSnapshot;
 
 	$: isDirty =
@@ -463,6 +535,13 @@
 				endTime = timeLabelInZone(event.endDateTime, loadedTz) || endTime;
 			}
 
+			// P1-5 — read in the event's own zone, so the day shown is the day the
+			// server will compare `now` against rather than the editor's local one.
+			categorySelection = event.category ? [event.category] : [];
+			registrationDeadline = event.registrationDeadline
+				? toDateInputValue(wallClockDateInZone(event.registrationDeadline, loadedTz))
+				: '';
+
 			const et = (event.eventType ?? 'VIRTUAL').toUpperCase();
 			eventType = et === 'VIRTUAL' ? 'Virtual' : et === 'PHYSICAL' ? 'Physical' : et === 'HYBRID' ? 'Hybrid' : 'Virtual';
 			virtualLink = event.locationDetails?.virtual?.meetingLink ?? '';
@@ -601,6 +680,28 @@
 		// overwrite days nobody on this page has seen.
 		const saveDays = isMultiDay && eventDays.length > 0 && !daysLoadError;
 
+		// ──────────────────────────────────────────────────────────────────
+		// Part C P1-4(a) — this form used to re-send EVERY field it owns on
+		// every save, and every one of them is seeded with `?? <default>`. Any
+		// field the serializer did not return therefore read as its default and
+		// was written over the stored value by the next unrelated edit: an
+		// organizer who chose `AT_START` for the join link, then fixed a typo in
+		// the title, silently got "60 minutes before start" — and the link then
+		// went out an hour early in every calendar invite.
+		//
+		// The serializer returns those fields now. Sending only what actually
+		// changed is the belt to that braces: a future omission can no longer
+		// turn a title edit into a settings reset, and it keeps unrelated saves
+		// from pinning `visibilityOverriddenByOrganizer` or spending one of the
+		// five slug changes the server allows per day.
+		//
+		// `base` is null only when Save is pressed before hydration finished, in
+		// which case everything is sent — exactly the previous behaviour.
+		// ──────────────────────────────────────────────────────────────────
+		const base = editBaseline;
+		const changed = (...keys: Array<keyof EditSnapshot>) =>
+			!base || keys.some((k) => JSON.stringify(sent[k]) !== JSON.stringify(base[k]));
+
 		// Validate required fields
 		if (!name || !name.trim()) {
 			saveError = 'Event name is required.';
@@ -609,43 +710,112 @@
 			return;
 		}
 
+		// P1-5 — `category` is `required` on the schema, so a cleared picker has
+		// to be refused here rather than sent as an empty string (which the
+		// update's `runValidators` would reject with an opaque 500). An event
+		// that arrived without one is not blocked from saving anything else.
+		if (changed('category') && !categorySelection[0]) {
+			const msg = 'Pick an event category, or leave the current one in place.';
+			saveError = msg;
+			toast.error(msg);
+			saving = false;
+			return;
+		}
+
 		try {
 			const etMap: Record<string, string> = { 'Virtual': 'VIRTUAL', 'Physical': 'PHYSICAL', 'Hybrid': 'HYBRID' };
-			const locationDetails: any = {};
-			if (eventType === 'Virtual' || eventType === 'Hybrid') {
-				/**
-				 * Recognised from the parsed URL rather than by substring.
-				 *
-				 * The previous chain tested `includes('zoom')`, `includes('meet.google')`
-				 * and `includes('teams')` against the whole string, so any URL with
-				 * those characters anywhere in it — path, query, or a lookalike
-				 * domain — was labelled as that vendor. It also could not tell a
-				 * genuine link from an unusable one. `detectMeetingPlatform` matches
-				 * on `URL.hostname` and rejects non-http(s) outright; the backend
-				 * repeats the check on write and is the authority.
-				 */
-				const detected = detectMeetingPlatform(virtualLink);
-				if (!detected) {
-					const msg =
-						'Enter a valid meeting link starting with https:// (for example a Google Meet, Zoom or Teams URL).';
-					saveError = msg;
-					toast.error(msg);
-					saving = false;
-					return;
-				}
-				locationDetails.virtual = {
-					platform: detected.label,
-					platformKey: detected.platform,
-					meetingLink: detected.joinUrl,
-					calendarIntegrations: []
-				};
+			const payload: Record<string, any> = {};
+
+			if (changed('name')) payload.title = name.trim();
+			if (changed('descriptionHtml')) payload.description = descriptionHtml;
+			if (changed('themeColor')) payload.themeColor = selectedColor.name;
+			if (changed('themeFont')) payload.themeFont = selectedFont.id;
+			// Clearing the slug has never been possible from here (an empty value
+			// was dropped as `undefined`); unchanged is now omitted as well.
+			if (changed('publicUrl') && publicUrl) payload.customLinkSlug = publicUrl;
+			if (changed('links')) payload.socialLinks = links;
+			if (changed('category')) payload.category = categorySelection[0];
+
+			// Sending `visibility` at all makes the server set
+			// `visibilityOverriddenByOrganizer`, which pins the event out of its
+			// collection's "Override all events' visibility" cascade for good. A
+			// title edit must not quietly opt the event out of that.
+			if (changed('visibility')) {
+				payload.visibility = visibility === 'Private' ? 'PRIVATE' : 'PUBLIC';
 			}
-			if (eventType === 'Physical' || eventType === 'Hybrid') {
-				locationDetails.physical = {
-					venueName: venueName || physicalAddress.split(',')[0]?.trim() || physicalAddress,
-					venueAddress: physicalAddress,
-					resolvedAddress: { lat: resolvedLat, lng: resolvedLng, formatted_address: physicalAddress },
-				};
+
+			// P1-5 — `null`, not `undefined`: `JSON.stringify` drops an
+			// undefined-valued key, so the repository's `$unset` branch is
+			// unreachable from a browser. `null` is what actually clears the Date
+			// path, and every server-side reader of this field is a truthiness
+			// check, so a null deadline blocks nothing.
+			if (changed('registrationDeadline')) {
+				const deadlineDay = dateInputToLocalDate(registrationDeadline);
+				payload.registrationDeadline = deadlineDay
+					? buildDateTime(deadlineDay, REGISTRATION_DEADLINE_TIME)
+					: null;
+			}
+
+			// `eventType` and `locationDetails` travel together — the details are
+			// built FROM the type, and a half-sent pair would describe a venue for
+			// an online event. Validated only when it is actually being sent: an
+			// event whose stored link predates `detectMeetingPlatform` would
+			// otherwise be unsavable, blocking a title fix behind a link fix.
+			const locationChanged = changed(
+				'eventType', 'virtualLink', 'physicalAddress', 'venueName', 'resolvedLat', 'resolvedLng'
+			);
+			if (locationChanged) {
+				const locationDetails: any = {};
+				if (eventType === 'Virtual' || eventType === 'Hybrid') {
+					/**
+					 * Recognised from the parsed URL rather than by substring.
+					 *
+					 * The previous chain tested `includes('zoom')`, `includes('meet.google')`
+					 * and `includes('teams')` against the whole string, so any URL with
+					 * those characters anywhere in it — path, query, or a lookalike
+					 * domain — was labelled as that vendor. It also could not tell a
+					 * genuine link from an unusable one. `detectMeetingPlatform` matches
+					 * on `URL.hostname` and rejects non-http(s) outright; the backend
+					 * repeats the check on write and is the authority.
+					 */
+					const detected = detectMeetingPlatform(virtualLink);
+					if (!detected) {
+						const msg =
+							'Enter a valid meeting link starting with https:// (for example a Google Meet, Zoom or Teams URL).';
+						saveError = msg;
+						toast.error(msg);
+						saving = false;
+						return;
+					}
+					locationDetails.virtual = {
+						platform: detected.label,
+						platformKey: detected.platform,
+						meetingLink: detected.joinUrl,
+						calendarIntegrations: []
+					};
+				}
+				if (eventType === 'Physical' || eventType === 'Hybrid') {
+					locationDetails.physical = {
+						venueName: venueName || physicalAddress.split(',')[0]?.trim() || physicalAddress,
+						venueAddress: physicalAddress,
+						resolvedAddress: { lat: resolvedLat, lng: resolvedLng, formatted_address: physicalAddress },
+					};
+				}
+				payload.eventType = etMap[eventType] ?? 'VIRTUAL';
+				payload.locationDetails = locationDetails;
+			}
+
+			// Join-link reveal policy. Only meaningful for events that have a join
+			// link at all; sending it for a purely physical event would store a
+			// policy that governs nothing and read as a setting the organizer
+			// never chose. The two move as a pair so the window and the mode
+			// cannot disagree.
+			if (
+				(eventType === 'Virtual' || eventType === 'Hybrid') &&
+				changed('meetingLinkVisibility', 'revealMinutesBefore')
+			) {
+				payload.meetingLinkVisibility = meetingLinkVisibility;
+				payload.revealMinutesBefore = revealMinutesBefore;
 			}
 
 			const effectiveTimeZone = timezone || resolveEventTimeZone();
@@ -658,31 +828,36 @@
 				finalEndDateTime = buildDateTime(sortedDays[sortedDays.length - 1].date, sortedDays[sortedDays.length - 1].endTime);
 			}
 
-			await updateEvent(eventId, {
-				title: name.trim(),
-				description: descriptionHtml,
-				themeColor: selectedColor.name,
-				themeFont: selectedFont.id,
-				customLinkSlug: publicUrl || undefined,
-				socialLinks: links,
-				startDateTime: finalStartDateTime,
-				endDateTime: finalEndDateTime,
-				timeZone: effectiveTimeZone,
-				eventType: etMap[eventType] ?? 'VIRTUAL',
-				locationDetails,
-				// Only meaningful for events that have a join link at all; sending
-				// them for a purely physical event would store a policy that governs
-				// nothing and read as a setting the organizer never chose.
-				...(eventType === 'Virtual' || eventType === 'Hybrid'
-					? { meetingLinkVisibility, revealMinutesBefore }
-					: {}),
-				visibility: visibility === 'Private' ? 'PRIVATE' : 'PUBLIC',
-				isMultiDay,
-			} as any);
+			// The three schedule keys are all derived from the same inputs, so
+			// they travel together: a zone change moves both instants, and a date
+			// change has to be stored against the zone in force.
+			//
+			// An event with no stored `timeZone` keeps none until the schedule is
+			// actually edited. The form's fallback is the EDITOR's browser zone,
+			// and stamping that on would shift every displayed time for everyone
+			// else the moment a co-organizer abroad fixed a typo.
+			if (changed('startDate', 'startTime', 'endDate', 'endTime', 'timezone', 'isMultiDay', 'eventDays')) {
+				payload.startDateTime = finalStartDateTime;
+				payload.endDateTime = finalEndDateTime;
+				payload.timeZone = effectiveTimeZone;
+				payload.isMultiDay = isMultiDay;
+			}
 
-			// Save multi-day data if applicable
+			// Nothing changed → nothing to send. The PUT would still bump
+			// `updatedAt` and republish `event.updated` to every consumer.
+			if (Object.keys(payload).length > 0) {
+				await updateEvent(eventId, payload as any);
+			}
+
+			// Save multi-day data if applicable.
+			//
+			// `bulkReplaceEventDays` replaces the schedule wholesale, so every
+			// day document gets a new id — which an unrelated save had no business
+			// doing to anything holding a day reference. Written only when the
+			// days, or the zone their instants are built against, actually moved.
+			const writeDays = saveDays && changed('eventDays', 'timezone');
 			let daysSaved = true;
-			if (saveDays) {
+			if (writeDays) {
 				try {
 					const dayPayloads: EventDayPayload[] = eventDays.map((d) => ({
 						dayNumber: d.dayNumber,
@@ -705,7 +880,7 @@
 			// for the guard to stand down for; re-baselining is what clears it.
 			// Days that were not written (a failed save, or a schedule that
 			// never loaded) keep their old baseline, so they still count as unsaved.
-			const daysPersisted = saveDays ? daysSaved : !daysLoadError;
+			const daysPersisted = writeDays ? daysSaved : !daysLoadError;
 			editBaseline = {
 				...sent,
 				timezone: effectiveTimeZone,
@@ -1269,6 +1444,87 @@
 				{/if}
 			</div>
 			{/if}
+		</div>
+
+		<!--
+			Part C P1-5 — neither of these had an editor anywhere after create.
+			The category drives the Discover facet, and the deadline hard-closes
+			registration server-side, so an AI-generated event could arrive with
+			sign-ups already shut by a date nobody could see.
+		-->
+		<div class="mb-6 rounded-2xl border border-gray-200/80 bg-white p-5 shadow-[0_2px_12px_-4px_rgba(23,22,30,0.05)] sm:p-6">
+			<div class="mb-5 flex items-center gap-3">
+				<span class="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600">
+					<Icon icon="solar:compass-bold-duotone" class="h-5 w-5" />
+				</span>
+				<div>
+					<h2 class="text-lg font-bold text-[#17161E]">Discovery &amp; Registration</h2>
+					<p class="text-xs text-gray-500">Where this event is listed on Discover, and when sign-ups close.</p>
+				</div>
+			</div>
+
+			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+				<!-- Discover category -->
+				<div class="relative">
+					<p id="event-category-label" class="mb-1.5 text-xs font-semibold text-gray-700">Discover Category</p>
+					<button
+						type="button"
+						aria-labelledby="event-category-label"
+						on:click={() => (showCategoryModal = !showCategoryModal)}
+						class="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-left shadow-xs transition hover:border-[#513BE2]/40"
+					>
+						<span class="truncate text-sm {categorySelection[0] ? 'font-semibold text-[#17161E]' : 'text-gray-400'}">
+							{categorySelection[0] || 'Choose a category'}
+						</span>
+						<Icon icon="solar:alt-arrow-down-linear" class="h-4 w-4 shrink-0 text-gray-400" />
+					</button>
+					<CategoryModal bind:open={showCategoryModal} bind:selected={categorySelection} />
+					<p class="mt-1.5 text-xs text-gray-400">
+						Decides which Discover filter lists this event. Choosing another one replaces it.
+					</p>
+				</div>
+
+				<!-- Registration deadline -->
+				<div>
+					<div class="mb-1.5 flex items-center justify-between gap-2">
+						<label for="registration-deadline" class="text-xs font-semibold text-gray-700">
+							Registration Closes
+						</label>
+						{#if registrationDeadline}
+							<button
+								type="button"
+								class="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 px-2 py-0.5 text-[11px] font-semibold text-gray-600 transition hover:bg-gray-100"
+								on:click={() => (registrationDeadline = '')}
+							>
+								<Icon icon="mdi:close" class="h-3 w-3" />
+								Clear deadline
+							</button>
+						{/if}
+					</div>
+					<input
+						id="registration-deadline"
+						type="date"
+						bind:value={registrationDeadline}
+						class="w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm text-[#17161E] outline-none focus:border-[#513BE2] focus:ring-2 focus:ring-[#513BE2]/15"
+					/>
+					{#if registrationDeadlineAfterStart}
+						<p class="mt-1.5 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-900">
+							<Icon icon="solar:info-circle-bold-duotone" class="mt-px h-3.5 w-3.5 shrink-0 text-amber-600" />
+							This falls after the event starts, so it will not close sign-ups any earlier than the
+							event itself does.
+						</p>
+					{:else if registrationDeadline}
+						<p class="mt-1.5 text-xs text-gray-400">
+							Sign-ups close at the end of this day, in the event's timezone. Clear it to keep
+							registration open.
+						</p>
+					{:else}
+						<p class="mt-1.5 text-xs text-gray-400">
+							No deadline. Registration stays open until you close it or the event ends.
+						</p>
+					{/if}
+				</div>
+			</div>
 		</div>
 
 		<!-- Event Type & Location -->

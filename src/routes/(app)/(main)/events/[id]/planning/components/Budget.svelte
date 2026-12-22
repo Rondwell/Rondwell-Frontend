@@ -36,9 +36,17 @@
 		type BudgetSummary,
 		type EventBudget
 	} from '$lib/services/budget.services';
+	import { updateEvent } from '$lib/services/event.services';
 	import { authFetch } from '$lib/services/api.client';
 
 	export let eventTitle = '';
+	/**
+	 * The event document, for `budget.enabled` only. Budgeting is stored in TWO
+	 * places — the EventBudget collection this screen writes, and the event's own
+	 * `budget` sub-document that Settings writes and the Overview tile reads —
+	 * so without this prop the tab cannot tell when the two disagree.
+	 */
+	export let eventData: any = null;
 
 	$: eventId = $page.params.id ?? '';
 
@@ -75,6 +83,25 @@
 	// Enable form
 	let guestCountInput = '';
 	let currencyInput: 'NGN' | 'USD' = 'NGN';
+
+	/** The other half of the switch, written by Settings → Budget tracking. */
+	$: eventBudgetEnabled = eventData?.budget?.enabled === true;
+
+	/**
+	 * Settings-first ordering: the flag is on but no EventBudget row exists, so
+	 * this screen still shows its empty state. Seed it from what Settings already
+	 * holds instead of asking for currency and guest count a second time. Keyed on
+	 * the event id so two events' values cannot be written onto each other.
+	 */
+	let enableFormSeededFor = '';
+	$: if (eventId && enableFormSeededFor !== eventId && eventData?.budget) {
+		enableFormSeededFor = eventId;
+		const seed = eventData.budget;
+		if (seed.currency === 'USD' || seed.currency === 'NGN') currencyInput = seed.currency;
+		if (typeof seed.expectedGuestCount === 'number' && seed.expectedGuestCount > 0) {
+			guestCountInput = String(seed.expectedGuestCount);
+		}
+	}
 
 	/**
 	 * One colour per category, used by both the donut and the chips so a slice
@@ -144,6 +171,30 @@
 
 	onMount(load);
 
+	/**
+	 * Turns on the event document's own `budget.enabled`.
+	 *
+	 * Separate call on purpose: `budget.service.ts` touches only the EventBudget
+	 * collection and never the Event model, so creating a budget here leaves that
+	 * flag false — the Overview tile stays hidden, Settings still reads the
+	 * feature as off, and the next "Save event features" PUTs
+	 * `budget: { enabled: false }` straight over a real budget.
+	 */
+	async function syncEventBudgetFlag() {
+		const typed = parseInt(guestCountInput, 10);
+		const guests =
+			budget?.expectedGuestCount ?? (Number.isFinite(typed) && typed > 0 ? typed : undefined);
+		await updateEvent(eventId, {
+			budget: {
+				enabled: true,
+				currency: budget?.currency ?? currencyInput,
+				// Omitted when unknown: the server merges onto the stored block and
+				// keeps only a positive integer, so sending nothing is the safe clear.
+				...(typeof guests === 'number' && guests > 0 ? { expectedGuestCount: guests } : {})
+			}
+		});
+	}
+
 	async function enableBudget() {
 		saving = true;
 		error = '';
@@ -153,12 +204,32 @@
 				currency: currencyInput,
 				expectedGuestCount: Number.isFinite(guests) && guests > 0 ? guests : undefined
 			});
-			// The event document now carries `budget.enabled`; the cached copy
-			// would otherwise keep saying it doesn't.
+			try {
+				await syncEventBudgetFlag();
+			} catch {
+				// The budget itself exists now, so a failed flag write must not strand
+				// the organizer back in the empty state. The banner below reports the
+				// disagreement and offers the retry.
+			}
 			invalidateEventCache(eventId);
 			await load();
 		} catch (e: any) {
 			error = e?.message ?? 'Could not enable budgeting';
+		} finally {
+			saving = false;
+		}
+	}
+
+	/** Banner action for a budget created before the flag write existed. */
+	async function turnOnBudgetFeature() {
+		saving = true;
+		error = '';
+		try {
+			await syncEventBudgetFlag();
+			invalidateEventCache(eventId);
+			toast.success('Budget tracking is on for this event.');
+		} catch (e: any) {
+			error = e?.message ?? 'Could not turn on budget tracking';
 		} finally {
 			saving = false;
 		}
@@ -397,6 +468,34 @@
 		</div>
 	{/if}
 
+	{#if budget && eventData?.budget && !eventBudgetEnabled}
+		<!-- Planning-first ordering. This is the only screen that can see both
+		     halves of the switch, so it is the only one that can report the
+		     disagreement. Same shape as the Promoters tab's off-state banner. -->
+		<div class="mb-6 flex items-start gap-3 rounded-xl border border-[#EBECED] bg-[#FFF9E6] p-4">
+			<Icon icon="mdi:information-outline" class="mt-0.5 h-5 w-5 flex-shrink-0 text-[#B26A00]" />
+			<div class="text-sm">
+				<p class="font-medium text-[#131517]">Budget tracking is switched off in Settings</p>
+				<p class="mt-0.5 text-[#83808D]">
+					Everything below is saved, but your event overview won't show a budget tile — and the
+					next time you save anything under
+					<a
+						href="/events/{eventId}/settings?tab=event-settings"
+						class="font-medium text-[#F31A7C] hover:underline">Settings → Event features</a
+					>, this event's currency can be overwritten with the feature still off.
+				</p>
+				<button
+					type="button"
+					on:click={turnOnBudgetFeature}
+					disabled={saving}
+					class="mt-2 rounded-lg bg-[#F31A7C] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+				>
+					{saving ? 'Turning on…' : 'Turn it on'}
+				</button>
+			</div>
+		</div>
+	{/if}
+
 	{#if loading}
 		<div class="space-y-3">
 			{#each Array(4) as _}
@@ -414,6 +513,15 @@
 				Set estimates per category, record what you actually spend, and see the per-guest cost.
 				When you book and pay a vendor through Rondwell, the budget updates itself.
 			</p>
+			{#if eventBudgetEnabled}
+				<!-- Settings-first ordering: the feature already reads as on everywhere
+				     else, so say why this screen is still asking. The fields below are
+				     pre-filled from Settings rather than blank. -->
+				<p class="mx-auto -mt-3 mb-6 max-w-md text-sm text-[#B26A00]">
+					Budget tracking is already on in Settings, but nothing has been set up here yet — so
+					your overview is showing an empty budget. Confirm these two and you're done.
+				</p>
+			{/if}
 			<div class="mx-auto flex max-w-sm flex-col gap-3">
 				<label class="text-left">
 					<span class="mb-1 block text-xs font-medium text-[#5D646F]">Expected guests (optional)</span>

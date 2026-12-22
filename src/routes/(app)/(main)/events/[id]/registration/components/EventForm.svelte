@@ -5,6 +5,7 @@
 		getRegistrationFields,
 		getTicketTypes,
 		reorderRegistrationFields,
+		updateEventAgeRestriction,
 		updateRegistrationField as updateFieldApi,
 		updateRegistrationFormSettings
 	} from '$lib/services/event.services';
@@ -67,9 +68,19 @@
 	$: ethAddressEnabled = eventData?.registrationFormSettings?.ethAddressEnabled ?? 'OFF';
 	$: solAddressEnabled = eventData?.registrationFormSettings?.solAddressEnabled ?? 'OFF';
 
+	// The age gate lives on the event itself, not in `registrationFormSettings`,
+	// but it injects a required Date of Birth field into the public form between
+	// Email and Phone — so the switch belongs here, next to the field it adds.
+	$: ageGateOn = eventData?.ageRestriction?.enabled === true;
+	$: ageMinimum = eventData?.ageRestriction?.minimumAge ?? 18;
+	let savingAge = false;
+
 	let menuOpen: number | null = null;
 	let showAddQuestion = false;
 	let options = ['Off', 'Optional', 'Required'];
+	// "Optional" is meaningless for an age gate — either everyone declares a
+	// date of birth or nobody is asked — so this row offers only two states.
+	const ageOptions = ['Off', 'Required'];
 
 	// Map UI option labels to API values
 	function optionToApiValue(opt: string): 'OFF' | 'OPTIONAL' | 'REQUIRED' {
@@ -88,6 +99,7 @@
 	const nameIcon = `<svg width="15" height="18" viewBox="0 0 15 18" fill="none" xmlns="http://www.w3.org/2000/svg"><path opacity="0.4" d="M7.13613 0C4.48037 0 2.32129 2.15908 2.32129 4.81484C2.32129 7.41993 4.35873 9.52832 7.01449 9.61955C7.09559 9.60942 7.17668 9.60942 7.2375 9.61955C7.25777 9.61955 7.26791 9.61955 7.28818 9.61955C7.29832 9.61955 7.29832 9.61955 7.30845 9.61955C9.9034 9.52832 11.9408 7.41993 11.951 4.81484C11.951 2.15908 9.7919 0 7.13613 0Z" fill="#CECECF"/><path d="M12.2855 9.27342C9.45737 7.38803 4.84525 7.38803 1.99689 9.27342C0.709556 10.135 0 11.3007 0 12.5475C0 13.7943 0.709556 14.9499 1.98676 15.8013C3.40587 16.7542 5.27099 17.2306 7.13611 17.2306C9.00122 17.2306 10.8663 16.7542 12.2855 15.8013C13.5627 14.9397 14.2722 13.7842 14.2722 12.5272C14.2621 11.2804 13.5627 10.1249 12.2855 9.27342Z" fill="#CECECF"/></svg>`;
 	const emailIcon = `<svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6.74258 16.4844H11.2379C14.984 16.4844 16.4824 14.986 16.4824 11.2399V6.74454C16.4824 2.99844 14.984 1.5 11.2379 1.5H6.74258C2.99649 1.5 1.49805 2.99844 1.49805 6.74454V11.2399C1.49805 14.986 2.99649 16.4844 6.74258 16.4844Z" fill="#CECECF" stroke="#CECECF" stroke-width="1.12383" stroke-linecap="round" stroke-linejoin="round"/><g opacity="0.4"><path d="M1.49805 9.74187H4.31511C4.88452 9.74187 5.40148 10.064 5.65622 10.5735L6.32302 11.9146C6.74258 12.7387 7.4918 12.7387 7.67162 12.7387H10.3164C10.8858 12.7387 11.4027 12.4166 11.6575 11.9071L12.3243 10.566C12.579 10.0565 13.096 9.73438 13.6654 9.73438H16.4675" fill="#CECECF"/><path d="M1.49805 9.74187H4.31511C4.88452 9.74187 5.40148 10.064 5.65622 10.5735L6.32302 11.9146C6.74258 12.7387 7.4918 12.7387 7.67162 12.7387H10.3164C10.8858 12.7387 11.4027 12.4166 11.6575 11.9071L12.3243 10.566C12.579 10.0565 13.096 9.73438 13.6654 9.73438H16.4675" stroke="#FDFDFD" stroke-width="2.24766" stroke-linecap="round" stroke-linejoin="round"/></g></svg>`;
 	const phoneIcon = `<svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12.1675 1.50781H5.81414C3.74629 1.50781 2.99707 2.25703 2.99707 4.36234V13.6377C2.99707 15.743 3.74629 16.4922 5.81414 16.4922H12.16C14.2354 16.4922 14.9846 15.743 14.9846 13.6377V4.36234C14.9846 2.25703 14.2354 1.50781 12.1675 1.50781ZM8.99083 14.4693C8.27158 14.4693 7.67969 13.8774 7.67969 13.1582C7.67969 12.4389 8.27158 11.847 8.99083 11.847C9.71008 11.847 10.302 12.4389 10.302 13.1582C10.302 13.8774 9.71008 14.4693 8.99083 14.4693ZM10.4893 4.692H7.49239C7.18521 4.692 6.93047 4.43726 6.93047 4.13008C6.93047 3.8229 7.18521 3.56817 7.49239 3.56817H10.4893C10.7964 3.56817 11.0512 3.8229 11.0512 4.13008C11.0512 4.43726 10.7964 4.692 10.4893 4.692Z" fill="#CECECF"/></svg>`;
+	const dobIcon = `<svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6 1.5V3.15M12 1.5V3.15" stroke="#CECECF" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M15.75 5.76V13.25C15.75 15.5 14.625 17 12 17H6C3.375 17 2.25 15.5 2.25 13.25V5.76C2.25 3.51 3.375 2.01 6 2.01H12C14.625 2.01 15.75 3.51 15.75 5.76Z" stroke="#CECECF" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path opacity="0.4" d="M2.625 6.86H15.375" stroke="#CECECF" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.996 10.95H9.003M6.216 10.95H6.223M6.216 13.2H6.223" stroke="#CECECF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 	const ethIcon = `<svg width="12" height="16" viewBox="0 0 12 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5.61883 8.24548L0.215459 7.86648L5.61803 5.36912V8.24548H5.61883ZM5.61883 11.175V15.7336C3.73999 13.344 1.66901 10.7139 0 8.58508C1.96969 9.49153 4.0262 10.4387 5.61883 11.175ZM5.61883 4.56185L0 7.12358L5.61883 0V4.56185Z" fill="#CECECF"/><path d="M11.0225 7.86648L5.61914 8.24548V5.36912L11.0225 7.86648ZM5.61914 11.1757C7.21097 10.44 9.26668 9.49153 11.2372 8.58507C9.56816 10.7146 7.49718 13.3446 5.61914 15.733V11.1757ZM5.61914 4.56185V0L11.2372 7.12358L5.61914 4.56185Z" fill="#CECECF"/><path opacity="0.2" fill-rule="evenodd" clip-rule="evenodd" d="M5.61914 8.24619L11.0217 7.86719L5.61914 10.3468V8.24619Z" fill="#CECECF"/><path opacity="0.603" fill-rule="evenodd" clip-rule="evenodd" d="M5.61724 8.24619L0.213867 7.86719L5.61724 10.3468V8.24619Z" fill="#CECECF"/></svg>`;
 	const solIcon = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M15.6526 12.4048L13.0553 15.5193C12.9988 15.587 12.9305 15.6409 12.8546 15.6778C12.7787 15.7147 12.6968 15.7337 12.614 15.7336H0.301529C0.242779 15.7336 0.185309 15.7144 0.136182 15.6784C0.0870534 15.6424 0.0484065 15.5911 0.0249893 15.5308C0.00157216 15.4706 -0.00559526 15.404 0.00436774 15.3393C0.0143307 15.2745 0.0409901 15.2145 0.0810704 15.1664L2.68034 12.0519C2.73665 11.9845 2.80474 11.9306 2.8804 11.8938C2.95608 11.8569 3.03771 11.8378 3.12025 11.8377H15.4321C15.4908 11.8377 15.5483 11.8569 15.5974 11.8929C15.6465 11.9289 15.6852 11.9802 15.7087 12.0404C15.732 12.1007 15.7392 12.1672 15.7292 12.232C15.7193 12.2967 15.6926 12.3568 15.6526 12.4048ZM13.0553 6.1331C12.9988 6.06545 12.9305 6.01151 12.8546 5.97464C12.7787 5.93779 12.6968 5.91879 12.614 5.91884H0.301529C0.242779 5.91884 0.185309 5.93803 0.136182 5.97405C0.0870534 6.01008 0.0484065 6.06136 0.0249893 6.12159C0.00157216 6.18184 -0.00559526 6.24843 0.00436774 6.31317C0.0143307 6.37789 0.0409901 6.43796 0.0810704 6.486L2.68034 9.60051C2.73665 9.66798 2.80474 9.7218 2.8804 9.75867C2.95608 9.79551 3.03771 9.81463 3.12025 9.81477H15.4321C15.4908 9.81477 15.5483 9.79559 15.5974 9.75956C15.6465 9.72353 15.6852 9.67226 15.7087 9.61202C15.732 9.55177 15.7392 9.48519 15.7292 9.42045C15.7193 9.35572 15.6926 9.29565 15.6526 9.24761L13.0553 6.1331ZM0.301529 3.89595H12.614C12.6968 3.89598 12.7787 3.87699 12.8546 3.84013C12.9305 3.80326 12.9988 3.74932 13.0553 3.68166L15.6526 0.567159C15.6926 0.519132 15.7193 0.45906 15.7292 0.394324C15.7392 0.329587 15.732 0.263007 15.7087 0.202763C15.6852 0.14252 15.6465 0.0912363 15.5974 0.0552148C15.5483 0.019193 15.4908 2.21833e-06 15.4321 0H3.12025C3.03771 0.00015705 2.95608 0.0192556 2.8804 0.0561132C2.80474 0.092971 2.73665 0.146803 2.68034 0.214277L0.0817404 3.32879C0.0416989 3.37675 0.0150513 3.43678 0.00506567 3.50143C-0.00491993 3.56609 0.00219062 3.63262 0.0255252 3.69284C0.0488598 3.75306 0.0874042 3.80433 0.136431 3.84041C0.185459 3.87649 0.242836 3.89579 0.301529 3.89595Z" fill="#CECECF"/></svg>`;
 
@@ -202,6 +214,69 @@
 		} catch (e: any) {
 			console.error('Failed to update form setting:', e.message);
 			toast.error(e?.message || 'Could not update that field. Try again.');
+		}
+	}
+
+	/**
+	 * Mirror a saved age block onto the prop so the row, the minimum-age box and
+	 * anything else reading `eventData` agree without waiting for a refetch.
+	 */
+	function applyAgeRestriction(patch: { enabled?: boolean; minimumAge?: number }) {
+		if (!eventData) return;
+		eventData.ageRestriction = { ...(eventData.ageRestriction ?? {}), ...patch };
+	}
+
+	/**
+	 * `handleFormSettingChange` cannot be reused: it maps the label through
+	 * `optionToApiValue` and posts a `registrationFormSettings` payload, whereas
+	 * the age gate is a nested block on the event. The patch is deliberately
+	 * partial — the server merges it onto the stored block and clamps 13..99, so
+	 * `verificationMethod` survives — and must never be sent as `null`, which
+	 * would blank the whole block instead of switching it off.
+	 */
+	async function handleAgeGateChange(option: string) {
+		const enabled = option === 'Required';
+		if (enabled === ageGateOn) {
+			menuOpen = null;
+			return;
+		}
+		savingAge = true;
+		try {
+			await updateEventAgeRestriction(eventId, { enabled, minimumAge: ageMinimum });
+			applyAgeRestriction({ enabled, minimumAge: ageMinimum });
+			menuOpen = null;
+		} catch (e: any) {
+			console.error('Failed to update age restriction:', e.message);
+			toast.error(e?.message || 'Could not update the age restriction. Try again.');
+		} finally {
+			savingAge = false;
+		}
+	}
+
+	/**
+	 * Committed on blur rather than per keystroke — the other rows are instant-save
+	 * dropdowns, and saving "1" on the way to "18" would store a value the
+	 * organizer never chose. Clamped here as well as on the server so the box ends
+	 * up showing the number that was actually saved.
+	 */
+	async function commitMinimumAge(input: HTMLInputElement) {
+		const typed = input.value;
+		const parsed = Number(typed);
+		const next = Number.isFinite(parsed) && typed.trim() !== ''
+			? Math.max(13, Math.min(99, Math.round(parsed)))
+			: ageMinimum;
+		if (String(next) !== typed) input.value = String(next);
+		if (next === ageMinimum) return;
+		savingAge = true;
+		try {
+			await updateEventAgeRestriction(eventId, { minimumAge: next });
+			applyAgeRestriction({ minimumAge: next });
+		} catch (e: any) {
+			console.error('Failed to update minimum age:', e.message);
+			input.value = String(ageMinimum);
+			toast.error(e?.message || 'Could not update the minimum age. Try again.');
+		} finally {
+			savingAge = false;
 		}
 	}
 
@@ -578,6 +653,50 @@
 					</div>
 				</div>
 
+				<!-- Date of Birth - the age gate, which sits here on the public form too -->
+				<div
+					use:clickOutside={() => { if (menuOpen === 6) menuOpen = null; }}
+					class="relative flex w-full items-center gap-2 rounded-[8px] bg-[#FDFDFD] px-4 py-3 text-sm font-medium shadow-sm sm:min-w-55 md:w-fit"
+				>
+					<div class="flex w-full items-center justify-between gap-2">
+						<div class="flex items-center gap-2">
+							<p>{@html dobIcon}</p>
+							<span class="font-medium">Date of Birth</span>
+						</div>
+						<div>
+							<button
+								type="button"
+								aria-label="Date of birth: {ageGateOn ? 'Required' : 'Off'}"
+								aria-expanded={menuOpen === 6}
+								aria-busy={savingAge}
+								disabled={savingAge}
+								on:click={() => (menuOpen = menuOpen === 6 ? null : 6)}
+								class="flex items-center gap-1 disabled:opacity-60"
+							>
+								<span class="text-xs text-gray-500">{ageGateOn ? 'Required' : 'Off'}</span>
+								<img src="/up-down-icon.svg" alt="" class="h-4 w-4" />
+							</button>
+							{#if menuOpen === 6}
+								<div class="triangle absolute top-13 left-0 z-10 mt-1 w-full rounded-md border border-gray-200 bg-white p-2 shadow-lg">
+									{#each ageOptions as option}
+										<button
+											type="button"
+											aria-pressed={option === (ageGateOn ? 'Required' : 'Off')}
+											class="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 {option === (ageGateOn ? 'Required' : 'Off') ? 'bg-[#F0F0F0]' : ''}"
+											on:click={() => handleAgeGateChange(option)}
+										>
+											<span>{option}</span>
+											{#if option === (ageGateOn ? 'Required' : 'Off')}
+												<Icon icon="mdi:tick" class="h-4 w-4 text-black" />
+											{/if}
+										</button>
+									{/each}
+								</div>
+							{/if}
+						</div>
+					</div>
+				</div>
+
 				<!-- Phone - Toggleable -->
 				<div
 					use:clickOutside={() => { if (menuOpen === 3) menuOpen = null; }}
@@ -619,6 +738,36 @@
 						</div>
 					</div>
 				</div>
+
+				{#if ageGateOn}
+					<!-- Only the minimum age is settable here; the ID requirement is a
+					     separate dimension and still lives in Settings. -->
+					<div class="w-full rounded-[8px] bg-[#FDFDFD] px-4 py-3 shadow-sm">
+						<div class="flex flex-wrap items-center gap-2">
+							<label class="text-xs font-medium text-gray-700" for="minimum-age">Minimum age</label>
+							<input
+								id="minimum-age"
+								type="number"
+								min="13"
+								max="99"
+								value={ageMinimum}
+								disabled={savingAge}
+								on:blur={(e) => commitMinimumAge(e.currentTarget)}
+								on:keydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+								class="w-20 rounded-md border border-gray-200 bg-white px-2 py-1 text-sm focus:outline-none disabled:opacity-60"
+							/>
+							<span class="text-xs text-gray-500">years (13–99)</span>
+							{#if savingAge}<span class="text-xs text-gray-400">Saving…</span>{/if}
+						</div>
+						<p class="mt-2 text-xs leading-relaxed text-[#8C8F93]">
+							Guests must enter a date of birth before they can register, and we check it against
+							the event's start date rather than today — so someone who turns {ageMinimum} the day
+							before still gets in. Anyone younger is turned away, and 1-Click Register is switched
+							off for the whole event while this is on. To also require a verified ID, use
+							<a href="/events/{eventId}/settings?tab=event-settings" class="underline">Settings → Event features</a>.
+						</p>
+					</div>
+				{/if}
 			</div>
 		</div>
 

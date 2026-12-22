@@ -79,6 +79,7 @@ export interface HelpArticleItem {
 
 	publishedAt?: string | null;
 	viewCount: number;
+	/** Shipped with the product. Provenance only — it gates nothing. */
 	isSystem: boolean;
 	revisions?: HelpArticleRevision[];
 
@@ -127,11 +128,6 @@ export interface HelpArticleInput {
 	relatedLinks?: HelpArticleLink[];
 	seoTitle?: string;
 	seoDescription?: string;
-}
-
-export interface HelpSeedResult {
-	created: number;
-	skipped: number;
 }
 
 /**
@@ -267,26 +263,16 @@ export async function archiveHelpArticle(id: string): Promise<HelpArticleItem> {
 	);
 }
 
-/** Refused with 409 by the backend when the article is a seeded built-in. */
+/**
+ * Permanent, and allowed on built-in guides too — nothing re-seeds them, so
+ * there is no undo. Gated server-side by `help_center.delete`.
+ */
 export async function deleteHelpArticle(id: string): Promise<void> {
 	await request<unknown>(
 		`/${encodeURIComponent(id)}`,
 		{ method: 'DELETE' },
 		'Failed to delete the article'
 	);
-}
-
-/** Idempotent: existing slugs are skipped rather than overwritten. */
-export async function seedBuiltInArticles(): Promise<HelpSeedResult> {
-	const data = await request<HelpSeedResult>(
-		'/seed',
-		{ method: 'POST' },
-		'Failed to seed the built-in library'
-	);
-	return {
-		created: Number(data?.created ?? 0),
-		skipped: Number(data?.skipped ?? 0)
-	};
 }
 
 /* ── Image upload ───────────────────────────────────────────────────────── */

@@ -10,7 +10,6 @@
 		getHelpOverview,
 		listHelpArticles,
 		publishHelpArticle,
-		seedBuiltInArticles,
 		unpublishHelpArticle,
 		updateHelpArticle,
 		uploadHelpImage,
@@ -114,7 +113,6 @@
 	let filterCategory = 'ALL';
 
 	let rowBusyId = '';
-	let seeding = false;
 
 	// Editor
 	let editingId: string | null = null;
@@ -147,9 +145,6 @@
 	let coverInputEl: HTMLInputElement | null = null;
 
 	// Dialogs
-	let seedConfirmOpen = false;
-	let seedError = '';
-
 	let deleteTarget: HelpArticleItem | null = null;
 	let deleting = false;
 	let deleteError = '';
@@ -182,6 +177,12 @@
 	$: previewHref = fSlug ? `/help-center/${fSlug}` : '';
 	$: categoryBreakdown = overview?.byCategory ?? [];
 	$: categoryBreakdownMax = Math.max(1, ...categoryBreakdown.map((c) => Number(c.count) || 0));
+
+	// Deleting a built-in is now allowed, and there is no seeder left to put it
+	// back — so that case gets its own, blunter warning.
+	$: deleteDetail = deleteTarget?.isSystem
+		? 'This guide shipped with Rondwell. The built-in library is no longer re-seeded, so deleting it removes it for good — only re-writing it by hand brings it back. To take it off the public site without losing it, archive it instead.'
+		: 'This cannot be undone. If you only want it off the public site, archive it instead.';
 
 	// Auto-derive the slug while composing a NEW article, until the author
 	// edits it by hand. Existing articles keep their published slug.
@@ -774,25 +775,6 @@
 		}
 	}
 
-	async function confirmSeed() {
-		if (!canPublish || seeding) return;
-		seeding = true;
-		seedError = '';
-		try {
-			const result = await seedBuiltInArticles();
-			seedConfirmOpen = false;
-			toast.success(
-				`Built-in library seeded — ${result.created} created, ${result.skipped} already existed.`
-			);
-			void loadOverview();
-			void loadArticles(1);
-		} catch (e: any) {
-			seedError = cleanErrorMessage(e?.message || 'Failed to seed the built-in library');
-		} finally {
-			seeding = false;
-		}
-	}
-
 	/* ── Formatting ───────────────────────────────────────────────────────── */
 
 	function statusLabel(status: string): string {
@@ -871,29 +853,6 @@
 
 			{#if view === 'list'}
 				<div class="flex flex-wrap items-center gap-2">
-					{#if canPublish}
-						<button
-							type="button"
-							disabled={seeding}
-							on:click={() => {
-								seedError = '';
-								seedConfirmOpen = true;
-							}}
-							class="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-medium text-[#3D3A49] shadow-2xs transition hover:bg-gray-50 disabled:opacity-50"
-						>
-							<svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-								<path
-									d="M10 3v5.5M10 8.5L7.5 6M10 8.5L12.5 6M4 11.5v3.5a1.5 1.5 0 001.5 1.5h9a1.5 1.5 0 001.5-1.5v-3.5"
-									stroke="currentColor"
-									stroke-width="1.6"
-									stroke-linecap="round"
-									stroke-linejoin="round"
-								/>
-							</svg>
-							{seeding ? 'Seeding…' : 'Seed built-in library'}
-						</button>
-					{/if}
-
 					{#if canCreate}
 						<button
 							type="button"
@@ -1015,7 +974,7 @@
 						</ul>
 					{:else}
 						<p class="py-8 text-center text-xs text-[#7A7787]">
-							No articles yet. Seed the built-in library, or write the first guide.
+							No articles yet. Write the first guide and it will appear here.
 						</p>
 					{/if}
 				</div>
@@ -1193,25 +1152,16 @@
 												{/if}
 
 												{#if canDelete}
-													{#if item.isSystem}
-														<span
-															class="inline-flex min-h-[36px] items-center rounded-lg border border-dashed border-gray-200 px-2.5 py-1 text-[11px] text-[#9B98A8]"
-															title="Built-in guides ship with the product and cannot be deleted. Archive it instead."
-														>
-															Delete locked (built-in)
-														</span>
-													{:else}
-														<button
-															type="button"
-															on:click={() => {
-																deleteError = '';
-																deleteTarget = item;
-															}}
-															class="min-h-[36px] rounded-lg border border-rose-200 px-2.5 py-1 text-[11px] font-medium text-rose-700 transition hover:bg-rose-50"
-														>
-															Delete
-														</button>
-													{/if}
+													<button
+														type="button"
+														on:click={() => {
+															deleteError = '';
+															deleteTarget = item;
+														}}
+														class="min-h-[36px] rounded-lg border border-rose-200 px-2.5 py-1 text-[11px] font-medium text-rose-700 transition hover:bg-rose-50"
+													>
+														Delete
+													</button>
 												{/if}
 											</div>
 										</td>
@@ -1299,24 +1249,16 @@
 									{/if}
 								{/if}
 								{#if canDelete}
-									{#if item.isSystem}
-										<p
-											class="w-full rounded-xl border border-dashed border-gray-200 px-3 py-2 text-[11px] text-[#9B98A8]"
-										>
-											Built-in guide — delete is locked. Archive it instead.
-										</p>
-									{:else}
-										<button
-											type="button"
-											on:click={() => {
-												deleteError = '';
-												deleteTarget = item;
-											}}
-											class="min-h-[44px] flex-1 rounded-xl border border-rose-200 px-3 py-2 text-xs font-medium text-rose-700"
-										>
-											Delete
-										</button>
-									{/if}
+									<button
+										type="button"
+										on:click={() => {
+											deleteError = '';
+											deleteTarget = item;
+										}}
+										class="min-h-[44px] flex-1 rounded-xl border border-rose-200 px-3 py-2 text-xs font-medium text-rose-700"
+									>
+										Delete
+									</button>
 								{/if}
 							</div>
 						</div>
@@ -1359,23 +1301,10 @@
 						{#if searchQuery || filterStatus !== 'ALL' || filterCategory !== 'ALL'}
 							Try clearing the filters.
 						{:else}
-							Seed the built-in library to publish the starter guides, or write the first one
-							yourself.
+							Write the first guide — it stays a private draft until you publish it.
 						{/if}
 					</p>
 					<div class="mt-4 flex flex-wrap items-center justify-center gap-2">
-						{#if canPublish}
-							<button
-								type="button"
-								on:click={() => {
-									seedError = '';
-									seedConfirmOpen = true;
-								}}
-								class="min-h-[44px] rounded-xl border border-gray-200 bg-white px-4 py-2 text-xs font-medium text-[#3D3A49] transition hover:bg-gray-50"
-							>
-								Seed built-in library
-							</button>
-						{/if}
 						{#if canCreate}
 							<button
 								type="button"
@@ -1760,7 +1689,8 @@
 								</div>
 								{#if editingArticle?.isSystem}
 									<div class="rounded-lg bg-[#513BE2]/8 px-2.5 py-2 text-[11px] text-[#513BE2]">
-										Built-in guide. Edits are kept, but it cannot be deleted — archive it instead.
+										Built-in guide — it shipped with Rondwell. Edit, publish and delete it like any
+										other; nothing restores it afterwards.
 									</div>
 								{/if}
 							</dl>
@@ -2146,23 +2076,6 @@
 	<!-- ─────────────── DIALOGS ─────────────── -->
 
 	<ConfirmModal
-		open={seedConfirmOpen}
-		title="Seed the built-in library?"
-		message="This publishes Rondwell's built-in starter guides into the help centre."
-		detail="The seed is idempotent: any slug that already exists is skipped, never overwritten, so nothing you have written or edited is touched. Run it as many times as you like."
-		confirmLabel="Seed library"
-		busy={seeding}
-		errorMessage={seedError || null}
-		onConfirm={confirmSeed}
-		onCancel={() => {
-			if (!seeding) {
-				seedConfirmOpen = false;
-				seedError = '';
-			}
-		}}
-	/>
-
-	<ConfirmModal
 		open={archiveTarget !== null}
 		title="Archive this guide?"
 		message="{archiveTarget?.title ||
@@ -2183,9 +2096,11 @@
 
 	<ConfirmModal
 		open={deleteTarget !== null}
-		title="Delete this guide permanently?"
+		title={deleteTarget?.isSystem
+			? 'Delete this built-in guide permanently?'
+			: 'Delete this guide permanently?'}
 		message="{deleteTarget?.title || 'This guide'} and its revision history are removed for good."
-		detail="This cannot be undone. If you only want it off the public site, archive it instead."
+		detail={deleteDetail}
 		danger
 		confirmPhrase="DELETE"
 		confirmLabel="Delete forever"

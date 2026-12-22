@@ -115,24 +115,28 @@
 	// The registration toggle previously flipped a local variable and nothing
 	// else — the switch moved, the setting did not. It now writes through to
 	// the event like the identical control on the Tickets tab.
-	// Seeded once from the prop, not derived from it: a reactive binding would
-	// snap the switch back the moment the parent refetched, undoing the
-	// organizer's click before the save landed. Same idiom as the Tickets tab.
-	let notifyOnRegistration = eventData?.notifyOrganizerOnRegistration ?? true;
+	//
+	// It is also derived from the prop rather than seeded once from it: the field
+	// was absent from the event serializer until recently, so the `?? true`
+	// fallback was the only value the switch ever showed and it read "on" while
+	// the server held `false`. `notifyChoice` holds the organizer's own click so
+	// a parent refetch landing mid-save cannot snap the switch back under them.
+	let notifyChoice: boolean | null = null;
+	$: notifyOnRegistration = notifyChoice ?? eventData?.notifyOrganizerOnRegistration ?? true;
 	let notifySaving = false;
 
 	async function toggleRegistrationNotice() {
 		if (notifySaving) return;
 		const next = !notifyOnRegistration;
-		notifyOnRegistration = next;
+		notifyChoice = next;
 		notifySaving = true;
 		try {
-			await updateEvent(eventId, { notifyOrganizerOnRegistration: next } as any);
+			await updateEvent(eventId, { notifyOrganizerOnRegistration: next });
 			if (eventData) eventData.notifyOrganizerOnRegistration = next;
 		} catch (e: any) {
-			// Put the switch back where it was rather than lie about the state,
-			// and say why it moved back.
-			notifyOnRegistration = !next;
+			// Put the switch back where the server still has it rather than lie
+			// about the state, and say why it moved back.
+			notifyChoice = null;
 			toast.error(e?.message || 'Could not update the registration notification.');
 		} finally {
 			notifySaving = false;
@@ -191,13 +195,35 @@
 		return 'Schedule a feedback email after the event.';
 	})();
 
+	/**
+	 * The create-time "Post Event Feedback" card only sets a flag on the event,
+	 * and nothing reads it: the survey goes out solely from
+	 * `EventEmailSettings.feedback`, which this screen is the only writer of, and
+	 * which needs a send time in the future. So an organizer who asked for
+	 * feedback at creation gets none unless they also pick a date here — and
+	 * once the event is long over the responses are unrecoverable. Say so while
+	 * a date can still be chosen.
+	 */
+	$: feedbackUnscheduled =
+		eventData?.postEventFeedbackEnabled === true &&
+		!emailSettingsError &&
+		!!emailSettings &&
+		!emailSettings.feedback?.enabled &&
+		!emailSettings.feedback?.sentAt;
+
+	$: eventHasEnded = eventData?.endDateTime
+		? new Date(eventData.endDateTime).getTime() < Date.now()
+		: false;
+
 	$: feedbackActionLabel = emailSettings?.feedback?.sentAt
 		? 'View'
 		: emailSettings?.feedback?.enabled
 			? 'Edit'
 			: emailSettingsError
 				? 'Open'
-				: 'Schedule';
+				: feedbackUnscheduled
+					? 'Pick a date'
+					: 'Schedule';
 </script>
 
 <div class="max-w-4xl">
@@ -424,9 +450,13 @@
 			</div>
 
 			<!-- Post-event feedback -->
-			<div class="flex items-center gap-3 rounded-xl bg-[#FDFDFD] px-4 py-3.5 shadow-sm sm:gap-4">
+			<div
+				class="flex items-center gap-3 rounded-xl px-4 py-3.5 shadow-sm sm:gap-4 {feedbackUnscheduled
+					? 'bg-[#FFFCF3] ring-1 ring-[#EBC97A]'
+					: 'bg-[#FDFDFD]'}"
+			>
 				<div class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-[#FFF7D8]">
-					<Icon icon="mdi:message-star-outline" class="h-5 w-5 text-[#D79917]" />
+					<Icon icon={feedbackUnscheduled ? 'mdi:calendar-alert' : 'mdi:message-star-outline'} class="h-5 w-5 text-[#D79917]" />
 				</div>
 				<div class="min-w-0 flex-1">
 					<p class="text-sm font-medium text-gray-800">Post-Event Feedback</p>
@@ -437,6 +467,13 @@
 							retrying={emailSettingsLoading}
 							onRetry={loadEmailSettings}
 						/>
+					{:else if feedbackUnscheduled}
+						<p class="text-xs leading-snug font-medium text-[#946710]">
+							You asked for post-event feedback when you created this event — pick a send date.
+							{#if eventHasEnded}
+								Your event has ended, and attendees answer best within a few days of it.
+							{/if}
+						</p>
 					{:else}
 						<p class="truncate text-xs text-[#B9BABA]">{feedbackStatus}</p>
 					{/if}
@@ -445,7 +482,9 @@
 					type="button"
 					aria-haspopup="dialog"
 					on:click={() => (showFeedbackModal = true)}
-					class="relative flex-shrink-0 rounded-lg bg-[#F0EFF1] px-3 py-1.5 text-xs font-medium text-[#616265] transition hover:bg-[#E4E3E6] after:absolute after:inset-x-0 after:-inset-y-2"
+					class="relative flex-shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition after:absolute after:inset-x-0 after:-inset-y-2 {feedbackUnscheduled
+						? 'bg-gray-900 text-white hover:bg-gray-800'
+						: 'bg-[#F0EFF1] text-[#616265] hover:bg-[#E4E3E6]'}"
 				>
 					{feedbackActionLabel}
 				</button>
@@ -475,5 +514,10 @@
 	on:saved={(e) => {
 		emailSettings = e.detail;
 		loadEmailSettings();
+	}}
+	on:eventFlagSynced={(e) => {
+		// Keeps the prompt above from reappearing after the organizer has
+		// deliberately cancelled the survey: the event flag goes false with it.
+		if (eventData) eventData.postEventFeedbackEnabled = e.detail;
 	}}
 />

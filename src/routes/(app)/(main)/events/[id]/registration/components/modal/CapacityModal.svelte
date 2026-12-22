@@ -42,7 +42,10 @@
 
 	async function removeLimit() {
 		saving = true;
-		await onSetLimit(null, false);
+		// "Remove Limit" means unlimited capacity, not "turn the waitlist off".
+		// It used to send `false` here, so going unlimited silently disabled the
+		// waitlist and nothing on this popover said so.
+		await onSetLimit(null, overCapacityWaitlist);
 		saving = false;
 	}
 
@@ -133,6 +136,10 @@
 					></span>
 				</button>
 			</div>
+			<p class="mt-1 text-xs leading-snug text-[#A5A6A6]">
+				Guests who arrive after the cap is reached join a waitlist instead of being turned away.
+				Removing the limit leaves this switch where it is.
+			</p>
 
 			<div class="mt-6 flex justify-between gap-4">
 				<button

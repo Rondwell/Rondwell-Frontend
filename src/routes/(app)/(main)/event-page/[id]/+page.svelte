@@ -55,7 +55,11 @@
 	let event: any = data?.publicEventData?.event ?? null;
 	let ticketTypes: any[] = data?.publicEventData?.ticketTypes ?? [];
 	let organizers: any[] = data?.publicEventData?.organizers ?? [];
-	let attendeeCount = data?.publicEventData?.attendeeCount ?? 0;
+	// P0-2 — `null` means "the organizer hid the count", NOT "nobody is coming".
+	// The server skips the count query entirely when `pageSettings.showAttendeeCount`
+	// is off (`event.controller.ts:79-85`, `:244`), so coercing it to 0 here used to
+	// make a FULL event read as empty and silently disabled the whole waitlist path.
+	let attendeeCount: number | null = data?.publicEventData?.attendeeCount ?? null;
 	let attendingSample: any[] = data?.publicEventData?.attendingSample ?? [];
 	let pageSettings = {
 		showAttendeeCount: true,
@@ -107,6 +111,12 @@
 	let waitlistSubmitting = false;
 	let waitlistJoinedEntry: any = null;
 	let waitlistError = '';
+	/**
+	 * P0-2 — the server's atomic capacity rejection is the only capacity signal a
+	 * guest ever gets when the organizer hid the attendee count. Latching it turns
+	 * what was a dead-end error banner into the waitlist offer.
+	 */
+	let serverReportedFull = false;
 
 	// Mobile Sticky Bar + Live Countdown
 	let registrationCardEl: HTMLDivElement | null = null;
@@ -125,7 +135,17 @@
 		event = d.event;
 		ticketTypes = d.ticketTypes ?? [];
 		organizers = d.organizers ?? [];
-		attendeeCount = d.attendeeCount ?? 0;
+		attendeeCount = d.attendeeCount ?? null;
+		// A fresh count that proves there is room retires the rejection latch —
+		// a cancellation should not leave the page stuck on "Full Capacity".
+		if (
+			serverReportedFull &&
+			attendeeCount !== null &&
+			event?.maxAttendees &&
+			attendeeCount < Number(event.maxAttendees)
+		) {
+			serverReportedFull = false;
+		}
 		attendingSample = d.attendingSample ?? [];
 		if (d.pageSettings) pageSettings = { ...pageSettings, ...d.pageSettings };
 		collectionInfo = d.collection ?? null;
@@ -509,8 +529,12 @@
 	$: isRegistrationDeadlinePassed = Boolean(
 		event?.registrationDeadline && new Date(event.registrationDeadline).getTime() < nowTick
 	);
+	// Only claim "full" from a count we actually have. With the count hidden the
+	// guest has no capacity signal at all until the server rejects a submission,
+	// which is why `serverReportedFull` latches that rejection below.
 	$: isEventAtCapacity = Boolean(
-		event?.maxAttendees && attendeeCount >= Number(event.maxAttendees)
+		serverReportedFull ||
+		(attendeeCount !== null && event?.maxAttendees && attendeeCount >= Number(event.maxAttendees))
 	);
 	$: waitlistEligible = Boolean(
 		event?.waitlistEnabled &&
@@ -589,8 +613,13 @@
 	}
 
 	$: attendingNames = attendingSample.map(g => [g.firstName, g.lastName].filter(Boolean).join(' ') || 'Guest').join(', ');
-	$: remainingCount = Math.max(0, attendeeCount - attendingSample.length);
-	$: showAttendeeCount = pageSettings?.showAttendeeCount !== false;
+	$: remainingCount = attendeeCount === null ? 0 : Math.max(0, attendeeCount - attendingSample.length);
+	// A hidden count and an absent count are the same thing to the reader: there
+	// is no number to render, so the flag has to agree with the payload. This is
+	// also what lets `EventSidebarMeta` keep a plain `number` prop — it renders
+	// the figure only behind `showAttendeeCount`, which is false whenever the
+	// count is null, so the `?? 0` at its call sites is never displayed.
+	$: showAttendeeCount = pageSettings?.showAttendeeCount !== false && attendeeCount !== null;
 	$: showAttendeeNames = pageSettings?.showAttendeeNames === true && attendingSample.length > 0;
 	$: showAttendingSection = showAttendeeCount || showAttendeeNames;
 
@@ -631,6 +660,13 @@
 			toast.error('Could not copy event link');
 		}
 	}
+
+	/**
+	 * Matches only the WHOLE-EVENT capacity rejections
+	 * (`event-registration.service.ts:430`, `:914`). "Only N spots remaining"
+	 * (`:707`) is a group-size error — the event still has room.
+	 */
+	const EVENT_FULL_MESSAGE = /maximum attendees|reached capacity/i;
 
 	async function handleOneClickRegister() {
 		if (oneClickSubmitting || !$authState.user?.email) return;
@@ -717,11 +753,30 @@
 			);
 			await refreshAfterRegistration();
 		} catch (e: any) {
-			toast.error(e?.message || '1-Click registration failed. Please try the form.');
-			showAddModal = true;
+			const msg: string = e?.message || '';
+			toast.error(msg || '1-Click registration failed. Please try the form.');
+			if (EVENT_FULL_MESSAGE.test(msg)) {
+				// Re-opening the form on a full event is the dead end P0-2 describes.
+				await handleEventFull();
+			} else {
+				showAddModal = true;
+			}
 		} finally {
 			oneClickSubmitting = false;
 		}
+	}
+
+	/**
+	 * The event is full according to the server. Only ever called for a
+	 * whole-event rejection — a group "only N spots remaining" error is NOT
+	 * routed here, because the event still has room, just not for that party.
+	 */
+	async function handleEventFull() {
+		if (serverReportedFull) return;
+		serverReportedFull = true;
+		showAddModal = false;
+		await tick();
+		scrollToRegistrationCard();
 	}
 
 	async function handleWaitlistSubmit() {
@@ -913,9 +968,12 @@
 
 		<!-- Left Column -->
 		<div class="w-full md:max-w-[378px]">
-			<!-- Event Image -->
+			<!-- Event Image — cover first, matching the organizer Overview
+			     (`events/[id]/+page.svelte:464`) and the OG image (`lib/seo/builders.ts:47`).
+			     Inverted here, Edit → "Change Cover" showed the new banner everywhere
+			     except to the guests it was uploaded for. -->
 			<img
-				src={event.displayPictureUrl || event.coverPictureUrl || '/events.png'}
+				src={event.coverPictureUrl || event.displayPictureUrl || '/events.png'}
 				alt={event.title}
 				class="aspect-square w-full rounded-[27px] object-cover md:size-[378px]"
 				on:error={(e) => { (e.currentTarget as HTMLImageElement).src = '/events.png'; }}
@@ -969,7 +1027,7 @@
 					{showAttendingSection}
 					{showAttendeeCount}
 					{showAttendeeNames}
-					{attendeeCount}
+					attendeeCount={attendeeCount ?? 0}
 					{attendingNames}
 					{remainingCount}
 					{themeColor}
@@ -1567,6 +1625,7 @@
 				{features}
 				resumeRegistration={resumeRegistrationPayload}
 				onRegistrationSuccess={refreshAfterRegistration}
+				onEventFull={handleEventFull}
 			/>
 
 			<!-- About Event -->
@@ -1707,7 +1766,7 @@
 					{showAttendingSection}
 					{showAttendeeCount}
 					{showAttendeeNames}
-					{attendeeCount}
+					attendeeCount={attendeeCount ?? 0}
 					{attendingNames}
 					{remainingCount}
 					{themeColor}

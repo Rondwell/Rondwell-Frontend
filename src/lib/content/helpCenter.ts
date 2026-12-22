@@ -28,6 +28,15 @@ export const HELP_ARTICLES: HelpArticle[] = [
 		icon: 'solar:calendar-add-bold-duotone',
 	},
 	{
+		title: 'Event Quick Settings & Where to Change Them',
+		excerpt:
+			'What each of the eleven event quick settings does — attendee count, waitlist, contributions, gift registry, memories, promoters, budget, age restriction and community — and the exact screen for changing it later.',
+		category: 'Events',
+		slug: 'event-quick-settings',
+		href: '/help-center/event-quick-settings',
+		icon: 'solar:tuning-square-bold-duotone',
+	},
+	{
 		title: 'Selling Tickets & Managing Registrations',
 		excerpt:
 			'Set up free or paid tickets, configure multi-currency pricing (NGN, USD, EUR), manage attendee registrations, and handle check-ins.',
@@ -116,13 +125,18 @@ const DEFAULT_SLUGS = [
  * a rule matches an exact path or any deeper segment of it.
  */
 const ROUTE_RULES: ReadonlyArray<{ prefix: string; slugs: string[] }> = [
+	// `/events/<id>/registration` and `/events/<id>/settings` both land on the
+	// `/events` rule — the id is dynamic, so no narrower prefix can ever match —
+	// and both are where the eleven quick settings are actually hunted for.
+	// `articlesForPath` returns exactly three, so `inviting-event-admins` gives
+	// way; it is still reachable from the `/dashboard` and `/event` rules.
 	{
 		prefix: '/create-event',
-		slugs: ['creating-your-first-event', 'selling-tickets', 'inviting-event-admins'],
+		slugs: ['creating-your-first-event', 'event-quick-settings', 'selling-tickets'],
 	},
 	{
 		prefix: '/events',
-		slugs: ['creating-your-first-event', 'selling-tickets', 'inviting-event-admins'],
+		slugs: ['creating-your-first-event', 'event-quick-settings', 'selling-tickets'],
 	},
 	{
 		prefix: '/event',

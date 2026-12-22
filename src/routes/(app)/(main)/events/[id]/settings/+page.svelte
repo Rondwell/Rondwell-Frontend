@@ -6,6 +6,7 @@
 	import { trackUserAction } from '$lib/stores/nps.store';
 	import { cleanErrorMessage } from '$lib/utils/errorMessage';
 	import { reportNonFatal } from '$lib/utils/reportNonFatal';
+	import { koboToMajor, majorToKobo } from '$lib/utils/money';
 	import Icon from '@iconify/svelte';
 	import Nav from '../../../../components/Nav.svelte';
 	import CancelEventModal from './components/CancelEventModal.svelte';
@@ -107,6 +108,35 @@
 				console.error('Failed to copy: ', err);
 			});
 	};
+
+	// ── Per-event seed reset ──────────────────────────────────────────────
+	// `events/[id]/+layout.svelte` renders a bare `<slot />` with no `{#key}`
+	// remount, so navigating from one event's settings to another's keeps THIS
+	// component instance alive. Every "seeded once" flag has to be cleared
+	// together: a flag left `true` holds the previous event's values in the
+	// form, and the next Save writes them onto the event now in the URL.
+	//
+	// This block sits ABOVE every seed block on purpose. Reactive statements run
+	// in source order, and one that has already run in the current pass does not
+	// re-run inside the same pass — so a flag cleared below its own seed block
+	// would not be picked up until the next time the event document changed.
+	let lastSeededEventId: string | null = null;
+	let policySeeded = false;
+	let pageSettingsSeeded = false;
+	let celebrationSeeded = false;
+
+	$: if ((eventId ?? null) !== lastSeededEventId) {
+		lastSeededEventId = eventId ?? null;
+		policySeeded = false;
+		pageSettingsSeeded = false;
+		celebrationSeeded = false;
+		// The slug editor carries its own availability verdict. Leaving an
+		// "available" status behind would arm Update with the previous event's
+		// slug on this event.
+		slugLoaded = false;
+		slugStatus = 'idle';
+		slugMessage = '';
+	}
 
 	// ── Custom event link (slug) editor ──────────────────────────────────
 	let urlUpdating = false;
@@ -230,18 +260,24 @@
 	let policySaved = '';
 	let policyError = '';
 
-	$: if (rawEvent) {
+	// One button writes all five policies together, so each one has to come back
+	// from the server or the next save destroys it. The serializer returns all
+	// five now; every branch below assigns unconditionally (falling back to the
+	// platform default, not to whatever is in the form) so a field the server
+	// omits can never inherit the previous event's value.
+	$: if (rawEvent && !policySeeded) {
 		const rp = rawEvent.refundPolicy;
-		if (rp) {
-			refundPolicyWindow = rp.window || 'WITHIN_X_HOURS_AFTER';
-			refundPolicyHoursAfter = rp.hoursAfter ?? 24;
-		}
-		if (typeof rawEvent.vendorEscrowDays === 'number') {
-			vendorEscrowDays = rawEvent.vendorEscrowDays;
-		}
-		if (typeof rawEvent.allowResale === 'boolean') allowResale = rawEvent.allowResale;
-		if (typeof rawEvent.resalePlatformFeePercent === 'number') resalePlatformFeePercent = rawEvent.resalePlatformFeePercent;
-		if (typeof rawEvent.transferCutoffHoursBeforeStart === 'number') transferCutoffHoursBeforeStart = rawEvent.transferCutoffHoursBeforeStart;
+		refundPolicyWindow = rp?.window ?? 'WITHIN_X_HOURS_AFTER';
+		refundPolicyHoursAfter = typeof rp?.hoursAfter === 'number' ? rp.hoursAfter : 24;
+		vendorEscrowDays = typeof rawEvent.vendorEscrowDays === 'number' ? rawEvent.vendorEscrowDays : 7;
+		allowResale = rawEvent.allowResale === true;
+		resalePlatformFeePercent =
+			typeof rawEvent.resalePlatformFeePercent === 'number' ? rawEvent.resalePlatformFeePercent : 1000;
+		transferCutoffHoursBeforeStart =
+			typeof rawEvent.transferCutoffHoursBeforeStart === 'number'
+				? rawEvent.transferCutoffHoursBeforeStart
+				: 6;
+		policySeeded = true;
 	}
 
 	async function savePolicies() {
@@ -261,6 +297,9 @@
 				resalePlatformFeePercent: Math.max(0, Math.min(5000, Math.round(resalePlatformFeePercent))),
 				transferCutoffHoursBeforeStart: Math.max(0, Math.min(168, Math.round(transferCutoffHoursBeforeStart))),
 			} as any);
+			// `updateEvent` primes the cache from the PUT response; re-seed so the
+			// form shows what the server actually stored.
+			policySeeded = false;
 			policySaved = 'Saved.';
 			toast.success('Policies updated.');
 		} catch (e: any) {
@@ -276,14 +315,7 @@
 	let showAttendeeCount = true;
 	let showAttendeeNames = false;
 	let showCoOrganizers = true;
-	let lastSeededEventId: string | null = null;
-	let pageSettingsSeeded = false;
 	let pageSettingsSaving = false;
-
-	$: if ((eventId ?? null) !== lastSeededEventId) {
-		lastSeededEventId = eventId ?? null;
-		pageSettingsSeeded = false;
-	}
 
 	$: if (rawEvent && !pageSettingsSeeded) {
 		const psd = rawEvent.pageSettings ?? {};
@@ -297,9 +329,12 @@
 		pageSettingsSaving = true;
 		try {
 			const { updateEvent } = await import('$lib/services/event.services');
+			// `pageSettings.showAttendeeNames` is the only field with read-side
+			// gates. The old top-level `publicAttendeeListEnabled` mirror has zero
+			// readers in any service, so writing it only created a second,
+			// disagreeing source of truth for one privacy decision.
 			await updateEvent(eventId!, {
 				pageSettings: { showAttendeeCount, showAttendeeNames, showCoOrganizers },
-				publicAttendeeListEnabled: showAttendeeNames,
 			} as any);
 			toast.success('Event page settings saved.');
 			void trackUserAction('event_updated', { delayMs: 2000 });
@@ -328,20 +363,60 @@
 	let memoriesAllowedFrom: 'ANY_TIME' | 'AFTER_CHECKIN' | 'AFTER_EVENT_START' = 'AFTER_EVENT_START';
 	let memoriesMaxUploads = 20;
 	let memoriesAllowDownload = true;
+	/** `datetime-local` string. Blank means "leave the stored date alone". */
+	let memoriesClosesAt = '';
 
 	let budgetEnabled = false;
 	let budgetCurrency: 'NGN' | 'USD' = 'NGN';
 	let budgetGuestCount: number | null = null;
+	/** Major units in the UI, integer kobo on the wire — the platform contract. */
+	let budgetEstimateMajor: number | null = null;
 
 	let promoterEnabled = false;
 	let promoterCommissionPercent = 10; // shown as %, stored as basis points
 	let promoterAutoApprove = false;
 	let promoterTerms = '';
+	/** Blank = unlimited. The server keeps a positive integer and nothing else. */
+	let promoterMaxPromoters: number | null = null;
 
 	let communityEnabled = false;
 
-	let celebrationSeeded = false;
+	// All three waitlist flags live here, not just the master: the companions
+	// have no other editor in the product, and auto-promotion cannot fire while
+	// `autoPromoteWaitlist` stays false.
+	let waitlistEnabled = false;
+	let autoPromoteWaitlist = false;
+	let allowWaitlistAfterRegistrationCloses = false;
+
 	let celebrationSaving = false;
+
+	/**
+	 * `Date` → the `YYYY-MM-DDTHH:mm` a `datetime-local` input wants, in the
+	 * reader's own timezone. Going through `toISOString()` instead would show a
+	 * UTC wall-clock, which is the wrong time for everyone outside UTC.
+	 */
+	function toLocalInput(value: string | Date | null | undefined): string {
+		if (!value) return '';
+		const d = new Date(value);
+		if (Number.isNaN(d.getTime())) return '';
+		const pad = (n: number) => String(n).padStart(2, '0');
+		return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+	}
+
+	/** The reverse: a local wall-clock back to an absolute instant for the API. */
+	function localInputToIso(value: string): string | null {
+		if (!value) return null;
+		const d = new Date(value);
+		return Number.isNaN(d.getTime()) ? null : d.toISOString();
+	}
+
+	/** Mirror of the server's own default so the date is visible before first save. */
+	function defaultMemoriesClose(endDateTime: string | Date | null | undefined): Date | null {
+		if (!endDateTime) return null;
+		const end = new Date(endDateTime);
+		if (Number.isNaN(end.getTime())) return null;
+		return new Date(end.getTime() + 30 * 24 * 60 * 60 * 1000);
+	}
 
 	$: if (rawEvent && !celebrationSeeded) {
 		const ar = rawEvent.ageRestriction ?? {};
@@ -360,19 +435,35 @@
 		memoriesAllowedFrom = mem.allowedFrom ?? 'AFTER_EVENT_START';
 		memoriesMaxUploads = mem.maxUploadsPerAttendee ?? 20;
 		memoriesAllowDownload = mem.allowGuestDownload !== false;
+		// The server picks this date the first time Memories is enabled
+		// (`endDateTime + 30 days`). Before that first save it is absent, so the
+		// same default is mirrored here — the organizer should SEE the window
+		// that was chosen for them rather than an empty box.
+		memoriesClosesAt = toLocalInput(mem.closesAt ?? defaultMemoriesClose(rawEvent.endDateTime));
 
 		const bg = rawEvent.budget ?? {};
 		budgetEnabled = bg.enabled === true;
 		budgetCurrency = bg.currency === 'USD' ? 'USD' : 'NGN';
 		budgetGuestCount = typeof bg.expectedGuestCount === 'number' ? bg.expectedGuestCount : null;
+		// 0 and "never set" both read as no figure, so both render blank.
+		budgetEstimateMajor =
+			typeof bg.estimatedTotalKobo === 'number' && bg.estimatedTotalKobo > 0
+				? koboToMajor(bg.estimatedTotalKobo, bg.currency === 'USD' ? 'USD' : 'NGN')
+				: null;
 
 		const pr = rawEvent.promoter ?? {};
 		promoterEnabled = pr.enabled === true;
 		promoterCommissionPercent = (pr.defaultCommissionPercent ?? 1000) / 100;
 		promoterAutoApprove = pr.autoApprove === true;
 		promoterTerms = pr.terms ?? '';
+		promoterMaxPromoters =
+			typeof pr.maxPromoters === 'number' && pr.maxPromoters > 0 ? pr.maxPromoters : null;
 
 		communityEnabled = rawEvent.communityEnabled === true;
+
+		waitlistEnabled = rawEvent.waitlistEnabled === true;
+		autoPromoteWaitlist = rawEvent.autoPromoteWaitlist === true;
+		allowWaitlistAfterRegistrationCloses = rawEvent.allowWaitlistAfterRegistrationCloses === true;
 
 		celebrationSeeded = true;
 	}
@@ -381,10 +472,17 @@
 		celebrationSaving = true;
 		try {
 			const previousCommunity = rawEvent?.communityEnabled === true;
+			const memoriesClosesAtIso = localInputToIso(memoriesClosesAt);
 			const { updateEvent, enableEventCommunity } = await import('$lib/services/event.services');
 			const { setCommunityEnabled } = await import('$lib/services/community.services');
 			await updateEvent(eventId!, {
 				communityEnabled,
+				// Seeded from the server above, so re-sending all three is safe —
+				// and necessary, since this is the only editor the two companions
+				// have.
+				waitlistEnabled,
+				autoPromoteWaitlist,
+				allowWaitlistAfterRegistrationCloses,
 				ageRestriction: {
 					enabled: ageEnabled,
 					minimumAge: Math.max(13, Math.min(99, Math.round(ageMinimum || 18))),
@@ -398,11 +496,21 @@
 					allowedFrom: memoriesAllowedFrom,
 					maxUploadsPerAttendee: Math.max(1, Math.min(200, Math.round(memoriesMaxUploads || 20))),
 					allowGuestDownload: memoriesAllowDownload,
+					// Omitted when blank: the server merges onto the stored block, so
+					// an absent key keeps the current date while a falsy one would be
+					// re-derived as `endDateTime + 30 days`.
+					...(memoriesClosesAtIso ? { closesAt: memoriesClosesAtIso } : {}),
 				},
 				budget: {
 					enabled: budgetEnabled,
 					currency: budgetCurrency,
 					expectedGuestCount: budgetGuestCount ?? undefined,
+					// Sole input to analytics `budgetPlanned` / `budgetVariance`.
+					// 0 is a real value ("no figure"), which is how clearing works.
+					estimatedTotalKobo:
+						budgetEstimateMajor !== null && budgetEstimateMajor > 0
+							? majorToKobo(budgetEstimateMajor, budgetCurrency)
+							: 0,
 				},
 				promoter: {
 					enabled: promoterEnabled,
@@ -414,6 +522,14 @@
 					),
 					autoApprove: promoterAutoApprove,
 					terms: promoterTerms.slice(0, 1000),
+					// Omitted when blank. `normalizePromoter` merges onto the stored
+					// block and keeps only a positive integer, so neither `null` nor
+					// `0` can remove a cap that is already saved — sending one would
+					// look like a clear and silently do nothing. A blank box
+					// therefore means "don't touch it", which the row says plainly.
+					...(promoterMaxPromoters !== null && promoterMaxPromoters > 0
+						? { maxPromoters: Math.round(promoterMaxPromoters) }
+						: {}),
 				},
 			});
 			if (communityEnabled) {
@@ -851,6 +967,37 @@
 				{/if}
 			</div>
 
+			<!-- Guest contributions — configured elsewhere, looked for here -->
+			<div class="rounded-xl border border-gray-200 bg-white p-4">
+				<div class="flex items-start justify-between gap-4">
+					<div>
+						<div class="flex flex-wrap items-center gap-2">
+							<p class="text-sm font-medium text-gray-900">Guest contributions</p>
+							<!-- The server reports this as the AND of the master switch and
+							     the config block, which is also how the RSVP modal decides
+							     whether to show the step. -->
+							{#if rawEvent?.guestContributions?.enabled === true}
+								<span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+									<span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> On
+								</span>
+							{/if}
+						</div>
+						<p class="mt-1 text-xs text-gray-500">
+							Let guests chip in cash when they RSVP, with suggested amounts and a limit. This one is
+							set up with the rest of the registration flow, on the
+							<a href="/events/{eventId}/registration?tab=contributions" class="font-medium text-pink-600 hover:underline">Contributions</a>
+							tab.
+						</p>
+					</div>
+					<a
+						href="/events/{eventId}/registration?tab=contributions"
+						class="mt-0.5 flex-shrink-0 rounded-md bg-[#F0EFF1] px-3 py-1.5 text-xs font-medium text-[#5D646F] transition-colors hover:bg-[#E4E3E6]"
+					>
+						Open
+					</a>
+				</div>
+			</div>
+
 			<!-- Gift registry -->
 			<div class="rounded-xl border border-gray-200 bg-white p-4">
 				<div class="flex items-start justify-between gap-4">
@@ -930,6 +1077,21 @@
 							<input id="mem-max" type="number" min="1" max="200" bind:value={memoriesMaxUploads} class="w-20 rounded-md border border-gray-200 bg-white px-2 py-1 text-sm focus:outline-none" />
 						</div>
 
+						<div>
+							<label class="mb-1 block text-xs font-medium text-gray-700" for="mem-closes">Uploads close on</label>
+							<input
+								id="mem-closes"
+								type="datetime-local"
+								bind:value={memoriesClosesAt}
+								class="w-full max-w-xs rounded-md border border-gray-200 bg-white px-2 py-1.5 text-sm focus:outline-none"
+							/>
+							<p class="mt-1 text-xs text-gray-400">
+								We suggest 30 days after your event ends. Bring it forward to close the album sooner,
+								or push it back to keep it open — once it passes, guests can still see the album but
+								cannot add anything new.
+							</p>
+						</div>
+
 						<label class="flex items-center gap-2 text-sm">
 							<input type="checkbox" bind:checked={memoriesRequireApproval} class="h-4 w-4 rounded" />
 							Review guest uploads before they appear
@@ -976,6 +1138,24 @@
 							<input id="budget-guests" type="number" min="1" bind:value={budgetGuestCount} placeholder="—" class="w-28 rounded-md border border-gray-200 bg-white px-2 py-1.5 text-sm focus:outline-none" />
 							<p class="mt-1 text-xs text-gray-400">Used for cost-per-guest.</p>
 						</div>
+						<div>
+							<label class="mb-1 block text-xs font-medium text-gray-700" for="budget-estimate">
+								Rough total budget ({budgetCurrency === 'USD' ? '$' : '₦'})
+							</label>
+							<input
+								id="budget-estimate"
+								type="number"
+								min="0"
+								step="1000"
+								bind:value={budgetEstimateMajor}
+								placeholder="e.g. 2,000,000"
+								class="w-40 rounded-md border border-gray-200 bg-white px-2 py-1.5 text-sm focus:outline-none"
+							/>
+							<p class="mt-1 text-xs text-gray-400">
+								What you plan to spend in total. Insights compares it against what you actually
+								spend; clear it to drop the target.
+							</p>
+						</div>
 					</div>
 				{/if}
 			</div>
@@ -1007,6 +1187,27 @@
 							<input id="promoter-pct" type="number" min="0" max="30" step="0.5" bind:value={promoterCommissionPercent} class="w-20 rounded-md border border-gray-200 bg-white px-2 py-1 text-sm focus:outline-none" />
 							<span class="text-xs text-gray-500">% of ticket sales (max 30%)</span>
 						</div>
+						<div class="flex flex-wrap items-center gap-2">
+							<label class="text-xs font-medium text-gray-700" for="promoter-max">Maximum promoters</label>
+							<input
+								id="promoter-max"
+								type="number"
+								min="1"
+								step="1"
+								bind:value={promoterMaxPromoters}
+								placeholder="No limit"
+								class="w-28 rounded-md border border-gray-200 bg-white px-2 py-1 text-sm focus:outline-none"
+							/>
+							<span class="text-xs text-gray-500">approved promoters, then applications are refused</span>
+							{#if promoterMaxPromoters === null && typeof rawEvent?.promoter?.maxPromoters === 'number' && rawEvent.promoter.maxPromoters > 0}
+								<!-- The server keeps the last positive number, so a blank box is
+								     "leave it alone" rather than "remove the limit". -->
+								<p class="w-full text-xs text-amber-700">
+									Saving with this blank keeps the current limit of {rawEvent.promoter.maxPromoters}. Type a
+									new number to change it.
+								</p>
+							{/if}
+						</div>
 						<label class="flex items-center gap-2 text-sm">
 							<input type="checkbox" bind:checked={promoterAutoApprove} class="h-4 w-4 rounded" />
 							Approve applicants automatically
@@ -1024,7 +1225,7 @@
 				<div class="flex items-start justify-between gap-4">
 					<div class="min-w-0 flex-1">
 						<div class="flex flex-wrap items-center gap-2">
-							<p class="text-sm font-semibold text-gray-900">Event community</p>
+							<p class="text-sm font-semibold text-gray-900">Event Community</p>
 							{#if communityEnabled}
 								<span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
 									<span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> Live on Event Page
@@ -1063,6 +1264,67 @@
 						<span class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform {communityEnabled ? 'translate-x-5' : ''}"></span>
 					</button>
 				</div>
+			</div>
+
+			<!-- Waitlist — the master flag is also the "Over-Capacity Waitlist"
+			     switch on Registration → Ticket → Event Capacity. Both writers
+			     seed from the event document, so they cannot disagree. -->
+			<div class="rounded-xl border border-gray-200 bg-white p-4">
+				<div class="flex items-start justify-between gap-4">
+					<div>
+						<p class="text-sm font-medium text-gray-900">Waitlist</p>
+						<p class="mt-0.5 text-xs text-gray-500">
+							When the event is full, keep taking names instead of turning people away. Also called
+							<span class="font-medium">Over-Capacity Waitlist</span> on the
+							<a href="/events/{eventId}/registration?tab=ticket" class="font-medium text-pink-600 hover:underline">Registration</a>
+							tab, where you set the capacity it watches.
+						</p>
+					</div>
+					<button
+						type="button"
+						on:click={() => (waitlistEnabled = !waitlistEnabled)}
+						aria-pressed={waitlistEnabled}
+						aria-label="Toggle waitlist"
+						class="relative mt-0.5 h-6 w-11 flex-shrink-0 rounded-full transition-colors {waitlistEnabled ? 'bg-pink-600' : 'bg-gray-300'}"
+					>
+						<span class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform {waitlistEnabled ? 'translate-x-5' : ''}"></span>
+					</button>
+				</div>
+
+				{#if waitlistEnabled}
+					<div class="mt-4 space-y-3 border-t border-gray-100 pt-4">
+						<label class="flex items-start gap-2 text-sm">
+							<input type="checkbox" bind:checked={autoPromoteWaitlist} class="mt-0.5 h-4 w-4 rounded" />
+							<span>
+								Automatically promote the next person when a spot opens
+								<span class="mt-0.5 block text-xs text-gray-500">
+									Spots are offered in the order people joined the list.
+								</span>
+							</span>
+						</label>
+						{#if autoPromoteWaitlist}
+							<!-- Honest about the gap: the promotion routine exists but is
+							     wired to no trigger, while this flag already changes what a
+							     waitlisted guest is told (`AttendeeStatusCard.svelte:522`). -->
+							<p class="rounded-md bg-amber-50 p-2 text-xs text-amber-700">
+								Rondwell does not fill spots on its own yet — you still move people in from the
+								<a href="/events/{eventId}/attendees" class="font-semibold underline">Attendees</a>
+								tab. While this is on, guests on the list are told their place is filled
+								automatically.
+							</p>
+						{/if}
+						<label class="flex items-start gap-2 text-sm">
+							<input type="checkbox" bind:checked={allowWaitlistAfterRegistrationCloses} class="mt-0.5 h-4 w-4 rounded" />
+							<span>
+								Keep the waitlist open after registration closes
+								<span class="mt-0.5 block text-xs text-gray-500">
+									Useful when you expect drop-outs: people can still join the list once registration
+									has shut, and you can let them in by hand.
+								</span>
+							</span>
+						</label>
+					</div>
+				{/if}
 			</div>
 		</div>
 
@@ -1142,7 +1404,10 @@
 			<!-- Show attendee names -->
 			<div class="flex items-start justify-between gap-4 rounded-xl border border-gray-200 bg-white p-4">
 				<div>
-					<p class="text-sm font-medium text-gray-900">Show attendee names</p>
+					<!-- Named for both: "Public Guest List" is what this switch is
+					     called while you are creating the event, and it is what
+					     organizers search for afterwards. -->
+					<p class="text-sm font-medium text-gray-900">Public guest list (show attendee names)</p>
 					<p class="mt-0.5 text-xs text-gray-500">
 						Show a few names publicly, like “Ada, Bola, Chidi and 82 others”. Off by default for privacy.
 					</p>

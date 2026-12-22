@@ -43,13 +43,26 @@
 	let editingTicket: any = null;
 	let showDeleteTicket: string | null = null;
 	let showEmailTemplate: number | null = null;
-	let notifyOrganizerOnRegistration = eventData?.notifyOrganizerOnRegistration ?? true;
+	/**
+	 * Derived from the prop rather than seeded once at init. The field was absent
+	 * from the event serializer until recently, so the `?? true` fallback was the
+	 * only value this ever held and the row claimed "Active" while the server held
+	 * `false`. `notifyChoice` keeps the organizer's own click from being snapped
+	 * back by a parent refetch that lands before the save does.
+	 */
+	let notifyChoice: boolean | null = null;
+	$: notifyOrganizerOnRegistration =
+		notifyChoice ?? eventData?.notifyOrganizerOnRegistration ?? true;
 	let togglingNotification = false;
 
 	let layout: 'grid' | 'list' = 'grid';
 	let menuOpen: string | null = null;
 
-	const registrationEmails = [
+	// Reactive, not `const`: `status` is derived from a flag the organizer can
+	// change, and a one-shot literal froze it at whatever was true on first paint.
+	// The row this feeds now lives on the Email / Blasts tab, which writes the
+	// same event flag — keep the two in step if either is reworked.
+	$: registrationEmails = [
 		{
 			id: 1,
 			type: 'Attendee Registration Notification',
@@ -62,12 +75,17 @@
 	];
 
 	async function handleToggleOrganizerNotification() {
+		const next = !notifyOrganizerOnRegistration;
 		togglingNotification = true;
+		notifyChoice = next;
 		try {
-			notifyOrganizerOnRegistration = !notifyOrganizerOnRegistration;
-			await updateEvent(eventId, { notifyOrganizerOnRegistration } as any);
-		} catch {
-			notifyOrganizerOnRegistration = !notifyOrganizerOnRegistration;
+			await updateEvent(eventId, { notifyOrganizerOnRegistration: next });
+			if (eventData) eventData.notifyOrganizerOnRegistration = next;
+		} catch (e: any) {
+			// Drop back to whatever the server still holds rather than leave the
+			// switch claiming a change that did not land.
+			notifyChoice = null;
+			toast.error(e?.message || 'Could not update the registration notification.');
 		} finally {
 			togglingNotification = false;
 		}
@@ -256,7 +274,11 @@
 				</div>
 				<div>
 					<p>Event Capacity</p>
-					<p class="text-left text-xs text-[#B8BABA]">{maxAttendees > 0 ? maxAttendees : 'Unlimited'}</p>
+					<!-- The waitlist is set in the same popover, so report it here too:
+					     reading only the number hid the flag being changed alongside it. -->
+					<p class="text-left text-xs text-[#B8BABA]">
+						{maxAttendees > 0 ? maxAttendees : 'Unlimited'}{waitlistEnabled ? ' · Waitlist on' : ''}
+					</p>
 				</div>
 			</button>
 			<CapacityModal

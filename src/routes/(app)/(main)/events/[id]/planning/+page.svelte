@@ -163,7 +163,10 @@
 	{:else if activeTab === 'media'}
 		<Media eventTitle={eventData?.title ?? ''} eventData={rawEvent} />
 	{:else if activeTab === 'budget'}
-		<Budget eventTitle={eventData?.title ?? ''} />
+		<!-- `eventData` is what lets this tab notice that `event.budget.enabled` and the
+		     EventBudget document disagree: they are written by two different screens and
+		     neither one could see the other. -->
+		<Budget eventTitle={eventData?.title ?? ''} eventData={rawEvent} />
 	{:else if activeTab === 'promoters'}
 		<Promoters eventData={rawEvent} />
 	{:else if activeTab === 'admin'}

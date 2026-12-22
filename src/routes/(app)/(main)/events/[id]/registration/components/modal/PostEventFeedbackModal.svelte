@@ -22,6 +22,7 @@
 		type FeedbackResponse,
 		type FeedbackSummary
 	} from '$lib/services/eventEmailSettings.services';
+	import { updateEvent } from '$lib/services/event.services';
 	import { modal } from '$lib/actions/modal';
 	import InlineRetry from '$lib/components/InlineRetry.svelte';
 	import { clickOutside } from '$lib/utils/constant';
@@ -35,7 +36,11 @@
 	/** Event end, so the panel can say "N days after the event ends". */
 	export let eventEnd: string | null = null;
 
-	const dispatch = createEventDispatcher<{ saved: EventEmailSettings }>();
+	const dispatch = createEventDispatcher<{
+		saved: EventEmailSettings;
+		/** The event's own `postEventFeedbackEnabled` after the mirror write landed. */
+		eventFlagSynced: boolean;
+	}>();
 
 	let loading = false;
 	let saving = false;
@@ -206,11 +211,30 @@
 			settings = updated;
 			successMsg = enabled ? 'Feedback email scheduled' : 'Feedback email cancelled';
 			dispatch('saved', updated);
+			await mirrorEventFlag(enabled);
 			setTimeout(() => (successMsg = ''), 3000);
 		} catch (e: any) {
 			error = e?.message || 'Could not save the feedback settings';
 		} finally {
 			saving = false;
+		}
+	}
+
+	/**
+	 * The event carries its own `postEventFeedbackEnabled`, set by the card in the
+	 * create flow and read by nothing — the survey fires only from the email
+	 * settings document saved above. Writing both keeps the create-time promise
+	 * and the real schedule from disagreeing, which is what let an organizer
+	 * believe feedback was being collected when no email was ever queued.
+	 * Deliberately non-fatal: the schedule itself has already been saved, so a
+	 * failure here must not be reported as a failed save.
+	 */
+	async function mirrorEventFlag(enabled: boolean) {
+		try {
+			await updateEvent(eventId, { postEventFeedbackEnabled: enabled });
+			dispatch('eventFlagSynced', enabled);
+		} catch (e) {
+			reportNonFatal('post-event-feedback:event-flag', e, { eventId, enabled });
 		}
 	}
 

@@ -366,13 +366,14 @@
 			showCoOrganizers
 		};
 		try {
-			await updateEvent(eventId, {
-				pageSettings: nextPageSettings,
-				publicAttendeeListEnabled: next.showAttendeeNames
-			});
+			// P2-16 — `publicAttendeeListEnabled` is NOT sent: it has zero read-side
+			// gates in any of the 11 services. `pageSettings.showAttendeeNames` is
+			// the only field the public payload honours (`event.controller.ts:66`,
+			// `:95-99`), so writing both only created a second, silent source of
+			// truth for one privacy decision.
+			await updateEvent(eventId, { pageSettings: nextPageSettings });
 			eventData = {
 				...eventData,
-				publicAttendeeListEnabled: next.showAttendeeNames,
 				pageSettings: {
 					...(eventData.pageSettings ?? {}),
 					...nextPageSettings

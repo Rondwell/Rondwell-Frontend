@@ -4,6 +4,7 @@ import { afterNavigate, goto } from '$app/navigation';
 import { page } from '$app/stores';
 import { getEventAttendees, updateEvent, uploadEventPhoto } from '$lib/services/event.services';
 import { getEventSalesSummary } from '$lib/services/wallet.services';
+import type { EventEmailSettings, FeedbackSummary } from '$lib/services/eventEmailSettings.services';
 import {
 	getEventCache,
 	invalidateEventCache,
@@ -86,6 +87,7 @@ let registryError = false;
 let budgetError = false;
 let promoterError = false;
 let memoriesError = false;
+let feedbackError = false;
 
 // ── Celebration-layer Overview tiles ──────────────────────────────────
 // Each tile is additive and degrades to hidden when its feature is off, so
@@ -109,6 +111,18 @@ let promoterCurrency = 'NGN';
 let memoriesPhotoCount = 0;
 let memoriesPendingCount = 0;
 let memoriesContributorCount = 0;
+/**
+ * P0-5 — post-event feedback status.
+ *
+ * Read from `EventEmailSettings.feedback`, NOT from the event's own
+ * `postEventFeedbackEnabled`: that flag has no readers in any service, while
+ * the sweep that actually sends the email (`event-emails.scheduler.ts:656`)
+ * reads this document. This card used to hardcode "You are not collecting
+ * feedback", so an organizer who had already scheduled the email was told the
+ * opposite.
+ */
+let feedbackSettings: EventEmailSettings['feedback'] | null = null;
+let feedbackSummary: FeedbackSummary | null = null;
 
 $: if (eventId) {
 	bindEventCache(eventId);
@@ -120,6 +134,14 @@ $: contributionsOn =
 $: budgetOn = rawEvent?.budget?.enabled === true;
 $: promoterOn = rawEvent?.promoter?.enabled === true;
 $: memoriesOn = rawEvent?.memories?.enabled === true;
+
+// P0-5 — Feedback card, driven by the live email-settings document.
+$: feedbackResponseCount = feedbackSummary?.total ?? 0;
+$: feedbackCollecting = Boolean(feedbackSettings?.enabled || feedbackSettings?.sentAt);
+$: feedbackAverageLabel =
+	feedbackSummary?.averageRating != null
+		? `${feedbackSummary.averageRating.toFixed(1)} out of 5 on average`
+		: 'Open the feedback email to read them.';
 
 $: showSkeleton = loading || (!rawEvent && !error);
 
@@ -221,6 +243,9 @@ function fetchFeatureRollups(eid: string) {
 	if (budgetOn) void loadBudgetRollup(eid);
 	if (promoterOn) void loadPromoterRollup(eid);
 	if (memoriesOn) void loadMemoriesRollup(eid);
+	// Not feature-gated: the Feedback card has to tell "not collecting" apart
+	// from "scheduled", and the event document carries no usable flag for that.
+	void loadFeedbackStatus(eid);
 }
 
 function loadRegistryRollup(eid: string) {
@@ -292,6 +317,22 @@ function loadMemoriesRollup(eid: string) {
 		.catch((e) => {
 			memoriesError = true;
 			reportNonFatal('event-overview:memories', e, { eventId: eid });
+		});
+}
+
+function loadFeedbackStatus(eid: string) {
+	feedbackError = false;
+	return import('$lib/services/eventEmailSettings.services')
+		.then(({ getEventEmailSettings }) => getEventEmailSettings(eid))
+		.then((d) => {
+			feedbackSettings = d.settings?.feedback ?? null;
+			feedbackSummary = d.feedbackSummary ?? null;
+		})
+		.catch((e) => {
+			// "Not collecting feedback" on a failed load is the exact wrong claim:
+			// the organizer may well have scheduled it already.
+			feedbackError = true;
+			reportNonFatal('event-overview:feedback', e, { eventId: eid });
 		});
 }
 
@@ -1093,20 +1134,53 @@ async function handleVisibilityChange(newVisibility: string) {
 						<h3 class="text-xs font-medium uppercase tracking-wide text-[#83808D]">Feedback</h3>
 					</div>
 
-					<div class="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg bg-[#F4F4F4]/40 p-6">
-						<div class="flex h-14 w-14 items-center justify-center rounded-full bg-[#EBECED]">
-							<Icon icon="mdi:message-reply-text-outline" class="text-2xl text-[#B9BABA]" />
-						</div>
-						<div class="text-center">
-							<div class="text-sm font-medium text-[#616265]">No Feedback Collected</div>
-							<div class="mt-1 text-xs text-[#B9BABA]">
-								You are not collecting feedback for this event.
+					{#if feedbackError}
+						<!-- Not "not collecting feedback": the state is unknown, and the
+						     organizer may already have a send date booked. -->
+						<InlineRetry
+							message="Feedback status couldn't be loaded."
+							onRetry={() => loadFeedbackStatus(eventId)}
+						/>
+					{:else}
+						<div class="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg bg-[#F4F4F4]/40 p-6">
+							<div class="flex h-14 w-14 items-center justify-center rounded-full bg-[#EBECED]">
+								<Icon icon="mdi:message-reply-text-outline" class="text-2xl text-[#B9BABA]" />
 							</div>
+							<div class="text-center">
+								{#if feedbackResponseCount > 0}
+									<div class="text-sm font-medium text-[#616265]">
+										{feedbackResponseCount} Response{feedbackResponseCount === 1 ? '' : 's'}
+									</div>
+									<div class="mt-1 text-xs text-[#B9BABA]">{feedbackAverageLabel}</div>
+								{:else if feedbackSettings?.sentAt}
+									<div class="text-sm font-medium text-[#616265]">Feedback Email Sent</div>
+									<div class="mt-1 text-xs text-[#B9BABA]">
+										Waiting on replies from your attendees.
+									</div>
+								{:else if feedbackCollecting}
+									<div class="text-sm font-medium text-[#616265]">Feedback Email Scheduled</div>
+									<div class="mt-1 text-xs text-[#B9BABA]">
+										{feedbackSettings?.scheduledAt
+											? `Sends ${formatEventDate(feedbackSettings.scheduledAt)}`
+											: 'Sends once the event has ended.'}
+									</div>
+								{:else}
+									<div class="text-sm font-medium text-[#616265]">No Feedback Collected</div>
+									<div class="mt-1 text-xs text-[#B9BABA]">
+										Pick a send date for the feedback email to start collecting. It has
+										to be set before the event's feedback window closes.
+									</div>
+								{/if}
+							</div>
+							<button
+								type="button"
+								class="mt-2 rounded-lg bg-[#F31A7C]/10 px-4 py-2 text-sm font-medium text-[#F31A7C] transition-colors hover:bg-[#F31A7C]/20"
+								on:click={() => goto(`/events/${eventId}/registration?tab=email_blasts`)}
+							>
+								{feedbackCollecting ? 'Manage Feedback Email' : 'Schedule Feedback Email'}
+							</button>
 						</div>
-						<button class="mt-2 rounded-lg bg-[#F31A7C]/10 px-4 py-2 text-sm font-medium text-[#F31A7C] transition-colors hover:bg-[#F31A7C]/20">
-							Schedule Feedback Email
-						</button>
-					</div>
+					{/if}
 				</div>
 
 				<!--

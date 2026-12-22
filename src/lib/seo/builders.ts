@@ -7,6 +7,7 @@
  * WhatsApp-safe metadata.
  */
 
+import { formatMoney, majorToKobo } from '$lib/utils/money';
 import { OG_IMAGE, SITE } from './config';
 import type { SeoMeta } from './types';
 import {
@@ -38,16 +39,107 @@ function pickImage(...candidates: Array<string | null | undefined>): {
 	return { image: ogImageUrl(resolveOgImage(source)), imageType: OG_IMAGE.mime };
 }
 
+/* ───────────────────────── Event pricing ───────────────────────── */
+
+/**
+ * Last-resort currency, reached only when there is no ticket row to read one
+ * from. The platform settles in NGN; `'USD'` was hardcoded here and published
+ * a dollar price for every naira event on the site.
+ */
+const DEFAULT_CURRENCY = 'NGN';
+
+type EventPricing =
+	| { kind: 'free'; currency: string }
+	| { kind: 'paid'; currency: string; low: number; high: number; offerCount: number }
+	| { kind: 'unknown' };
+
+/**
+ * What this event actually charges, read from its ticket types.
+ *
+ * `registrationType` is deliberately NOT the price source. It is written once
+ * by the create flow and never again, and the create flow makes no ticket types
+ * at all — so a "Free" event that later gained paid tickets went on publishing
+ * `price: '0'` in its JSON-LD and "Free entry" in its share description, while
+ * a "Paid" one launched with nothing to sell.
+ *
+ * `ticketTypes` must be the REAL rows (`payload.ticketTypes` from
+ * `GET /api/v1/events/:id/public`). The `ticketTypes` array on the event
+ * document itself is an array of ids whose writers are commented out, so it is
+ * read only when it happens to carry objects and is otherwise ignored rather
+ * than mistaken for a set of free tickets.
+ *
+ * Sold-out and out-of-window tickets still count towards the range: this
+ * payload is cached and crawled, and a time-dependent filter would make the
+ * published price flap between crawls for no gain.
+ */
+function resolveEventPricing(event: any, ticketTypes: any[]): EventPricing {
+	const source: any[] =
+		Array.isArray(ticketTypes) && ticketTypes.length
+			? ticketTypes
+			: Array.isArray(event?.ticketTypes)
+				? event.ticketTypes
+				: [];
+	const rows = source.filter((t: any) => t && typeof t === 'object');
+
+	if (rows.length === 0) {
+		// Nothing to read. A FREE-marked event does register guests for free, so
+		// that claim stays safe. A PAID-marked one with no tickets is the broken
+		// state the audit describes — neither "free" nor any price is true of it,
+		// so no price claim is published at all.
+		return (event?.registrationType || 'FREE') === 'FREE'
+			? { kind: 'free', currency: DEFAULT_CURRENCY }
+			: { kind: 'unknown' };
+	}
+
+	const prices: Array<{ amount: number; currency: string }> = rows.map((t: any) => ({
+		amount: t.isFree === true ? 0 : Number(t.price) || 0,
+		currency: String(t.currency || DEFAULT_CURRENCY).toUpperCase()
+	}));
+
+	if (!prices.some((p) => p.amount > 0)) return { kind: 'free', currency: prices[0].currency };
+
+	const sorted = [...prices].sort((a, b) => a.amount - b.amount);
+	const dearest = sorted[sorted.length - 1];
+	return {
+		kind: 'paid',
+		// The dearest ticket's own currency: a `lowPrice` of 0 carries no
+		// currency of its own, and a mixed-currency event is really priced in
+		// whatever its top tier charges.
+		currency: dearest.currency,
+		// A free tier alongside paid ones belongs IN the range rather than being
+		// filtered out of it — "from ₦5,000" overstates an event anyone can
+		// attend for nothing.
+		low: sorted[0].amount,
+		high: dearest.amount,
+		offerCount: rows.length
+	};
+}
+
 /* ───────────────────────────── Event ───────────────────────────── */
 
-export function buildEventSeo(event: any, canonicalPath: string, _attendeeCount = 0): SeoMeta {
+export function buildEventSeo(
+	event: any,
+	canonicalPath: string,
+	_attendeeCount = 0,
+	ticketTypes: any[] = []
+): SeoMeta {
 	const title = event.title || 'Event';
 	const rawDesc = stripHtml(event.description);
 	const url = canonical(canonicalPath);
 	const { image, imageType } = pickImage(event.coverPictureUrl, event.displayPictureUrl);
 
 	const eventType = event.eventType || 'PHYSICAL';
-	const registrationType = event.registrationType || 'FREE';
+	const pricing = resolveEventPricing(event, ticketTypes);
+	const priceFact =
+		pricing.kind === 'free'
+			? 'Free entry'
+			: pricing.kind !== 'paid'
+				? '' // No ticket data to quote — say nothing rather than guess.
+				: pricing.low === 0
+					? 'Free & paid tickets'
+					: `From ${formatMoney(majorToKobo(pricing.low, pricing.currency), pricing.currency, {
+							minimumFractionDigits: 0
+						})}`;
 
 	const startDt = event.startDateTime ? new Date(event.startDateTime) : null;
 	const startDate = startDt ? startDt.toISOString() : '';
@@ -73,12 +165,7 @@ export function buildEventSeo(event: any, canonicalPath: string, _attendeeCount 
 
 	const description = buildDescription(
 		rawDesc,
-		[
-			dateLabel,
-			timeLabel,
-			registrationType === 'FREE' ? 'Free entry' : 'Paid entry',
-			locationLabel
-		],
+		[dateLabel, timeLabel, priceFact, locationLabel],
 		`Join ${title} on ${SITE.name}`
 	);
 
@@ -128,12 +215,37 @@ export function buildEventSeo(event: any, canonicalPath: string, _attendeeCount 
 			name: event.eventOrganizerName || SITE.name,
 			url: SITE.url
 		},
-		offers: {
-			'@type': 'Offer',
-			url,
-			availability: 'https://schema.org/InStock',
-			...(registrationType === 'FREE' ? { price: '0', priceCurrency: 'USD' } : {})
-		}
+		// A priceless `Offer` is the honest shape for an event whose tickets we
+		// cannot see: search engines read it as "check the page", where a
+		// fabricated `price: '0'` would publish a free event that charges.
+		offers:
+			pricing.kind === 'free'
+				? {
+						'@type': 'Offer',
+						url,
+						availability: 'https://schema.org/InStock',
+						price: '0',
+						priceCurrency: pricing.currency
+					}
+				: pricing.kind === 'paid' && pricing.low !== pricing.high
+					? {
+							'@type': 'AggregateOffer',
+							url,
+							availability: 'https://schema.org/InStock',
+							lowPrice: String(pricing.low),
+							highPrice: String(pricing.high),
+							priceCurrency: pricing.currency,
+							offerCount: pricing.offerCount
+						}
+					: pricing.kind === 'paid'
+						? {
+								'@type': 'Offer',
+								url,
+								availability: 'https://schema.org/InStock',
+								price: String(pricing.low),
+								priceCurrency: pricing.currency
+							}
+						: { '@type': 'Offer', url, availability: 'https://schema.org/InStock' }
 	};
 	if (startDate) jsonLd.startDate = startDate;
 	if (endDate) jsonLd.endDate = endDate;

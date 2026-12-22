@@ -19,6 +19,13 @@
 	let snippetTab: 'html' | 'js' | 'react' | 'rest' = 'html';
 
 	// SDK Appearance & Behavior Config
+	/**
+	 * Not an organizer control — the public API can turn the widget off
+	 * (`PATCH /v1/events/:id` → `embed_config.enabled`). It is seeded and sent
+	 * back so a cosmetic save here cannot silently re-enable an embed somebody
+	 * deliberately disabled.
+	 */
+	let embedEnabled = true;
 	let mode: 'modal' | 'inline' = 'modal';
 	let theme: 'light' | 'dark' = 'light';
 	let primaryColor = '#7C3AED';
@@ -36,6 +43,13 @@
 	let copiedCode = false;
 	let previewModalOpen = false;
 	let initializedForId = '';
+	/**
+	 * `saveSdkConfig` writes the COMPLETE embed object, so it must never run
+	 * before the stored one has been read: saving from the defaults below is
+	 * what reset the other eleven keys every time someone changed one colour.
+	 * Until this flips, Save stays disabled.
+	 */
+	let configSeeded = false;
 
 	const COLOR_PRESETS = ['#513BE2', '#7C3AED', '#DB3E6C', '#0EA5E9', '#10B981', '#17161E'];
 
@@ -53,6 +67,7 @@
 	$: if (event && eventId && initializedForId !== eventId) {
 		initializedForId = eventId;
 		const cfg = event.embedConfig || {};
+		embedEnabled = cfg.enabled !== false;
 		mode = cfg.mode || 'modal';
 		theme = cfg.theme === 'dark' ? 'dark' : 'light';
 		primaryColor = cfg.primaryColor || '#7C3AED';
@@ -65,6 +80,7 @@
 		showSeatMap = cfg.showSeatMap !== false;
 		showAttendeeCount = cfg.showAttendeeCount !== false;
 		redirectUrl = cfg.redirectUrl || '';
+		configSeeded = true;
 	}
 
 	/** P1-10 — a failed load used to claim "No publishable SDK key yet". */
@@ -129,12 +145,16 @@
 		snippetTab === 'html' ? htmlSnippet : snippetTab === 'js' ? jsSnippet : snippetTab === 'react' ? reactSnippet : restSnippet;
 
 	async function saveSdkConfig() {
-		if (!eventId) return;
+		if (!eventId || !configSeeded) return;
 		saving = true;
 		try {
+			// Every key the studio owns travels together, which is safe now that
+			// the seed above holds the stored values. `allowedTicketIds` is left
+			// out on purpose — no control here owns it, and an absent key is the
+			// only way to leave it untouched.
 			await updateEvent(eventId, {
 				embedConfig: {
-					enabled: true,
+					enabled: embedEnabled,
 					mode,
 					theme,
 					primaryColor,
@@ -352,13 +372,20 @@
 				<p class="mt-1 text-[11px] text-gray-500">Appends <code class="font-mono">rondwell_registration_id</code> &amp; status on return.</p>
 			</div>
 
-			<!-- Tactile Toggle Switches -->
+			<!--
+				Tactile Toggle Switches.
+
+				"Embed:" on the last one is load-bearing: it writes
+				`embedConfig.showAttendeeCount`, a different field from the public
+				page's `pageSettings.showAttendeeCount` on the Event Page tab of this
+				same screen, and organizers were toggling the wrong one.
+			-->
 			<div class="grid grid-cols-2 gap-2.5 pt-1">
 				{#each [
 					{ key: 'showCover', label: 'Show Cover', val: showCover, toggle: () => (showCover = !showCover) },
 					{ key: 'showDescription', label: 'Description', val: showDescription, toggle: () => (showDescription = !showDescription) },
 					{ key: 'showSeatMap', label: 'Seat Map', val: showSeatMap, toggle: () => (showSeatMap = !showSeatMap) },
-					{ key: 'showAttendeeCount', label: 'Attendee Count', val: showAttendeeCount, toggle: () => (showAttendeeCount = !showAttendeeCount) },
+					{ key: 'showAttendeeCount', label: 'Embed: Attendee Count', val: showAttendeeCount, toggle: () => (showAttendeeCount = !showAttendeeCount) },
 				] as item}
 					<button
 						type="button"
@@ -377,12 +404,12 @@
 
 			<button
 				type="button"
-				disabled={saving}
+				disabled={saving || !configSeeded}
 				on:click={saveSdkConfig}
 				class="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#513BE2] to-[#7C3AED] py-3 text-xs font-bold text-white shadow-[0_8px_20px_-6px_rgba(81,59,226,0.6)] transition hover:brightness-110 disabled:opacity-50"
 			>
 				<Icon icon="solar:diskette-bold-duotone" class="h-4 w-4" />
-				{saving ? 'Saving…' : 'Save SDK Settings'}
+				{saving ? 'Saving…' : configSeeded ? 'Save SDK Settings' : 'Loading current settings…'}
 			</button>
 		</div>
 

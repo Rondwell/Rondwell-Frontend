@@ -51,6 +51,13 @@
 	export let embedMode: boolean = false;
 	export let themeOverride: Color | null = null;
 	export let onRegistrationSuccess: ((payload: any) => void) | null = null;
+	/**
+	 * P0-2 — raised when the server rejects the submission because the EVENT is
+	 * full. The public page cannot derive capacity itself when the organizer hid
+	 * the attendee count (`attendeeCount` arrives null by design), so this
+	 * rejection is the only signal that can surface the waitlist.
+	 */
+	export let onEventFull: (() => void) | null = null;
 	export let resumeRegistration: {
 		registrationId: string;
 		ticketTypeId?: string;
@@ -1009,6 +1016,12 @@
 			// visible even if the inline banner is scrolled out of view.
 			if (submitError) toast.error(submitError);
 			if (step === 'seats' || step === 'group-members') step = 'form';
+			// A WHOLE-event capacity rejection (`event-registration.service.ts:430`,
+			// `:914`) is handed to the page so it can offer the waitlist instead of
+			// leaving the guest on an error banner. "Only N spots remaining" (`:707`)
+			// is deliberately excluded — the event still has room, just not for a
+			// group that size.
+			if (/maximum attendees|reached capacity/i.test(msg)) onEventFull?.();
 		} finally {
 			submitting = false;
 		}
@@ -1447,8 +1460,9 @@
 			<div class="max-w-[430px] w-full flex flex-col gap-[19px] rounded-[15px] p-5"
 				style="background-color: {themeColor.cover}; border: 1px solid {themeColor.toggle};">
 				<div class="flex">
-					{#if eventData?.displayPictureUrl || eventData?.coverPictureUrl}
-					<img src={eventData.displayPictureUrl || eventData.coverPictureUrl} class="size-16 rounded-lg mr-3 object-cover" alt="event" />
+					<!-- Cover first, matching the organizer Overview and the OG image. -->
+					{#if eventData?.coverPictureUrl || eventData?.displayPictureUrl}
+					<img src={eventData.coverPictureUrl || eventData.displayPictureUrl} class="size-16 rounded-lg mr-3 object-cover" alt="event" />
 					{:else}
 					<div class="size-16 rounded-lg mr-3 flex items-center justify-center text-2xl" style="background-color: {themeColor.smallCover};">🎪</div>
 					{/if}

@@ -69,6 +69,35 @@
 		if (e.key === 'Escape' && visOpen) visOpen = false;
 	}
 
+	/**
+	 * What the save actually reached, in events.
+	 *
+	 * P1-12 — the attendee-list and feedback switches were stored on the
+	 * collection and read by nothing, while this screen reported "Settings
+	 * saved." Both now cascade to every member event, so the toast has to say
+	 * so. A count rides on the response ONLY when that setting changed value,
+	 * which is also why an unrelated save stays a plain "Settings saved."
+	 * instead of claiming it touched events it left alone.
+	 *
+	 * The visibility count was reported here before but could never arrive, for
+	 * TWO independent reasons: the server attached it to a Mongoose document,
+	 * whose `toJSON` serializes schema paths only (fixed server-side), and this
+	 * screen then read `res.collection.…` even though `updateCollection` already
+	 * returns `data.collection ?? data` — so the counts sit at the TOP level of
+	 * what it resolves, not under another `collection` key.
+	 */
+	function cascadeSummary(collection: any): string {
+		const parts: string[] = [];
+		const add = (count: unknown, label: string) => {
+			if (typeof count !== 'number') return;
+			parts.push(`${label} applied to ${count} event${count === 1 ? '' : 's'}`);
+		};
+		add(collection?.eventsVisibilityUpdated, 'Visibility');
+		add(collection?.eventsAttendeeListUpdated, 'Attendee names');
+		add(collection?.eventsFeedbackUpdated, 'Feedback');
+		return parts.length ? `${parts.join('. ')}.` : '';
+	}
+
 	async function save() {
 		if (!collectionId || loadError) return;
 		saving = true;
@@ -83,12 +112,13 @@
 				payload.eventVisibility = visibility;
 			}
 			const res = await updateCollection(collectionId, payload);
-			const n = res?.collection?.eventsVisibilityUpdated;
-			if (applyVisibilityToAllEvents && typeof n === 'number') {
-				toast.success(`Saved. Visibility applied to ${n} event${n === 1 ? '' : 's'}.`);
-			} else {
-				toast.success('Settings saved.');
-			}
+			const summary = cascadeSummary(res);
+			toast.success(summary ? `Settings saved. ${summary}` : 'Settings saved.');
+			// The override is a one-shot action, not a stored preference — nothing
+			// reads it back, so `load()` always starts it off. Leaving it armed
+			// after a save made the next, unrelated save re-run the cascade and
+			// report "Visibility applied to 0 events".
+			applyVisibilityToAllEvents = false;
 		} catch (e: any) {
 			toast.error(e?.message ?? 'Failed to save settings.');
 		} finally {
@@ -229,11 +259,21 @@
 			</button>
 		</div>
 
-		<!-- Public Attendee List -->
+		<!--
+			P1-12 — both switches below now reach the events they name. The copy
+			says which event-level setting each one overwrites, because saving
+			here silently replaces an organizer's per-event choice: there is no
+			per-event pin for these the way there is for visibility.
+		-->
+		<!-- Show Attendee Names -->
 		<div class="flex items-start justify-between gap-4 border-b border-gray-200 pb-3 pt-4">
 			<div class="flex flex-col">
-				<span class="text-[#131517]">Public Attendee List</span>
-				<span class="text-sm text-[#9a9c9c]">Whether to show attendee list on the event pages.</span>
+				<span class="text-[#131517]">Show Attendee Names</span>
+				<span class="text-sm text-[#9a9c9c]">
+					Sets <span class="font-medium text-[#616265]">Show attendee names</span> on every event in
+					this collection, overwriting whatever each event is set to now. Saving without changing
+					this switch leaves events alone.
+				</span>
 			</div>
 			<button
 				type="button"
@@ -242,7 +282,7 @@
 				class="flex h-5 w-10 flex-shrink-0 items-center rounded-full p-1 transition-colors duration-200"
 				class:bg-gray-300={!publicAttendeeListEnabled}
 				class:bg-black={publicAttendeeListEnabled}
-				aria-label="Public attendee list"
+				aria-label="Show attendee names on every event in this collection"
 				on:click={() => (publicAttendeeListEnabled = !publicAttendeeListEnabled)}
 			>
 				<div class="h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-200" class:translate-x-4={publicAttendeeListEnabled}></div>
@@ -253,7 +293,11 @@
 		<div class="flex items-start justify-between gap-4 border-b border-gray-200 pb-3 pt-4">
 			<div class="flex flex-col">
 				<span class="text-[#131517]">Collect Feedback</span>
-				<span class="text-sm text-[#9a9c9c]">Email attendees after the event to collect feedback.</span>
+				<span class="text-sm text-[#9a9c9c]">
+					Marks every event in this collection to collect post-event feedback. The email itself is
+					still scheduled per event in <span class="font-medium text-[#616265]">Registration →
+					Email / Blasts</span>, so that you choose when it goes out.
+				</span>
 			</div>
 			<button
 				type="button"
@@ -309,7 +353,9 @@
 
 	<p class="border-b pb-8 pt-4 text-xs text-[#7F8082]">
 		Changing the default visibility only affects new events unless you enable "Override all events'
-		visibility". You can always change these settings for each individual event.
+		visibility". "Show Attendee Names" and "Collect Feedback" are different — flipping either one
+		applies it to every event in this collection as soon as you save, replacing that event's own
+		setting. You can still change any of them per event afterwards.
 	</p>
 
 	<!-- Delete Collection -->

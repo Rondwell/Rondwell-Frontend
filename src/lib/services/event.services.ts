@@ -45,9 +45,17 @@ export interface CreateEventPayload {
 			resolvedAddress: { lat: number; lng: number; formatted_address: string };
 		};
 	};
-	maxAttendees?: number;
+	/** `null` clears the cap — it is `$set` verbatim and the event becomes uncapped. */
+	maxAttendees?: number | null;
 	waitlistEnabled?: boolean;
+	/**
+	 * `formatEventResponse` does not serialize these two yet, so an editor that
+	 * seeds its state from the event document reads `undefined` for both. Send
+	 * them only from a control that owns the value — a batched save that
+	 * includes them writes `false` over a stored `true`.
+	 */
 	autoPromoteWaitlist?: boolean;
+	allowWaitlistAfterRegistrationCloses?: boolean;
 	/**
 	 * Master ON/OFF for guest cash contributions at RSVP. The server treats
 	 * effective enablement as `donationsEnabled && guestContributions.enabled`
@@ -106,6 +114,45 @@ export interface CreateEventPayload {
 	allowResale?: boolean;
 	resalePlatformFeePercent?: number; // basis points, e.g. 1000 = 10%
 	transferCutoffHoursBeforeStart?: number;
+	/**
+	 * ISO timestamp after which registration is hard-blocked server-side. Only
+	 * the AI create flow sets it today, and `formatEventResponse` strips it, so
+	 * it is currently invisible to every organizer screen.
+	 */
+	registrationDeadline?: string;
+	notifyOrganizerOnRegistration?: boolean;
+	/** Built-in registration form rows. Custom questions are separate records. */
+	registrationFormSettings?: {
+		phoneEnabled?: 'OFF' | 'OPTIONAL' | 'REQUIRED';
+		ethAddressEnabled?: 'OFF' | 'OPTIONAL' | 'REQUIRED';
+		solAddressEnabled?: 'OFF' | 'OPTIONAL' | 'REQUIRED';
+	};
+	/**
+	 * Event Page SDK / embed widget appearance.
+	 *
+	 * Also stripped by `formatEventResponse`, so an editor seeded from the event
+	 * document shows defaults rather than what is stored. Writes land as
+	 * per-key `$set` paths, so send only the keys the control owns — sending the
+	 * whole block from defaulted state is what overwrites the other eleven.
+	 */
+	embedConfig?: {
+		enabled?: boolean;
+		mode?: 'modal' | 'inline';
+		theme?: 'light' | 'dark' | 'auto';
+		primaryColor?: string;
+		backgroundColor?: string;
+		textColor?: string;
+		/** 0..32 */
+		borderRadius?: number;
+		buttonText?: string;
+		showCover?: boolean;
+		showDescription?: boolean;
+		showSeatMap?: boolean;
+		/** `embedConfig.showAttendeeCount` — NOT the public page's `pageSettings` one. */
+		showAttendeeCount?: boolean;
+		redirectUrl?: string;
+		allowedTicketIds?: string[];
+	};
 
 	// ── Celebration layer ────────────────────────────────────────────────
 	// One named sub-document per feature, matching the convention the event
@@ -119,7 +166,8 @@ export interface CreateEventPayload {
 	 * `ID_REQUIRED` additionally demands approved KYC.
 	 */
 	ageRestriction?: {
-		enabled: boolean;
+		/** Optional so a partial patch can change the age alone — see {@link updateEventAgeRestriction}. */
+		enabled?: boolean;
 		minimumAge?: number;
 		verificationMethod?: 'SELF_DECLARED' | 'ID_REQUIRED';
 	};
@@ -704,17 +752,20 @@ export async function updateGroupRegistration(
 	return updateEvent(eventId, payload as any);
 }
 
+/**
+ * Capacity, and optionally the waitlist master switch.
+ *
+ * `waitlistEnabled` is omitted from the payload when the caller does not pass
+ * one. It used to be sent as `waitlistEnabled ?? false`, so a capacity-only
+ * update — "remove the limit", say — silently turned a stored waitlist off.
+ */
 export async function updateEventCapacity(
 	eventId: string,
 	maxAttendees: number | null,
 	waitlistEnabled?: boolean
 ): Promise<any> {
-	const payload: any = { waitlistEnabled: waitlistEnabled ?? false };
-	if (maxAttendees === null) {
-		payload.maxAttendees = null;
-	} else {
-		payload.maxAttendees = maxAttendees;
-	}
+	const payload: Partial<CreateEventPayload> = { maxAttendees };
+	if (waitlistEnabled !== undefined) payload.waitlistEnabled = waitlistEnabled;
 	return updateEvent(eventId, payload);
 }
 
@@ -744,7 +795,33 @@ export async function updateRegistrationFormSettings(
 		solAddressEnabled?: 'OFF' | 'OPTIONAL' | 'REQUIRED';
 	}
 ): Promise<any> {
-	return updateEvent(eventId, { registrationFormSettings: settings } as any);
+	return updateEvent(eventId, { registrationFormSettings: settings });
+}
+
+/**
+ * Age gate — a PARTIAL patch of `ageRestriction`.
+ *
+ * Lives next to the form settings because the gate is what injects the guest's
+ * "Date of Birth" row, so the two are edited from the same screen even though
+ * they are different keys of the same payload.
+ *
+ * Safe to send one key at a time: the server merges onto the stored block and
+ * clamps `minimumAge` to 13..99, so `verificationMethod` survives a payload
+ * that never mentions it.
+ *
+ * NEVER pass `null` to turn the gate off. The server only normalises a truthy
+ * value, so a null is written through verbatim as `$set: { ageRestriction: null }`
+ * and destroys the whole block. Switch it off with `{ enabled: false }`.
+ */
+export async function updateEventAgeRestriction(
+	eventId: string,
+	ageRestriction: {
+		enabled?: boolean;
+		minimumAge?: number;
+		verificationMethod?: 'SELF_DECLARED' | 'ID_REQUIRED';
+	}
+): Promise<any> {
+	return updateEvent(eventId, { ageRestriction });
 }
 
 // ==================== CUSTOM REGISTRATION FIELDS ====================

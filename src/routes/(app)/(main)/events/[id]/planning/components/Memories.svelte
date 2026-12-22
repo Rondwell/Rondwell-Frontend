@@ -175,6 +175,47 @@
 			savingSettings = false;
 		}
 	}
+
+	/**
+	 * The empty state used to name the switch without carrying one, so the only
+	 * way in was the Settings disclosure above, which does not say it holds the
+	 * switch. Opens that disclosure on success, because enabling Memories also
+	 * silently starts a 30-day upload window the organizer should see.
+	 */
+	async function enableMemories() {
+		await saveSettings({ enabled: true });
+		if (!error) showSettings = true;
+	}
+
+	/**
+	 * `closesAt` is stored as an instant but chosen as a day, so the input shows
+	 * the local calendar date and commits the END of it — otherwise "closes on the
+	 * 1st" would shut uploads off as the 1st begins.
+	 */
+	function toDateInput(value: string | Date | null | undefined): string {
+		if (!value) return '';
+		const d = new Date(value);
+		if (Number.isNaN(d.getTime())) return '';
+		const pad = (n: number) => String(n).padStart(2, '0');
+		return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+	}
+
+	function fromDateInput(value: string): string | null {
+		if (!value) return null;
+		const d = new Date(`${value}T23:59:59`);
+		return Number.isNaN(d.getTime()) ? null : d.toISOString();
+	}
+
+	$: memoriesClosesAt = toDateInput(memories.closesAt);
+
+	/**
+	 * With no date stored the server derives `endDateTime + 30 days`, and it
+	 * re-derives the same value whenever the field comes back empty — so a blank
+	 * input means a 30-day window, never "no deadline". Shown rather than implied.
+	 */
+	$: closesAtFallback = eventData?.endDateTime
+		? new Date(new Date(eventData.endDateTime).getTime() + 30 * 24 * 60 * 60 * 1000)
+		: null;
 </script>
 
 <!-- `event-memories` is the target of the upload dialog's "Go to Memories" link. -->
@@ -303,6 +344,44 @@
 						class="w-32 rounded-lg border border-[#EBECED] px-3 py-2 text-sm focus:border-[#F31A7C] focus:outline-none"
 					/>
 				</label>
+
+				<label class="block border-t border-[#F0EFF1] pt-4">
+					<span class="mb-1 block text-sm font-medium text-[#131517]">Uploads close on</span>
+					<input
+						type="date"
+						value={memoriesClosesAt}
+						disabled={savingSettings}
+						on:change={(e) => saveSettings({ closesAt: fromDateInput(e.currentTarget.value) })}
+						class="w-44 rounded-lg border border-[#EBECED] px-3 py-2 text-sm focus:border-[#F31A7C] focus:outline-none"
+					/>
+					<span class="mt-1.5 block text-xs text-[#83808D]">
+						{#if !memoriesClosesAt && closesAtFallback}
+							You have not picked one, so uploads close on {closesAtFallback.toLocaleDateString(
+								'en-US',
+								{ month: 'short', day: 'numeric', year: 'numeric' }
+							)} — 30 days after the event ends. Set a date to shorten or extend that.
+						{:else}
+							Guests cannot add anything after this day. Clearing it returns to 30 days after
+							the event ends; the window always closes eventually.
+						{/if}
+					</span>
+				</label>
+
+				<label class="flex items-start justify-between gap-4 border-t border-[#F0EFF1] pt-4">
+					<span>
+						<span class="block text-sm font-medium text-[#131517]">Let guests download photos</span>
+						<span class="block text-xs text-[#83808D]">
+							Off means guests can look but not save a copy. It cannot stop a screenshot.
+						</span>
+					</span>
+					<input
+						type="checkbox"
+						checked={memories.allowGuestDownload !== false}
+						disabled={savingSettings}
+						on:change={(e) => saveSettings({ allowGuestDownload: e.currentTarget.checked })}
+						class="mt-0.5 h-5 w-5 flex-shrink-0 accent-[#F31A7C]"
+					/>
+				</label>
 			{/if}
 		</div>
 	{/if}
@@ -316,6 +395,18 @@
 			<p class="mx-auto max-w-sm text-sm text-[#83808D]">
 				Turn Memories on and your attendees can add their own photos after the event — the shots
 				you never got.
+			</p>
+			<button
+				type="button"
+				on:click={enableMemories}
+				disabled={savingSettings}
+				class="mt-4 rounded-lg bg-[#F31A7C] px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+			>
+				{savingSettings ? 'Turning on…' : 'Turn on guest photos'}
+			</button>
+			<p class="mx-auto mt-3 max-w-sm text-xs text-[#83808D]">
+				Uploads stay open until 30 days after the event ends unless you change that, and nothing
+				shows publicly unless you choose to make it public.
 			</p>
 		</div>
 	{:else}

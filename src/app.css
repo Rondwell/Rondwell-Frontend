@@ -315,6 +315,51 @@ button,
 	}
 }
 
+/* ──────────────────── Printable AI reports ────────────────────
+ * The same mechanism as the block above, with its OWN root and flag.
+ *
+ * Both can exist on one page — the event insights page renders the downloadable
+ * event report and an AI summary side by side — so they cannot share
+ * `#rondwell-print-root`. Separate ids mean each print job hides the other's
+ * root as just another body child, and neither needs to know the other exists.
+ *
+ * Unlike the event report, this root is created only for the duration of a
+ * print job (see `$lib/ai-report/reportActions.ts`). The screen rule is still
+ * required: between mounting and the dialog opening there is a frame or two in
+ * which an unhidden root would flash a second copy of the report onto the page.
+ */
+#rondwell-ai-print-root {
+	position: fixed;
+	left: -100000px;
+	top: 0;
+	width: 794px; /* A4 @ 96dpi */
+	visibility: hidden;
+	pointer-events: none;
+}
+
+@media print {
+	html.printing-ai-report,
+	html.printing-ai-report body {
+		background: #fff !important;
+		margin: 0 !important;
+		padding: 0 !important;
+		height: auto !important;
+		overflow: visible !important;
+	}
+
+	html.printing-ai-report body > *:not(#rondwell-ai-print-root) {
+		display: none !important;
+	}
+
+	html.printing-ai-report #rondwell-ai-print-root {
+		display: block !important;
+		position: static !important;
+		left: auto !important;
+		width: auto !important;
+		visibility: visible !important;
+	}
+}
+
 /* Page geometry for the printed report: A4 with room for the running footer. */
 @page {
 	size: A4;

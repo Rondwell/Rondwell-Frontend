@@ -4,12 +4,9 @@
 	import { DonutChart, StackedAreaChart } from '@carbon/charts-svelte';
 	import '@carbon/charts-svelte/styles.css';
 	import Icon from '@iconify/svelte';
-	import { renderMarkdown } from '$lib/utils/markdown';
-	import {
-		getExhibitorAnalyticsOverview,
-		generateAnalyticsSummary,
-		chatWithAnalytics
-	} from '$lib/services/analytics.services';
+	import { getExhibitorAnalyticsOverview } from '$lib/services/analytics.services';
+	import AiReportStudio from '$lib/components/ai-report/AiReportStudio.svelte';
+	import AiDataChat from '$lib/components/ai-report/AiDataChat.svelte';
 	import { getActiveProfile } from '$lib/services/profile.services';
 	import { authState } from '$lib/stores/auth.store';
 	import { formatMoney, majorToKobo } from '$lib/utils/money';
@@ -19,11 +16,6 @@
 	let loading = true;
 	let analytics: any = null;
 	let profileId = '';
-	let aiSummary = '';
-	let aiLoading = false;
-	let chatQuestion = '';
-	let chatAnswer = '';
-	let chatLoading = false;
 	let activeTab = getPersistedTab(['analytics', 'ai'], 'analytics');
 
 	let eventChart: any[] = [];
@@ -92,19 +84,6 @@
 		}
 	});
 
-	async function loadAISummary() {
-		aiLoading = true;
-		const result = await generateAnalyticsSummary('exhibitor', profileId);
-		aiSummary = result.summary || result.error || 'Unable to generate summary.';
-		aiLoading = false;
-	}
-	async function askQuestion() {
-		if (!chatQuestion.trim()) return;
-		chatLoading = true;
-		const result = await chatWithAnalytics('exhibitor', profileId, chatQuestion);
-		chatAnswer = result.answer || result.error || 'Unable to answer.';
-		chatLoading = false;
-	}
 
 	function fmt(n: number | undefined): string {
 		if (!n) return '0';
@@ -258,52 +237,13 @@
 		</div>
 	{:else if activeTab === 'ai'}
 		<div class="space-y-5">
-			<div class="rounded-3xl border border-white/85 bg-white/88 p-6 shadow-xs backdrop-blur-md">
-				<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-					<h3 class="text-base font-bold text-[#17161E]">AI-Generated Summary</h3>
-					<button
-						type="button"
-						on:click={loadAISummary}
-						disabled={aiLoading}
-						class="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#DB3E6C] to-[#513BE2] px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:opacity-95 disabled:opacity-50"
-					>
-						{#if aiLoading}
-							<div class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent"></div> Generating...
-						{:else}
-							<Icon icon="solar:magic-stick-3-bold" class="h-4 w-4" /> Generate Summary
-						{/if}
-					</button>
-				</div>
-				{#if aiSummary}
-					<div class="prose prose-sm max-w-none rounded-2xl bg-[#FAF9FC] p-4">{@html renderMarkdown(aiSummary)}</div>
-				{:else}
-					<p class="text-xs text-[#878495]">Click "Generate Summary" for an AI analysis of your exhibitor performance.</p>
-				{/if}
-			</div>
-
-			<div class="rounded-3xl border border-white/85 bg-white/88 p-6 shadow-xs backdrop-blur-md">
-				<h3 class="mb-4 text-base font-bold text-[#17161E]">Chat with Your Data</h3>
-				<div class="flex gap-2">
-					<input
-						type="text"
-						bind:value={chatQuestion}
-						placeholder="Ask about your exhibitor analytics..."
-						class="flex-1 rounded-full border border-black/10 bg-white px-4 py-2.5 text-sm focus:border-[#513BE2] focus:outline-none"
-						on:keydown={(e) => e.key === 'Enter' && askQuestion()}
-					/>
-					<button
-						type="button"
-						on:click={askQuestion}
-						disabled={chatLoading || !chatQuestion.trim()}
-						class="rounded-full bg-[#17161E] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#2C2C34] disabled:opacity-50"
-					>
-						{chatLoading ? '...' : 'Ask'}
-					</button>
-				</div>
-				{#if chatAnswer}
-					<div class="prose prose-sm mt-4 max-w-none rounded-2xl bg-[#FAF9FC] p-4">{@html renderMarkdown(chatAnswer)}</div>
-				{/if}
-			</div>
+			<AiReportStudio
+				entityType="exhibitor"
+				entityId={profileId}
+				appearance="glass"
+				accent="rose"
+			/>
+			<AiDataChat entityType="exhibitor" entityId={profileId} appearance="glass" accent="rose" />
 		</div>
 	{/if}
 </div>

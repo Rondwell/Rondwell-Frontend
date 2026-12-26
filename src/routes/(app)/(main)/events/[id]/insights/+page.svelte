@@ -4,14 +4,10 @@
 	import { DonutChart, StackedAreaChart } from '@carbon/charts-svelte';
 	import '@carbon/charts-svelte/styles.css';
 	import Icon from '@iconify/svelte';
-	import { renderMarkdown } from '$lib/utils/markdown';
 	import Nav from '../../../../components/Nav.svelte';
-	import {
-		getEventAnalyticsOverview,
-		getEventTimeseries,
-		generateAnalyticsSummary,
-		chatWithAnalytics
-	} from '$lib/services/analytics.services';
+	import { getEventAnalyticsOverview, getEventTimeseries } from '$lib/services/analytics.services';
+	import AiReportStudio from '$lib/components/ai-report/AiReportStudio.svelte';
+	import AiDataChat from '$lib/components/ai-report/AiDataChat.svelte';
 	import InsightsSkeleton from '$lib/components/analytics/InsightsSkeleton.svelte';
 	import { tick } from 'svelte';
 	import { trackUserAction } from '$lib/stores/nps.store';
@@ -37,11 +33,6 @@
 
 	let loading = true;
 	let analytics: any = null;
-	let aiSummary = '';
-	let aiLoading = false;
-	let chatQuestion = '';
-	let chatAnswer = '';
-	let chatLoading = false;
 	let activeTab = 'analytics';
 	let searchQuery = '';
 
@@ -164,21 +155,6 @@
 			reportBusy = false;
 			reportStep = '';
 		}
-	}
-
-	async function loadAISummary() {
-		aiLoading = true;
-		const result = await generateAnalyticsSummary('event', eventId);
-		aiSummary = result.summary || result.error || 'Unable to generate summary at this time.';
-		aiLoading = false;
-	}
-
-	async function askQuestion() {
-		if (!chatQuestion.trim()) return;
-		chatLoading = true;
-		const result = await chatWithAnalytics('event', eventId, chatQuestion);
-		chatAnswer = result.answer || result.error || 'Unable to answer at this time.';
-		chatLoading = false;
 	}
 
 	function fmt(n: number | undefined): string {
@@ -534,35 +510,13 @@
 	{:else if activeTab === 'ai'}
 		<!-- AI Insights Tab -->
 		<div class="space-y-6">
-			<div class="rounded-xl bg-white p-6 shadow-sm">
-				<div class="mb-4 flex items-center justify-between">
-					<h3 class="text-lg font-medium">AI-Generated Summary</h3>
-					<button
-						on:click={loadAISummary}
-						disabled={aiLoading}
-						class="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
-					>
-						{#if aiLoading}
-							<div
-								class="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"
-							></div>
-							Generating...
-						{:else}
-							<Icon icon="mdi:auto-fix" class="h-4 w-4" />
-							Generate Summary
-						{/if}
-					</button>
-				</div>
-				{#if aiSummary}
-					<div class="prose prose-sm max-w-none rounded-lg bg-gray-50 p-4">
-						{@html renderMarkdown(aiSummary)}
-					</div>
-				{:else}
-					<p class="text-sm text-gray-400">
-						Click "Generate Summary" to get an AI-powered analysis of your event performance.
-					</p>
-				{/if}
-			</div>
+			<AiReportStudio
+				entityType="event"
+				entityId={eventId}
+				entityName={analytics?.eventTitle ?? ''}
+				appearance="classic"
+				accent="blue"
+			/>
 
 			<!-- Full event report: attendees, seating, admins, agenda, finance. -->
 			<div class="overflow-hidden rounded-xl bg-white shadow-sm">
@@ -610,30 +564,13 @@
 				</div>
 			</div>
 
-			<div class="rounded-xl bg-white p-6 shadow-sm">
-				<h3 class="mb-4 text-lg font-medium">Chat with Your Event Data</h3>
-				<div class="flex gap-2">
-					<input
-						type="text"
-						bind:value={chatQuestion}
-						placeholder="Ask a question about your event analytics..."
-						class="flex-1 rounded-lg border border-gray-200 px-4 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-						on:keydown={(e) => e.key === 'Enter' && askQuestion()}
-					/>
-					<button
-						on:click={askQuestion}
-						disabled={chatLoading || !chatQuestion.trim()}
-						class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-					>
-						{chatLoading ? '...' : 'Ask'}
-					</button>
-				</div>
-				{#if chatAnswer}
-					<div class="prose prose-sm mt-4 max-w-none rounded-lg bg-gray-50 p-4">
-						{@html renderMarkdown(chatAnswer)}
-					</div>
-				{/if}
-			</div>
+			<AiDataChat
+				entityType="event"
+				entityId={eventId}
+				title="Chat with Your Event Data"
+				appearance="classic"
+				accent="blue"
+			/>
 		</div>
 	{:else if activeTab === 'surveys'}
 		<!-- P2-13 — post-event feedback, read from the feedback email's responses. -->
